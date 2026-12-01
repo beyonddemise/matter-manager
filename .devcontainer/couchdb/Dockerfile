@@ -18,6 +18,6 @@
 # whose entrypoint behaviour is described above, and the layer that determines the CouchDB
 # version this stack runs. The tag is pinned (not :latest) so Dependabot can offer updates;
 # the backend repository's production image pins the same tag, and the two move together.
-FROM ghcr.io/hcl-tech-software/couch-companion:0.4.1
+FROM ghcr.io/hcl-tech-software/couch-companion:0.4.3
 # Lexical order in local.d/ is the override mechanism: the base first, the overlay second.
 COPY --chown=couchdb:couchdb 00-base.ini 10-development.ini /opt/couchdb/etc/local.d/
