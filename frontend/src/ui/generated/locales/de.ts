@@ -412,6 +412,7 @@
 'sdcda09c20b09b522': `Vollständig`,
 'sde1942690d2f775d': `Dieses Passwort öffnet die Datei nicht.`,
 'sde1f02481331134c': `Produkt`,
+'sde61efc41596ffa9': `Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten.`,
 'sdee220ca2f329ba6': `Name des Passkeys`,
 'sdefccbd893205167': `Ihr Tarif umfasst keine synchronisierten Projekte`,
 'sdf58636ca9f496a9': `Dieser Browser hat zugesagt, Ihre Geräte zu behalten. Sie werden nur entfernt, wenn Sie sie selbst löschen.`,

@@ -398,7 +398,9 @@ export class ProjectsView extends LitElement {
    * The owner's choice ahead of a scheduled downgrade (#397): keep this project writable on the
    * day, or withdraw that. A plain `PATCH`, like a rename: nothing changes on this device or on
    * the server until the day. The list is read again afterwards, worked or not, so the notice's
-   * count and the tags follow the server's word.
+   * count and the tags follow the server's word. Never flipped here first: the grace swap's
+   * `readOnly` writes the same choice on the server (backend PR #111), so only the re-read list
+   * knows which intent came last. Always its own request; with `readOnly` it would be a 400.
    */
   private setKeepOnDowngrade(row: Row, keepOnDowngrade: boolean): void {
     const { projectId } = row

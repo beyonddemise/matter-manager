@@ -289,14 +289,17 @@ export function planChangeAheadText(change: PlanChangeAhead): string {
   const head = msg(str`On ${date} your plan changes to ${plan}.`)
   const { limit, readOnlyAfter } = change
   if (readOnlyAfter === 0) return `${head} ${msg('All your projects stay writable.')}`
+  // The server's order (backend PR #111): chosen projects first, then the most recently changed.
+  const order = msg('Your chosen projects come first, then the most recently changed.')
   if (limit === undefined || readOnlyAfter === undefined)
     return `${head} ${msg(
       'Choose the projects that stay writable; projects over the new plan’s limit become read-only then.',
-    )}`
+    )} ${order}`
   return [
     head,
     msg(str`It includes ${limit} projects; you have ${change.owned} on the server.`),
     msg(str`Choose the ones that stay writable (${change.chosen} of ${limit} chosen).`),
+    order,
     readOnlyAfter === 1
       ? msg('The other one becomes read-only then.')
       : msg(str`The other ${readOnlyAfter} become read-only then.`),

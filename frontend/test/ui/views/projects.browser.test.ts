@@ -1790,7 +1790,7 @@ describe('a plan change ahead (#397)', () => {
       'On Jan 15, 2027 your plan changes to Home. It includes 2 projects; you have 3 on the server.',
     )
     expect(text(notice)).toContain(
-      'Choose the ones that stay writable (1 of 2 chosen). The other one becomes read-only then.',
+      'Choose the ones that stay writable (1 of 2 chosen). Your chosen projects come first, then the most recently changed. The other one becomes read-only then.',
     )
   })
 
@@ -1827,7 +1827,7 @@ describe('a plan change ahead (#397)', () => {
   it('without the new limit, still names the day and asks for the choice', async () => {
     const view = await page(ahead())
     expect(text(find(view, '[data-plan-change]')).trim()).toBe(
-      'On Jan 15, 2027 your plan changes to Home. Choose the projects that stay writable; projects over the new plan’s limit become read-only then.',
+      'On Jan 15, 2027 your plan changes to Home. Choose the projects that stay writable; projects over the new plan’s limit become read-only then. Your chosen projects come first, then the most recently changed.',
     )
   })
 
@@ -1846,6 +1846,54 @@ describe('a plan change ahead (#397)', () => {
 
     const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]'))
     expect(said).toContain('stays as it is until your plan changes')
+  })
+
+  it('takes the choice from the list read again, never flipping it itself (backend PR #111)', async () => {
+    const view = await page(ahead(2))
+    await choose(view, 'project_p2', 'chooseWritable')
+    await settled(view)
+
+    // Saved and re-read, but this page's list has not changed: no tag yet.
+    expect(recorded.refreshed).toBe(1)
+    expect(view.querySelector('[data-row="project_p2"] [data-keep-writable]')).toBeNull()
+
+    // The re-read list says it is chosen: now it shows.
+    view.input = {
+      ...view.input,
+      server: (view.input.server ?? []).map((listed) =>
+        listed.projectId === 'p2' ? { ...listed, keepOnDowngrade: true } : listed,
+      ),
+    }
+    await view.updateComplete
+    expect(view.querySelector('[data-row="project_p2"] [data-keep-writable]')).not.toBeNull()
+  })
+
+  it('never sends readOnly and keepOnDowngrade together (400, backend PR #111)', async () => {
+    // A read-only project during the grace, with a change ahead: both choices apply to it.
+    const view = await page({
+      ...ahead(2),
+      server: [
+        project({
+          projectId: 'p2',
+          dbName: 'project_p2',
+          name: 'Beta',
+          keepOnDowngrade: false,
+          readOnly: true,
+          graceUntil: 1_893_456_000,
+        }),
+        project({ projectId: 'p3', dbName: 'project_p3', name: 'Gamma', keepOnDowngrade: false }),
+      ],
+    })
+
+    await choose(view, 'project_p2', 'keepActive')
+    await settled(view)
+    await choose(view, 'project_p2', 'chooseWritable')
+    await settled(view)
+
+    expect(recorded.updated).toEqual([
+      ['p2', { readOnly: false }],
+      ['p2', { keepOnDowngrade: true }],
+    ])
   })
 
   it('says why when the server refuses the choice (403 not-the-owner)', async () => {
@@ -1884,7 +1932,7 @@ describe('a plan change ahead (#397)', () => {
     await activateLocale('de')
     const view = await page(ahead(2))
     expect(text(find(view, '[data-plan-change]')).trim()).toBe(
-      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Er umfasst 2 Projekte; Sie haben 3 auf dem Server. Wählen Sie die, die bearbeitbar bleiben (1 von 2 gewählt). Das übrige wird dann schreibgeschützt.',
+      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Er umfasst 2 Projekte; Sie haben 3 auf dem Server. Wählen Sie die, die bearbeitbar bleiben (1 von 2 gewählt). Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten. Das übrige wird dann schreibgeschützt.',
     )
     expect(text(find(view, '[data-keep-writable]'))).toContain('Bleibt bearbeitbar')
   })

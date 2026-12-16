@@ -1879,6 +1879,10 @@
   <source>“<x id="0" equiv-text="${this.offered.name}"/>” was offered to <x id="1" equiv-text="${this.offered.toEmail}"/>. It becomes theirs when they accept.</source>
   <target>„<x id="0" equiv-text="${this.offered.name}"/>“ wurde <x id="1" equiv-text="${this.offered.toEmail}"/> angeboten. Sobald das Angebot angenommen ist, gehört es dem neuen Eigentümer.</target>
 </trans-unit>
+<trans-unit id="sde61efc41596ffa9">
+  <source>Your chosen projects come first, then the most recently changed.</source>
+  <target>Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>
