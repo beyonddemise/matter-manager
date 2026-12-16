@@ -217,6 +217,19 @@ export interface StartupGate {
 }
 
 /**
+ * What `read` resolves to, or `fallback` if it fails. That includes a synchronous throw:
+ * opening a PouchDB throws at once where IndexedDB is unusable, before any `.catch` attached
+ * to its promise could see it.
+ */
+async function orElse<T>(read: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await read()
+  } catch {
+    return fallback
+  }
+}
+
+/**
  * Whether a project database holds anything a person made: a document other than its keys, its
  * design documents and its `project` document, all of which the application writes itself.
  */
@@ -685,13 +698,18 @@ export class AppShell extends LitElement implements ViewHost {
       this.billingOfferOwed = true
       return this.billingOfferLoad
     }
-    this.billingOfferLoad = resolveBillingOffer(
-      this.billing ?? billingClient(),
-      (this.projectStore ?? localProjectDefaults).cache(),
-      (plans) => {
-        this.billingOffer = plans
-      },
-    )
+    // Opened inside the chain: a store that cannot open throws synchronously, and from here it
+    // would abort `connectedCallback` before startup is decided.
+    this.billingOfferLoad = Promise.resolve()
+      .then(() =>
+        resolveBillingOffer(
+          this.billing ?? billingClient(),
+          (this.projectStore ?? localProjectDefaults).cache(),
+          (plans) => {
+            this.billingOffer = plans
+          },
+        ),
+      )
       .catch(() => {})
       .finally(() => {
         this.billingOfferLoad = undefined
@@ -990,13 +1008,12 @@ export class AppShell extends LitElement implements ViewHost {
    */
   private async readStartupFacts(): Promise<StartupFacts> {
     const store = this.projectStore ?? localProjectDefaults
-    const cache = store.cache()
     const readToken =
       this.gate?.readRefreshToken ?? (() => pouchRefreshTokenStore(localDatabase()).read())
     const [token, profile, entries] = await Promise.all([
-      readToken().catch(() => undefined),
-      cache.readProfile().catch(() => undefined),
-      cache.readLocalProjects().catch(() => []),
+      orElse(() => readToken(), undefined),
+      orElse(() => store.cache().readProfile(), undefined),
+      orElse(() => store.cache().readLocalProjects(), []),
     ])
     const now = this.gate?.now ?? (() => Math.floor(Date.now() / 1000))
     // Local-only projects nobody's account put here were made signed out. The old catalogue
@@ -1008,7 +1025,7 @@ export class AppShell extends LitElement implements ViewHost {
           entry.account === undefined &&
           isLocalOnlyDatabase(entry.dbName) &&
           entry.dbName !== 'project_local',
-      ) || (await holdsSomethingMade(store.database('project_local')).catch(() => false))
+      ) || (await orElse(() => holdsSomethingMade(store.database('project_local')), false))
     return {
       token: tokenStateOf(token, now()),
       user: knownUserOf({
@@ -1944,9 +1961,15 @@ export class AppShell extends LitElement implements ViewHost {
     return this.startup?.kind === 'open' && this.startup.pending && this.session !== 'signed-in'
   }
 
-  /** The address the header names: the cached profile's, else the stored token's (ADR 0024). */
+  /**
+   * The address the header and drawer name: the cached profile's; out of session, else the
+   * stored token's (ADR 0024). A signed-in session is named by its profile alone: the token
+   * read at startup may be someone else's, who signed in here before.
+   */
   private knownEmail(): string | undefined {
-    return this.projects.facts?.email ?? this.startupFacts?.user?.email
+    const profile = this.projects.facts?.email
+    if (this.session === 'signed-in') return profile
+    return profile ?? this.startupFacts?.user?.email
   }
 
   /**
@@ -2225,9 +2248,10 @@ export class AppShell extends LitElement implements ViewHost {
           ${
             // The header has no room for the account at phone width, so the drawer carries it,
             // beside the sign-out it belongs with.
-            this.session === 'signed-in' && this.projects.facts?.email !== undefined
+            (this.session === 'signed-in' || this.session === 'offline-held') &&
+            this.knownEmail() !== undefined
               ? html`<span data-nav-email class="wa-mobile-only app-nav-email">
-                  ${this.projects.facts.email}
+                  ${this.knownEmail()}
                 </span>`
               : ''
           }

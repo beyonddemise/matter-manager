@@ -64,8 +64,6 @@ wa-page[view="mobile"] .app-header {
    links under it. Replaces <wa-page> while it shows, so it pads itself. */
 .app-gate {
   min-block-size: 100dvh;
-  justify-content: center;
-  align-items: center;
   padding: var(--wa-space-l) var(--wa-space-m);
 }
 
