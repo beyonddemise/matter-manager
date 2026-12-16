@@ -1078,9 +1078,9 @@ describe('a plan change ahead (#397)', () => {
       input({
         server: [
           server('p1', { name: 'One', keepOnDowngrade: true }),
-          server('p2', { name: 'Two' }),
+          server('p2', { name: 'Two', keepOnDowngrade: false }),
           server('p3', { name: 'Three', keepOnDowngrade: true }),
-          server('p4', { name: 'Four' }),
+          server('p4', { name: 'Four', keepOnDowngrade: false }),
           server('echo', { role: 'write', owner: { ownerType: 'user', ownerId: 'them' } }),
           server('delta', { archived: true }),
         ],
@@ -1157,6 +1157,22 @@ describe('a plan change ahead (#397)', () => {
     expect(
       byKey(home({ pendingChange: { plan: 'free', at: AT } }), 'project_p2').actions.chooseWritable,
     ).toEqual(na)
+  })
+
+  it('offers no choice while the backend does not report it (older than backend PR #111)', () => {
+    const old = projectsModel(
+      input({
+        server: [server('p1', { name: 'One' })],
+        reportedLimit: 5,
+        pendingChange: { plan: 'home', at: AT },
+        planLimits: { home: 3 },
+      }),
+    )
+    expect(byKey(old, 'project_p1').actions.chooseWritable).toEqual(na)
+    expect(byKey(old, 'project_p1').actions.unchooseWritable).toEqual(na)
+    expect(byKey(old, 'project_p1').keepOnDowngrade).toBe(false)
+    // The notice still counts what it can.
+    expect(old.pendingChange).toMatchObject({ owned: 1, chosen: 0, readOnlyAfter: 0 })
   })
 
   it('needs the server to choose', () => {

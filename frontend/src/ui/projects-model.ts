@@ -234,6 +234,7 @@ export interface RowActions {
    * Ahead of a scheduled change to a plan that syncs (#397, ADR 0025): choose this active server
    * project as one that stays writable on the day (`PATCH keepOnDowngrade: true`). Owner only.
    * Refused with `limit` once the choices fill the new plan's limit, when the server named it.
+   * Not offered at all while the server does not report the field (an older backend).
    */
   readonly chooseWritable: Permission
   /** Withdraw that choice (`PATCH keepOnDowngrade: false`), which always frees a place. */
@@ -523,6 +524,9 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     const inert = kind === 'grace-archived'
     const archived = project?.archived ?? false
     const chosen = project?.keepOnDowngrade === true
+    // Only a backend that reports the choice can save it (backend PR #111): an older one omits
+    // the field, and the page then offers nothing it would refuse or ignore.
+    const choosable = choosing && project?.keepOnDowngrade !== undefined
 
     return {
       key: dbName,
@@ -613,12 +617,12 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           gate<Refusal>([onServer && owner && keepsLocally, 'not-applicable'], ...needsServer),
         ),
         chooseWritable: gate<Refusal>(
-          [choosing && onServer && owner && !archived && !chosen, 'not-applicable'],
+          [choosable && onServer && owner && !archived && !chosen, 'not-applicable'],
           ...needsServer,
           [newLimit === undefined || canOwnAnother(chosenCount, newLimit), 'limit'],
         ),
         unchooseWritable: gate<Refusal>(
-          [choosing && onServer && owner && !archived && chosen, 'not-applicable'],
+          [choosable && onServer && owner && !archived && chosen, 'not-applicable'],
           ...needsServer,
         ),
       },
