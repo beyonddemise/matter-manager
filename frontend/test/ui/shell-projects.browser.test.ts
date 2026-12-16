@@ -16,7 +16,7 @@ import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, fixtureCleanup, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
-import type { CachedProfile, LocalProjectEntry } from '../../src/data/index.js'
+import type { CachedProfile, LocalCache, LocalProjectEntry } from '../../src/data/index.js'
 import { PROJECT_DOCUMENT_ID } from '../../src/domain/documents/project.js'
 import type { Plan } from '../../src/domain/plan.js'
 import type { AppShell, StartupGate } from '../../src/ui/app-shell.js'
@@ -1271,14 +1271,29 @@ describe('a project the server deleted for good (#290)', () => {
     localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
     const base = isolatedProjectStore()
     let hold: Promise<void> | undefined
+    // Barriers rather than waits: the held read has captured its list (it reads the profile
+    // after), and the newer list is stored (the controller takes it up in the same task).
+    let held: () => void = () => {}
+    const readIsHeld = new Promise<void>((resolve) => {
+      held = resolve
+    })
+    let stored: () => void = () => {}
+    const newerListStored = new Promise<void>((resolve) => {
+      stored = resolve
+    })
     const store: LocalProjectDependencies = {
       ...base,
       cache: () => ({
         ...base.cache(),
         readProfile: async () => {
           const cached = await base.cache().readProfile()
+          if (hold !== undefined) held()
           await hold
           return cached
+        },
+        writeProjects: async (...args: Parameters<LocalCache['writeProjects']>) => {
+          await base.cache().writeProjects(...args)
+          if (args[0].length > 0) stored()
         },
       }),
     }
@@ -1300,13 +1315,15 @@ describe('a project the server deleted for good (#290)', () => {
     })
     listed = [project()]
     end()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await readIsHeld
     // A newer list naming the project lands while that read is held.
-    void projectsView(element)?.refresh?.()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    const later = projectsView(element)?.refresh?.()
+    await newerListStored
+    await new Promise((resolve) => setTimeout(resolve, 0))
     release()
     hold = undefined
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    // The page's refresh reads behind the held one: once it is done, so is the detach.
+    await later
 
     const entries = await base.cache().readLocalProjects()
     expect(entries.map((candidate) => candidate.dbName)).toEqual(['project_p1'])
