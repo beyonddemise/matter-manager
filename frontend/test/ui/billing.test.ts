@@ -37,12 +37,20 @@ afterEach(() => forgetTokens())
 
 describe('the billing offer', () => {
   it('reads GET /billing with the bearer token and answers the plans on sale', async () => {
-    const { calls, fetchImpl } = answering(json(200, { plans: ['member', 'pro'] }))
+    const { calls, fetchImpl } = answering(json(200, { plans: ['home', 'pro'] }))
     const outcome = await billingApi('/api/', fetchImpl).offer()
-    expect(outcome).toEqual({ kind: 'offer', plans: ['member', 'pro'] })
+    expect(outcome).toEqual({ kind: 'offer', plans: ['home', 'pro'] })
     expect(calls[0]?.url).toBe('/api/billing')
     expect(calls[0]?.init?.method ?? 'GET').toBe('GET')
     expect(headersOf(calls[0]?.init)).toMatchObject({ authorization: 'Bearer tok' })
+  })
+
+  it('reads a plan an older server still calls `member` as home (#384)', async () => {
+    const { fetchImpl } = answering(json(200, { plans: ['member', 'pro'] }))
+    expect(await billingApi('/api', fetchImpl).offer()).toEqual({
+      kind: 'offer',
+      plans: ['home', 'pro'],
+    })
   })
 
   it('reads a 404 as nothing for sale: the deployment has no Stripe', async () => {
@@ -99,7 +107,7 @@ describe('starting a checkout', () => {
     [500, 'unavailable'],
   ])('reads a %i as %s', async (status, kind) => {
     const { fetchImpl } = answering(problem(status))
-    expect(await billingApi('/api', fetchImpl).checkout('member')).toEqual({ kind })
+    expect(await billingApi('/api', fetchImpl).checkout('home')).toEqual({ kind })
   })
 
   it.each([
@@ -214,13 +222,13 @@ describe('resolveBillingOffer', () => {
     const { cache, writes } = fakeCache({ plans: ['pro'], fetchedAt: 'then' })
     const heard: unknown[] = []
     await resolveBillingOffer(
-      api({ kind: 'offer', plans: ['member', 'pro'] }),
+      api({ kind: 'offer', plans: ['home', 'pro'] }),
       cache,
       (p) => heard.push(p),
       NOW,
     )
-    expect(heard).toEqual([['pro'], ['member', 'pro']])
-    expect(writes).toEqual([{ plans: ['member', 'pro'], fetchedAt: NOW() }])
+    expect(heard).toEqual([['pro'], ['home', 'pro']])
+    expect(writes).toEqual([{ plans: ['home', 'pro'], fetchedAt: NOW() }])
   })
 
   it('does not repeat an answer the cache already gave', async () => {

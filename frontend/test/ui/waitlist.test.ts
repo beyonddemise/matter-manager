@@ -80,7 +80,7 @@ describe('waitlistApi', () => {
   ])('answers %i as %j, decided by the status', async (status, expected) => {
     const { fetchImpl } = answering(json(status, { title: 'Already on this plan', status }))
 
-    expect(await waitlistApi('/api', fetchImpl).join('member')).toEqual(expected)
+    expect(await waitlistApi('/api', fetchImpl).join('home')).toEqual(expected)
   })
 
   it('answers unavailable, without throwing, when the network fails', async () => {

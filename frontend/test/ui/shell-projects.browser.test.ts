@@ -85,7 +85,7 @@ const project = (over: Partial<Project> = {}): Project => ({
 const profile = (over: Partial<CachedProfile> = {}): CachedProfile => ({
   sub: 'google|1',
   email: 'ada@example.org',
-  plan: 'member',
+  plan: 'home',
   projectLimit: 5,
   fetchedAt: '2026-10-03T08:00:00.000Z',
   ...over,
@@ -560,7 +560,7 @@ describe('the first run', () => {
     ])
   })
 
-  it('is not a member removing their last local copy', async () => {
+  it('is not a Home account removing its last local copy', async () => {
     // Ruling C-R7, refined: their projects are on the server, and an empty project nobody
     // made would count against their plan.
     const store = isolatedProjectStore()
@@ -967,7 +967,7 @@ describe('refreshing', () => {
   }
 
   it('sits in the header, before Upgrade, labelled for a screen reader', async () => {
-    const { element } = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
+    const { element } = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
     await waitUntil(() => element.querySelector('[data-upgrade]') !== null, 'no Upgrade')
 
     const button = refreshButton(element)
@@ -1644,8 +1644,8 @@ describe('upgrading', () => {
 
   it('compares the three plans in upgrade order, the account’s own highlighted', async () => {
     await page.viewport(1280, 800)
-    const { element } = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    const { element } = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     await pageView(element, 'desktop')
     const dialog = await openUpgrade(element)
     const table = dialog.querySelector('[data-plan-table]') as HTMLElement
@@ -1659,13 +1659,13 @@ describe('upgrading', () => {
       [...table.querySelectorAll('th[data-plan-column]')].map((th) =>
         th.getAttribute('data-plan-column'),
       ),
-    ).toEqual(['free', 'member', 'pro'])
+    ).toEqual(['free', 'home', 'pro'])
     expect(texts(table, 'th[data-plan-column]')).toEqual(['Free', 'Home Your plan', 'Pro'])
     expect(
       [...table.querySelectorAll('.app-plan-current')].every(
         (cell) =>
-          cell.getAttribute('data-plan') === 'member' ||
-          cell.getAttribute('data-plan-column') === 'member',
+          cell.getAttribute('data-plan') === 'home' ||
+          cell.getAttribute('data-plan-column') === 'home',
       ),
     ).toBe(true)
     expect(table.querySelectorAll('.app-plan-current')).toHaveLength(5)
@@ -1699,7 +1699,7 @@ describe('upgrading', () => {
     const cards = [...dialog.querySelectorAll('wa-card[data-plan-card]')] as HTMLElement[]
     expect(cards.map((card) => card.getAttribute('data-plan-card'))).toEqual([
       'free',
-      'member',
+      'home',
       'pro',
     ])
     expect(cards[0]?.classList.contains('app-plan-current')).toBe(true)
@@ -1716,8 +1716,8 @@ describe('upgrading', () => {
 
   it('speaks German, formally', async () => {
     await activateLocale('de')
-    const { element } = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    const { element } = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     const dialog = await openUpgrade(element)
 
     expect(text(dialog)).toContain('Ihr Plan')
@@ -1749,10 +1749,10 @@ describe('upgrading', () => {
     // A marketing plan this build has no tier for still compares; it just belongs to nobody.
     const matrix: PlanMatrix = { ...MATRIX, beyond: { Projects: 'Teams', Price: 'On request' } }
     const { element } = await mount({
-      cachedProfile: profile({ plan: 'member', projectLimit: 5 }),
+      cachedProfile: profile({ plan: 'home', projectLimit: 5 }),
       plans: publishing(matrix),
     })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     await pageView(element, 'desktop')
     const dialog = await openUpgrade(element)
     await waitUntil(() => dialog.querySelector('[data-plan-column="home"]') !== null, 'no matrix')
@@ -1763,7 +1763,7 @@ describe('upgrading', () => {
         th.getAttribute('data-plan-column'),
       ),
     ).toEqual(['free', 'home', 'pro', 'beyond'])
-    // "Your plan" sits on the marketing column whose tier is the account's: `home` is `member`.
+    // "Your plan" sits on the marketing column whose tier is the account's: the tier is `home` itself.
     expect(texts(table, 'th[data-plan-column]')).toEqual([
       'free',
       'home Your plan',
@@ -1796,7 +1796,7 @@ describe('upgrading', () => {
       ),
     ).toBe(true)
     expect(table.querySelectorAll('[data-your-plan]')).toHaveLength(1)
-    // The waitlist stays tier-driven (ADR 0009): a member account can still only wait for pro.
+    // The waitlist stays tier-driven (ADR 0009): a Home account can still only wait for pro.
     expect(
       [...dialog.querySelectorAll('[data-join]')].map((button) => button.getAttribute('data-join')),
     ).toEqual(['pro'])
@@ -1885,10 +1885,10 @@ describe('upgrading', () => {
   it('stacks one card per published plan at 360 px, nothing scrolling sideways', async () => {
     await page.viewport(360, 740)
     const { element } = await mount({
-      cachedProfile: profile({ plan: 'member', projectLimit: 5 }),
+      cachedProfile: profile({ plan: 'home', projectLimit: 5 }),
       plans: publishing(MATRIX),
     })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     await pageView(element, 'mobile')
     const dialog = await openUpgrade(element)
     await waitUntil(() => dialog.querySelector('[data-plan-card="home"]') !== null, 'no cards')
@@ -1912,10 +1912,10 @@ describe('upgrading', () => {
   it('keeps the dialog’s own words German while the matrix copy stays as published', async () => {
     await activateLocale('de')
     const { element } = await mount({
-      cachedProfile: profile({ plan: 'member', projectLimit: 5 }),
+      cachedProfile: profile({ plan: 'home', projectLimit: 5 }),
       plans: publishing(MATRIX),
     })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     const dialog = await openUpgrade(element)
     await waitUntil(() => dialog.querySelector('[data-plan-card="home"]') !== null, 'no matrix')
 
@@ -1965,7 +1965,7 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    expect(joinButtons(dialog)).toEqual(['member', 'pro'])
+    expect(joinButtons(dialog)).toEqual(['home', 'pro'])
     expect(texts(dialog, '[data-join]')).toEqual([
       'Join the waitlist for Home',
       'Join the waitlist for Pro',
@@ -1973,9 +1973,9 @@ describe('upgrading', () => {
     expect(dialog.querySelector('[data-leave-waitlist]')).toBeNull()
   })
 
-  it('offers no join for the plan a member has, or below it', async () => {
-    const { element } = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+  it('offers no join for the plan a Home account has, or below it', async () => {
+    const { element } = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     const dialog = await openUpgrade(element)
 
     expect(joinButtons(dialog)).toEqual(['pro'])
@@ -1986,14 +1986,12 @@ describe('upgrading', () => {
     const free = await mount({ cachedProfile: profile({ plan: 'free', projectLimit: 1 }) })
     await inputSettles(free.element, (i) => i.plan === 'free', 'plan never read')
     let dialog = await openUpgrade(free.element)
-    expect(filledBrand(dialog).map((button) => button.getAttribute('data-join'))).toEqual([
-      'member',
-    ])
+    expect(filledBrand(dialog).map((button) => button.getAttribute('data-join'))).toEqual(['home'])
     fixtureCleanup()
 
-    const member = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
-    await inputSettles(member.element, (i) => i.plan === 'member', 'plan never read')
-    dialog = await openUpgrade(member.element)
+    const home = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
+    await inputSettles(home.element, (i) => i.plan === 'home', 'plan never read')
+    dialog = await openUpgrade(home.element)
     expect(filledBrand(dialog).map((button) => button.getAttribute('data-join'))).toEqual(['pro'])
     fixtureCleanup()
 
@@ -2032,7 +2030,7 @@ describe('upgrading', () => {
     expect(text(dialog.querySelector('[data-waiting]'))).toBe(
       'You are on the waitlist for Pro (since Oct 9, 2026).',
     )
-    expect(joinButtons(dialog)).toEqual(['member'])
+    expect(joinButtons(dialog)).toEqual(['home'])
     expect(texts(dialog, '[data-join]')).toEqual(['Change to Home'])
     expect(text(dialog.querySelector('[data-leave-waitlist]'))).toBe('Leave the waitlist')
     // Not focusable until a change lands on it: the dialog's own first focus must not pick it.
@@ -2043,9 +2041,9 @@ describe('upgrading', () => {
     // An operator set the plan after the request: the request stays until the user leaves.
     const { element } = await mount({
       cachedProfile: profile({
-        plan: 'member',
+        plan: 'home',
         projectLimit: 5,
-        planRequested: 'member',
+        planRequested: 'home',
         requestedAt: AT,
       }),
     })
@@ -2155,7 +2153,7 @@ describe('upgrading', () => {
       HTMLElement & { disabled: boolean }
     >
     expect(actions.map((button) => button.getAttribute('data-join') ?? 'leave')).toEqual([
-      'member',
+      'home',
       'leave',
     ])
     expect(actions.every((button) => button.disabled)).toBe(true)
@@ -2196,7 +2194,7 @@ describe('upgrading', () => {
     await waitUntil(() => dialog.querySelector('[data-join]') !== null, 'no joins')
 
     expect(dialog.querySelector('[data-sign-in-waitlist]')).toBeNull()
-    expect(joinButtons(dialog)).toEqual(['member', 'pro'])
+    expect(joinButtons(dialog)).toEqual(['home', 'pro'])
     const buttons = [...dialog.querySelectorAll('[data-join]')] as Array<
       HTMLElement & { disabled: boolean }
     >
@@ -2207,7 +2205,7 @@ describe('upgrading', () => {
   it('corrects the plan it shows when the server says the plan is already held', async () => {
     // The cache still says free; the server knows better, and its profile is read again.
     const waitlist = fakeWaitlist(() => ({ kind: 'already-on-plan' }))
-    const readProfile = vi.fn(async () => serverProfile({ plan: 'member', projectLimit: 5 }))
+    const readProfile = vi.fn(async () => serverProfile({ plan: 'home', projectLimit: 5 }))
     const { element, store } = await mount({
       cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
       waitlist: waitlist.api,
@@ -2221,14 +2219,14 @@ describe('upgrading', () => {
       )
     expect(current()).toEqual(['free'])
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
-    await waitUntil(() => current()[0] === 'member', 'the highlight never moved')
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
+    await waitUntil(() => current()[0] === 'home', 'the highlight never moved')
 
     expect(readProfile).toHaveBeenCalledTimes(1)
     expect(text(dialog.querySelector('[data-waitlist-problem]'))).toBe(
       'You already have this plan.',
     )
-    expect(await store.cache().readProfile()).toMatchObject({ plan: 'member' })
+    expect(await store.cache().readProfile()).toMatchObject({ plan: 'home' })
   })
 
   it('keeps the problem, and stays quiet, when that read fails', async () => {
@@ -2244,7 +2242,7 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => readProfile.mock.calls.length === 1, 'never read again')
     await waitUntil(() => !element.waitlistBusy, 'still busy')
 
@@ -2264,7 +2262,7 @@ describe('upgrading', () => {
         }),
     )
     const waitlist = fakeWaitlist((call) =>
-      call.kind === 'join' && call.plan === 'member'
+      call.kind === 'join' && call.plan === 'home'
         ? { kind: 'already-on-plan' }
         : { kind: 'done', profile: serverProfile({ planRequested: 'pro', requestedAt: AT }) },
     )
@@ -2276,7 +2274,7 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => readProfile.mock.calls.length === 1, 'never read again')
     await waitUntil(() => !element.waitlistBusy, 'still busy')
     ;(dialog.querySelector('[data-join="pro"]') as HTMLElement).click()
@@ -2304,7 +2302,7 @@ describe('upgrading', () => {
     })
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => waitlist.calls.length === 1, 'never asked')
 
     await waitUntil(() => element.querySelector('nav [data-sign-out]') !== null, 'not in the menu')
@@ -2313,7 +2311,7 @@ describe('upgrading', () => {
     ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
     await waitUntil(() => element.session === 'signed-out', 'never signed out')
 
-    answer({ kind: 'done', profile: serverProfile({ planRequested: 'member', requestedAt: AT }) })
+    answer({ kind: 'done', profile: serverProfile({ planRequested: 'home', requestedAt: AT }) })
     await waitUntil(() => !element.waitlistBusy, 'still busy')
 
     expect(await store.cache().readProfile()).not.toHaveProperty('planRequested')
@@ -2351,7 +2349,7 @@ describe('upgrading', () => {
   it('joins, then shows the request and caches it', async () => {
     const waitlist = fakeWaitlist(() => ({
       kind: 'done',
-      profile: serverProfile({ planRequested: 'member', requestedAt: AT }),
+      profile: serverProfile({ planRequested: 'home', requestedAt: AT }),
     }))
     const { element, store } = await mount({
       cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
@@ -2360,10 +2358,10 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => dialog.querySelector('[data-waiting]') !== null, 'the join never showed')
 
-    expect(waitlist.calls).toEqual([{ kind: 'join', plan: 'member' }])
+    expect(waitlist.calls).toEqual([{ kind: 'join', plan: 'home' }])
     expect(text(dialog.querySelector('[data-waiting]'))).toContain('Home')
     // Focus lands on what changed, not on the page behind the dialog (WCAG 2.4.3). Waited for:
     // the line renders a moment before the shell moves focus to it.
@@ -2372,7 +2370,7 @@ describe('upgrading', () => {
       'focus never reached the waiting line',
     )
     expect(await store.cache().readProfile()).toMatchObject({
-      planRequested: 'member',
+      planRequested: 'home',
       requestedAt: AT,
     })
   })
@@ -2395,7 +2393,7 @@ describe('upgrading', () => {
     await waitUntil(() => dialog.querySelector('[data-waiting]') === null, 'never left')
 
     expect(waitlist.calls).toEqual([{ kind: 'leave' }])
-    expect(joinButtons(dialog)).toEqual(['member', 'pro'])
+    expect(joinButtons(dialog)).toEqual(['home', 'pro'])
     expect(await store.cache().readProfile()).not.toHaveProperty('planRequested')
   })
 
@@ -2518,7 +2516,7 @@ describe('upgrading', () => {
   it('says what changed in one status region that was there before the change', async () => {
     const waitlist = fakeWaitlist(() => ({
       kind: 'done',
-      profile: serverProfile({ planRequested: 'member', requestedAt: AT }),
+      profile: serverProfile({ planRequested: 'home', requestedAt: AT }),
     }))
     const { element } = await mount({
       cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
@@ -2529,7 +2527,7 @@ describe('upgrading', () => {
     const status = dialog.querySelector('[data-waitlist-status]')
     expect(status?.getAttribute('role')).toBe('status')
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => dialog.querySelector('[data-waiting]') !== null, 'the join never showed')
 
     // The same element: a live region created with its content is not announced.
@@ -2623,7 +2621,7 @@ describe('upgrading', () => {
   it('says so when the server took the change but this device could not store it', async () => {
     const waitlist = fakeWaitlist(() => ({
       kind: 'done',
-      profile: serverProfile({ planRequested: 'member', requestedAt: AT }),
+      profile: serverProfile({ planRequested: 'home', requestedAt: AT }),
     }))
     const { element, store } = await mount({
       cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
@@ -2635,7 +2633,7 @@ describe('upgrading', () => {
     const cache = store.cache() as { writeProfile: (...args: unknown[]) => Promise<void> }
     cache.writeProfile = () => Promise.reject(new Error('QuotaExceededError'))
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => dialog.querySelector('[data-waitlist-problem]') !== null, 'no notice')
 
     const notice = dialog.querySelector('[data-waitlist-problem]') as HTMLElement
@@ -2701,7 +2699,7 @@ describe('upgrading', () => {
     expect(text(dialog.querySelector('[data-waiting]'))).toBe(
       'Sie stehen auf der Warteliste für Pro (seit 09.10.2026).',
     )
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(
       () => dialog.querySelector('[data-waitlist-problem]') !== null,
       'no problem shown',
@@ -2726,9 +2724,9 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    const member = dialog.querySelector('[data-join="member"]') as HTMLElement
-    member.click()
-    member.click()
+    const homeJoin = dialog.querySelector('[data-join="home"]') as HTMLElement
+    homeJoin.click()
+    homeJoin.click()
     await element.updateComplete
 
     expect(waitlist.calls).toHaveLength(1)
@@ -2737,7 +2735,7 @@ describe('upgrading', () => {
     >
     expect(buttons.every((button) => button.disabled)).toBe(true)
 
-    release({ kind: 'done', profile: serverProfile({ planRequested: 'member', requestedAt: AT }) })
+    release({ kind: 'done', profile: serverProfile({ planRequested: 'home', requestedAt: AT }) })
     await waitUntil(() => dialog.querySelector('[data-waiting]') !== null, 'never answered')
   })
 
@@ -2770,10 +2768,10 @@ describe('the account page plans (#263)', () => {
     // "Projects your plan includes: 3. Yours: 5 (legacy plan)."
     window.location.hash = '#/account'
     const readProfile = vi.fn(async () =>
-      serverProfile({ plan: 'member', projectLimit: 5, planProjectLimit: 3 }),
+      serverProfile({ plan: 'home', projectLimit: 5, planProjectLimit: 3 }),
     )
     const { element } = await mount({
-      cachedProfile: profile({ plan: 'member', projectLimit: 5, planProjectLimit: 5 }),
+      cachedProfile: profile({ plan: 'home', projectLimit: 5, planProjectLimit: 5 }),
       plans: { read: async () => MATRIX },
       readProfile,
     })
@@ -2790,7 +2788,7 @@ describe('the account page plans (#263)', () => {
 
 describe('billing through Stripe (#263, phase 2)', () => {
   const selling = (over: Partial<BillingApi> = {}): BillingApi => ({
-    offer: vi.fn(async () => ({ kind: 'offer', plans: ['member', 'pro'] }) as const),
+    offer: vi.fn(async () => ({ kind: 'offer', plans: ['home', 'pro'] }) as const),
     checkout: vi.fn(
       async () => ({ kind: 'redirect', url: 'https://checkout.stripe.com/c/1' }) as const,
     ),
@@ -2834,7 +2832,7 @@ describe('billing through Stripe (#263, phase 2)', () => {
       async () => (await store.cache().readBillingOffer()) !== undefined,
       'never cached',
     )
-    expect((await store.cache().readBillingOffer())?.plans).toEqual(['member', 'pro'])
+    expect((await store.cache().readBillingOffer())?.plans).toEqual(['home', 'pro'])
     expect(billing.offer).toHaveBeenCalled()
   })
 
@@ -2864,7 +2862,7 @@ describe('billing through Stripe (#263, phase 2)', () => {
     let billed = false
     const readProfile = vi.fn(async () =>
       billed
-        ? serverProfile({ plan: 'member', billing: { status: 'active', cancelAtPeriodEnd: false } })
+        ? serverProfile({ plan: 'home', billing: { status: 'active', cancelAtPeriodEnd: false } })
         : serverProfile({ plan: 'free' }),
     )
     const { element } = await mount({
@@ -2878,10 +2876,10 @@ describe('billing through Stripe (#263, phase 2)', () => {
       readProfile,
     })
     await waitUntil(
-      () => account(element)?.querySelector('[data-subscribe="member"]') !== null,
+      () => account(element)?.querySelector('[data-subscribe="home"]') !== null,
       'no Subscribe',
     )
-    ;(element.querySelector('account-view [data-subscribe="member"]') as HTMLElement).click()
+    ;(element.querySelector('account-view [data-subscribe="home"]') as HTMLElement).click()
     await waitUntil(
       () => account(element)?.querySelector('[data-manage-billing]') !== null,
       'Manage billing never appeared',

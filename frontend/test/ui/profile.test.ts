@@ -19,7 +19,7 @@ const PROFILE: Profile = {
   email: 'ada@example.com',
   displayName: 'Ada',
   locale: 'de',
-  plan: 'member',
+  plan: 'home',
   projectLimit: 5,
 }
 
@@ -136,6 +136,9 @@ describe('the cached plan', () => {
 
   it('is free for a plan this build does not know', () => {
     expect(cachedPlan({ sub: 'x', plan: 'platinum', fetchedAt: at })).toBe('free')
+  })
+  it('reads a profile cached before the rename to home as Home, not Free (#384)', () => {
+    expect(cachedPlan({ sub: 'x', plan: 'member', fetchedAt: at })).toBe('home')
   })
 })
 
@@ -385,7 +388,7 @@ describe('the waitlist request in the cache', () => {
       locale: 'de',
       email: 'ada@example.com',
       name: 'Ada',
-      plan: 'member',
+      plan: 'home',
       projectLimit: 5,
       planRequested: 'pro',
       requestedAt: AT,
@@ -405,6 +408,26 @@ describe('the waitlist request in the cache', () => {
   it('caches what the plan includes beside what the account may own', () => {
     const cached = cachedProfileOf({ ...PROFILE, projectLimit: 5, planProjectLimit: 3 }, AT)
     expect(cached).toMatchObject({ projectLimit: 5, planProjectLimit: 3 })
+  })
+
+  it('caches what an older server calls `member` as the plan it is now, home (#384)', () => {
+    const fromOlderServer: Profile = {
+      ...PROFILE,
+      plan: 'member',
+      planRequested: 'member',
+      requestedAt: AT,
+    }
+    expect(isProfile(fromOlderServer)).toBe(true)
+    expect(cachedProfileOf(fromOlderServer, fetchedAt)).toMatchObject({
+      plan: 'home',
+      planRequested: 'home',
+    })
+  })
+
+  it('reads a request cached before the rename as a request for home (#384)', () => {
+    expect(
+      cachedRequest({ sub: 'x', planRequested: 'member', requestedAt: AT, fetchedAt }),
+    ).toEqual({ plan: 'home', at: AT })
   })
 
   it('reads the request back as a plan and a date', () => {

@@ -105,7 +105,8 @@ paths:
 
         Everything passes through byte-for-byte: plan keys, property labels and values are
         served exactly as stored, and any localization happens in the client, never here. The
-        plan keys are marketing names and need not match the `plan` enum a profile reports.
+        plan keys are the plans' names (`free`, `home`, `pro`); a key outside the `plan` enum is
+        still served, and a client shows it as a plain comparison column.
 
         One row is also enforced: the row stored with `"key": "projectLimit"` is how many
         projects each plan includes (ADR 0020), whether or not it is `active`. Its cells are a
@@ -668,7 +669,7 @@ paths:
                 displayName: { type: string }
                 plan:
                   type: string
-                  enum: [free, member, pro]
+                  enum: [free, home, pro]
       responses:
         '200':
           description: The updated profile
@@ -747,7 +748,7 @@ paths:
       summary: List every account with its plan, a page at a time
       description: |
         What an operator sees per user: the plan, and the plan waited for when the account is on
-        the waitlist. Ordered by plan (`free`, `member`, `pro` — the `by_plan` view's key, which is
+        the waitlist. Ordered by plan (`free`, `home`, `pro` — the `by_plan` view's key, which is
         the plan the record *reads as*, so a mis-cased or unknown stored value sorts where it is
         listed), then by record id within a plan.
 
@@ -851,7 +852,7 @@ paths:
                     of this operation. Matched without regard to case or surrounding space.
                 plan:
                   type: string
-                  enum: [free, member, pro]
+                  enum: [free, home, pro]
       responses:
         '200':
           description: The named account's profile, as stored
@@ -987,7 +988,7 @@ paths:
               properties:
                 plan:
                   type: string
-                  enum: [member, pro]
+                  enum: [home, pro]
                   description: One of the plans `GET /billing` lists.
       responses:
         '404':
@@ -2074,7 +2075,7 @@ components:
     PlanMatrix:
       type: object
       description: |
-        One entry per plan, keyed by the plan's marketing name as stored in the `plans`
+        One entry per plan, keyed by the plan's name as stored in the `plans`
         document. Each entry maps a property label to its value for that plan — a number or a
         display string, exactly as stored. Labels and values are source copy for the client to
         localize. The `projectLimit` row's values are display copy here too: the limits a client
@@ -2104,7 +2105,7 @@ components:
           description: '`auto` follows the browser; anything else overrides it.'
         plan:
           type: string
-          enum: [free, member, pro]
+          enum: [free, home, pro]
           description: |
             Set by an operator through `PUT /customer`, or by an operator's own
             `PATCH /profile`; never by the account itself. Stored on the user record.
@@ -2141,7 +2142,7 @@ components:
             record.
         planRequested:
           type: string
-          enum: [member, pro]
+          enum: [home, pro]
           description: |
             The plan the account is waiting for (`PUT /waitlist`). Absent unless it is waiting. A
             request, never an entitlement: `plan` is what the account may do.
@@ -2187,7 +2188,7 @@ components:
           description: The plans `POST /billing/checkout` accepts, in plan order.
           items:
             type: string
-            enum: [member, pro]
+            enum: [home, pro]
 
     BillingSession:
       type: object
@@ -2221,11 +2222,11 @@ components:
           description: Absent until the person has signed in or chosen one; never invented.
         plan:
           type: string
-          enum: [free, member, pro]
+          enum: [free, home, pro]
           description: As `Profile.plan`, read with the same fallback — an unknown stored value lists as `free`.
         planRequested:
           type: string
-          enum: [member, pro]
+          enum: [home, pro]
           description: As on `Profile` — present only while the account is waiting.
         requestedAt:
           type: string
@@ -2385,7 +2386,7 @@ components:
       properties:
         plan:
           type: string
-          enum: [member, pro]
+          enum: [home, pro]
           description: The plan to wait for. `free` is refused with 400, because everybody has it.
 
     AlreadyOnPlan:

@@ -46,9 +46,7 @@ async function signedInSelling(context: BrowserContext, checkouts: string[]): Pr
     ),
   )
   await context.route('**/api/projects', (route) => route.fulfill(json([])))
-  await context.route('**/api/billing', (route) =>
-    route.fulfill(json({ plans: ['member', 'pro'] })),
-  )
+  await context.route('**/api/billing', (route) => route.fulfill(json({ plans: ['home', 'pro'] })))
   await context.route('**/api/billing/checkout', (route) => {
     checkouts.push(route.request().postData() ?? '')
     return route.fulfill(json({ url: CHECKOUT }))

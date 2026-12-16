@@ -50,7 +50,7 @@ const model = (over: Partial<ProjectsInput> = {}) =>
   projectsModel({
     local: [],
     server: undefined,
-    plan: 'member',
+    plan: 'home',
     session: 'signed-in',
     online: true,
     syncStates: () => undefined,
