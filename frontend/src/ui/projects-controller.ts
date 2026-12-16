@@ -70,6 +70,12 @@ export interface ProjectsHost extends ReactiveControllerHost {
   /** What the browser last said about the network. */
   readonly online: boolean
   /**
+   * Whether startup has opened the application (ADR 0024). Until it has, the browser may be
+   * about to sign in, so nothing is made for anybody: no empty catalogue adopted, no default
+   * project. `undefined`, in a host without startup, counts as open.
+   */
+  readonly startupOpen?: boolean
+  /**
    * Each plan's project limit as `GET /plans` serves it (backend #101), for the locked slots
    * (#388); `undefined` until the cache or the server has answered.
    */
@@ -433,6 +439,7 @@ export class ProjectsController implements ReactiveController {
       server: facts.server,
       serverStale: facts.serverStale || session !== 'signed-in',
       plan: facts.plan,
+      ...(facts.accountPending ? { accountPending: true } : {}),
       ...(facts.reportedLimit === undefined ? {} : { reportedLimit: facts.reportedLimit }),
       ...(facts.reportedPlanLimit === undefined
         ? {}
@@ -494,9 +501,12 @@ export class ProjectsController implements ReactiveController {
     // data is adopted: an empty one is left for the account's default project, which waits for
     // the server list (`makeDefaultProject`). A no-op anywhere else. A failure leaves the page
     // offering to create a project instead, which loses nothing.
-    await adoptLegacyCatalogue(defaultProjectName(), store, { adoptEmpty: !signedIn }).catch(
-      () => undefined,
-    )
+    // Before startup has decided, the browser may be about to sign in: the empty catalogue
+    // waits too, and the shell reads again once startup opens.
+    const open = this.host.startupOpen !== false
+    await adoptLegacyCatalogue(defaultProjectName(), store, {
+      adoptEmpty: !signedIn && open,
+    }).catch(() => undefined)
     const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
     const facts = await readProjectFacts(store.cache(), fresh, signedIn)
     if (generation !== this.sessionGeneration) return
@@ -630,6 +640,8 @@ export class ProjectsController implements ReactiveController {
     generation: number,
   ): Promise<void> {
     if (this.makingDefault !== undefined || this.defaultFailed) return
+    // Startup decides first whose browser this is (ADR 0024); see `ProjectsHost.startupOpen`.
+    if (this.host.startupOpen === false) return
     // A creation in flight — by hand, its entry not yet indexed — would make this a second one.
     // It holds the busy registry until it is indexed; the idle refresh after it reads again.
     if (projectActionRunning()) return
@@ -672,7 +684,7 @@ export class ProjectsController implements ReactiveController {
     try {
       const request: NewProject = { name: defaultProjectName() }
       if (target === 'local') {
-        await createLocalProject(request, this.store())
+        await this.makeLocalDefault(request)
       } else {
         await this.createSynced(request).catch((error: unknown) => {
           if (!(error instanceof CreatedLocallyError)) throw error
@@ -684,6 +696,27 @@ export class ProjectsController implements ReactiveController {
     } catch (error) {
       console.error('The default project could not be made.', error)
       this.defaultFailed = true
+    }
+  }
+
+  /**
+   * A local default is the browser's own catalogue, adopted: the database already open, where a
+   * device recorded before the server list arrived already is. A new database instead would be
+   * switched to under an open form, and leave that device behind in a second project.
+   *
+   * Held like a creation (`beginProjectAction`), so no read or manual creation lands halfway.
+   * Should adoption decline — a catalogue this device already knows — a new project is made.
+   */
+  private async makeLocalDefault(request: NewProject): Promise<void> {
+    const store = this.store()
+    const end = beginProjectAction()
+    try {
+      await adoptLegacyCatalogue(request.name, store, { adoptEmpty: true })
+    } finally {
+      end()
+    }
+    if ((await store.cache().readLocalProjects()).length === 0) {
+      await createLocalProject(request, store)
     }
   }
 

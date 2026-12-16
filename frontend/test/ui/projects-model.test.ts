@@ -310,6 +310,14 @@ describe('the limit', () => {
     expect(only(four, { reportedLimit: 5, reportedPlanLimit: 3 }).overLimit).toBe(false)
   })
 
+  it('creates nothing while the account is pending: the plan, and so the kind, is not known', () => {
+    // Signed in, the profile not yet heard: the plan reads as Free, the default, and a Home
+    // account's project would be made local-only by mistake.
+    const pending = only([], { plan: 'free', accountPending: true })
+
+    expect(pending.canCreate).toEqual(no('plan-unknown'))
+  })
+
   it('free may create its one project, then no more', () => {
     expect(only([], { plan: 'free' }).canCreate).toEqual(ok)
     expect(only(one, { plan: 'free' }).canCreate).toEqual(no('limit'))

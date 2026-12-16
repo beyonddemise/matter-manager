@@ -19,7 +19,7 @@ import { page, userEvent } from 'vitest/browser'
 import type { CachedProfile, LocalProjectEntry } from '../../src/data/index.js'
 import { PROJECT_DOCUMENT_ID } from '../../src/domain/documents/project.js'
 import type { Plan } from '../../src/domain/plan.js'
-import type { AppShell } from '../../src/ui/app-shell.js'
+import type { AppShell, StartupGate } from '../../src/ui/app-shell.js'
 import '../../src/ui/app-shell.js'
 import {
   CURRENT_PROJECT_KEY,
@@ -43,11 +43,12 @@ import {
 import { CreatedLocallyError } from '../../src/ui/project-actions.js'
 import { beginProjectAction, projectActionRunning } from '../../src/ui/project-busy.js'
 import type { NewProject, Project } from '../../src/ui/projects.js'
-import type { ProjectsInput } from '../../src/ui/projects-model.js'
+import { type ProjectsInput, projectsModel } from '../../src/ui/projects-model.js'
 import type { SyncableProject } from '../../src/ui/sync/manager.js'
 import '../../src/ui/styles/app.css'
 import type { BillingApi } from '../../src/ui/billing.js'
 import type { Profile } from '../../src/ui/profile.js'
+import type { Probe } from '../../src/ui/startup.js'
 import type { ProjectsView } from '../../src/ui/views/projects.js'
 import type { WaitlistApi, WaitlistOutcome } from '../../src/ui/waitlist.js'
 import {
@@ -61,7 +62,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
-import { openGate } from './support/startup-gate.js'
+import { gate, openGate } from './support/startup-gate.js'
 
 /**
  * Phase C, task 8: the shell lands on the projects page and hands it everything it needs, and
@@ -225,6 +226,8 @@ interface Options {
    * first-run tests pass {@link memoryStorage}.
    */
   readonly defaultProjectStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
+  /** The startup gate; one that opens at once (`openGate`) by default. */
+  readonly gate?: StartupGate
   /** The default project's synchronized creation; one that records and resolves by default. */
   readonly createSynced?: (
     input: ProjectsInput,
@@ -301,7 +304,7 @@ async function mount(options: Options = {}) {
       .redirect=${options.redirect ?? (() => {})}
       .checkoutRereads=${[0, 0, 0]}
       .backfill=${backfill}
-      .gate=${openGate()} .projectStore=${store}
+      .gate=${options.gate ?? openGate()} .projectStore=${store}
       .signOutPushTimeoutMs=${options.signOutPushTimeoutMs}
       .defaultProjectStorage=${options.defaultProjectStorage ?? DEFAULT_ALREADY_GIVEN}
       .createSynced=${options.createSynced ?? (async () => {})}
@@ -622,6 +625,63 @@ describe('the first run', () => {
   })
 })
 
+describe('creating before the profile is heard', () => {
+  it('offers no Create until the plan is known, so a Home project is never made local', async () => {
+    // A fresh sign-in forgets the cached profile; until GET /profile answers, the plan reads as
+    // the default, Free, and Create would make a local-only project for a Home account.
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    let answer: () => Promise<void> = async () => {}
+    const { element } = await mount({
+      store,
+      list: async () => [],
+      // As `resolveProfileLocale` does, once GET /profile answers: the cache, then the word.
+      followLocale: async (_onLocale: unknown, onProfile?: () => void) => {
+        answer = async () => {
+          await store.cache().writeProfile(profile({ plan: 'home', projectLimit: 3 }))
+          onProfile?.()
+        }
+      },
+    })
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    const view = projectsView(element) as ProjectsView
+
+    expect(projectsModel(view.input).canCreate).toEqual({ allowed: false, reason: 'plan-unknown' })
+
+    await answer()
+    await inputSettles(element, (i) => i.plan === 'home', 'the plan never arrived')
+    expect(projectsModel(view.input).canCreate).toEqual({ allowed: true })
+    expect(projectsModel(view.input).createTarget).toBe('synced')
+  })
+})
+
+describe('the first run, while startup decides (ADR 0024)', () => {
+  it('adopts nothing until startup opens: the browser may be about to sign in', async () => {
+    // No token yet, the methods probe unanswered: startup is deciding. A Google return's token
+    // may land any moment, and an empty catalogue adopted now would be a project its account
+    // never asked for — on Pro, one it has no use for.
+    let answer: (probe: Probe) => void = () => {}
+    const deciding: StartupGate = {
+      readRefreshToken: async () => undefined,
+      probe: () =>
+        new Promise<Probe>((resolve) => {
+          answer = resolve
+        }),
+      now: () => 1_800_000_000,
+    }
+    const { store } = await mount({ session: 'unanswered', gate: deciding })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await store.cache().readLocalProjects()).toEqual([])
+
+    // A deployment without sign-in: startup opens, and the first run adopts as it always did.
+    answer({ kind: 'no-sign-in' })
+    await waitUntil(
+      async () => (await store.cache().readLocalProjects()).length === 1,
+      'never adopted once open',
+    )
+    expect(await store.cache().readLocalProjects()).toMatchObject([{ name: 'My SmartHome' }])
+  })
+})
+
 describe('the default project, My SmartHome (#389)', () => {
   /** A shell for an account with no project anywhere, remembering into a fresh store. */
   async function firstRun(over: Options = {}) {
@@ -645,8 +705,9 @@ describe('the default project, My SmartHome (#389)', () => {
     expect(await store.cache().readLocalProjects()).toMatchObject([
       { name: 'My SmartHome', account: 'google|1' },
     ])
-    // Not the legacy catalogue: signed in, an empty one is left for the default to replace.
-    expect((await store.cache().readLocalProjects())[0]?.dbName).not.toBe('project_local')
+    // The catalogue itself, the database this browser already has open: a device recorded
+    // before the list arrived is in My SmartHome, and nothing is switched under an open form.
+    expect((await store.cache().readLocalProjects())[0]?.dbName).toBe('project_local')
     expect(createSynced).not.toHaveBeenCalled()
     expect(storage().getItem('mm-default-project')).toBe(JSON.stringify(['google|1']))
   })
@@ -814,6 +875,26 @@ describe('the default project, My SmartHome (#389)', () => {
     await waitUntil(() => attempts === 2, 'never tried again')
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(attempts).toBe(2)
+  })
+
+  it('makes none while the browser waits at the sign-in screen (ADR 0024)', async () => {
+    // No session and a reachable API: startup decides on the sign-in screen. Nothing is the
+    // account's yet, so nothing is made for it, whatever the stored facts say.
+    const { element, store, storage } = await firstRun({
+      session: 'signed-out',
+      gate: gate({
+        kind: 'reachable',
+        methods: { google: true, github: false, email: true, passkeys: false },
+      }),
+    })
+
+    await waitUntil(
+      () => element.querySelector('[data-gate-heading]') !== null,
+      'no sign-in screen',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await store.cache().readLocalProjects()).toEqual([])
+    expect(storage().getItem('mm-default-project')).toBeNull()
   })
 
   it('gives a Home account with a project on another device no second one', async () => {

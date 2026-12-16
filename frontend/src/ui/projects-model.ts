@@ -253,6 +253,11 @@ export type CreateRefusal =
   | 'limit'
   /** Online and signed in, but the server's list is unheard or stale, so a server create is blind. */
   | 'offline-server'
+  /**
+   * Signed in, but the account's profile is not heard yet, so neither is its plan: until it is,
+   * the plan reads as the default, and a Home account's project would be made local-only.
+   */
+  | 'plan-unknown'
 
 /** Everything the page needs. */
 export interface ProjectsModel {
@@ -318,6 +323,11 @@ export interface ProjectsInput {
   readonly serverStale?: boolean
   /** The cached plan; `free` on a device that never signed in. */
   readonly plan: Plan
+  /**
+   * Signed in with no profile heard yet (`ProjectFacts.accountPending`): {@link plan} is then
+   * the default, not the account's, so nothing is created on the strength of it.
+   */
+  readonly accountPending?: boolean
   /** The server's `projectLimit`, when heard: the account's own limit (ADR 0020). */
   readonly reportedLimit?: number
   /** The server's `planProjectLimit`, when heard: what the plan includes today. */
@@ -564,6 +574,8 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     graceUntil: deadlines.length === 0 ? undefined : Math.min(...deadlines),
     canCreate: gate<CreateRefusal>(
       [signedIn, input.session === 'checking' ? 'offline-server' : 'signed-out'],
+      // The plan decides the kind (local or synchronized), so it must be the account's.
+      [input.accountPending !== true, 'plan-unknown'],
       [canOwnAnother(ownedCount, input.reportedLimit), 'limit'],
       // A server create needs the server to have just answered: an unheard or stale list cannot
       // vouch for the count the service will check.

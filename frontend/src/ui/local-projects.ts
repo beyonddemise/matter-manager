@@ -587,10 +587,11 @@ async function holdsUserContent(database: PouchDB.Database): Promise<boolean> {
  * (ruling C-R7, refined): nothing indexed and no server list remembered. A brand-new device then
  * has one project, under the default name (#389), rather than a page with nothing to open and
  * nowhere to record a device. A signed-in browser passes `adoptEmpty: false`: there the account's
- * default project is made once its server list is known (`projects-controller.ts`), synchronized
- * on a plan that syncs, and an empty catalogue adopted first would be a second, local one. Anywhere else an empty catalogue would be a
- * project nobody made — beside other projects, or for a Home account that has just removed their last
- * local copy, whose projects are on the server and whose plan it would count against.
+ * default project is decided once its server list is known (`projects-controller.ts`) — on a
+ * plan that syncs a synchronized one, beside which an adopted catalogue would be a second, local
+ * project; on Free this very catalogue, adopted then. Anywhere else an empty catalogue would be
+ * a project nobody made — beside other projects, or for a Home account that has just removed
+ * their last local copy, whose projects are on the server and whose plan it would count against.
  *
  * An entry an earlier build adopted without a name — it asked for one on the projects page,
  * which no longer does (#389) — is given `name`, and so is a nameless `project` document such a
@@ -638,6 +639,9 @@ export async function adoptLegacyCatalogue(
     dbName: PROJECT_DATABASE_NAME,
     name: existing?.name ?? name,
     ...clientField(existing?.client),
+    // Whose it is, as a created project is stamped: signed in, the account's default (#389).
+    // Best effort: an account not yet known leaves it unstamped, as adoption always did.
+    ...accountField(await deps.account().catch(() => undefined)),
     createdAt: deps.now(),
   })
 }

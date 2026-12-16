@@ -1861,6 +1861,10 @@
   <source>This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved. Updating reloads the app and clears what you typed here, so note anything you need first; a setup code is also on the device or its label.</source>
   <target>Dieses Projekt wurde mit einer neueren Version von Matter Manager gespeichert, daher kann diese Version es nicht ändern. Nichts wurde gespeichert. Das Aktualisieren lädt die App neu und löscht Ihre Eingaben hier, notieren Sie also vorher, was Sie brauchen; ein Einrichtungscode steht auch auf dem Gerät oder seinem Etikett.</target>
 </trans-unit>
+<trans-unit id="sf79ea1f1b8a09461">
+  <source>Waiting for your account</source>
+  <target>Wartet auf Ihr Konto</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

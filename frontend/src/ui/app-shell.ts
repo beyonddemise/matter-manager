@@ -1324,6 +1324,12 @@ export class AppShell extends LitElement implements ViewHost {
    */
   protected override updated(changed: PropertyValues<this>): void {
     this.observeFooter()
+    // Startup opening is when the first run may adopt the catalogue or make the account's
+    // default project (`ProjectsHost.startupOpen`): the reads before it made nothing.
+    if (changed.has('startup')) {
+      const was = changed.get('startup') as Startup | undefined
+      if (this.startup?.kind === 'open' && was?.kind !== 'open') void this.projects.refresh(false)
+    }
     // A gate screen arriving puts focus on its first control (WCAG 2.4.3): the first sign-in
     // method, or Try again. Only on arrival, so a re-render never steals it back.
     if (changed.has('startup')) {
@@ -1608,6 +1614,11 @@ export class AppShell extends LitElement implements ViewHost {
       },
     )
     this.projects.start()
+  }
+
+  /** Whether startup has opened the application; see `ProjectsHost.startupOpen`. */
+  get startupOpen(): boolean {
+    return this.startup?.kind === 'open'
   }
 
   /** The projects: their facts, the open project, and replication. */

@@ -458,6 +458,7 @@
 'sf78bc12f7d5ef1f9': `Die Warteliste ist nicht erreichbar. Bitte versuchen Sie es erneut.`,
 'sf78c048617264a07': `Diese Seite hat keine Berechtigung, eine Kamera zu verwenden. Erlauben Sie den Kamerazugriff für diese Seite in Ihrem Browser, oder geben Sie den Code ein.`,
 'sf79de50470de29c9': `Dieses Projekt ist zu groß, um es als eine Datei zu exportieren. Es wurde nichts heruntergeladen.`,
+'sf79ea1f1b8a09461': `Wartet auf Ihr Konto`,
 'sf80c83f83ecaeb11': `Diesen Schritt prüfen`,
 'sf8113792b44d84dc': `Ein Gerät braucht einen Namen; darüber finden Sie es später wieder.`,
 'sf9cd491d8a947311': `Melden Sie sich zum Start einmal online an`,
