@@ -21,6 +21,7 @@ import {
   type Repository,
   repository,
 } from './repository.js'
+import { readsNewerSchema } from './schema-gate.js'
 
 /** Everything M2 reads and writes in a project database. */
 export interface ProjectRepositories {
@@ -56,7 +57,10 @@ export function projectRepositories(
 ): ProjectRepositories {
   // One resolver for the database, so a read and the change feed reaching the same conflict at
   // the same moment share one resolution instead of racing to write two.
-  const resolver = conflictResolver(database)
+  // Asked by every operation, and again at every commit point (#373): a marker replication has
+  // just delivered stops the next write, merges included.
+  const newerSchema = () => readsNewerSchema(database)
+  const resolver = conflictResolver(database, async () => !(await newerSchema()))
 
   const devices = repository<StoredDevice>(
     database,
@@ -64,6 +68,7 @@ export function projectRepositories(
     now,
     (document) => resolver.resolve(document, mergeDevice),
     keyState,
+    newerSchema,
   )
 
   return {
@@ -85,6 +90,9 @@ export function projectRepositories(
           // do (#302): resolution writes, and the locked contract refuses every write. The
           // conflict keeps replicating untouched and the first unlocked resolver merges it.
           if ((await keyStateOf(keyState))?.kind === 'locked') return undefined
+          // Of a newer schema, likewise (#373): the merge writes, and this build may not know
+          // every shape it would be merging. The first build that does resolves it.
+          if (await newerSchema()) return undefined
           return resolver.resolve(document as StoredDevice, mergeDevice)
         },
         ...(onError === undefined ? {} : { onError }),

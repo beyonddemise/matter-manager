@@ -22,7 +22,7 @@
 
 import PouchDB from 'pouchdb-browser'
 import { isLocalOnlyDatabase, type LocalCache } from '../data/index.js'
-import { type AuthMethodsApi, authMethodsApi } from './auth-methods.js'
+import { type AuthMethodsApi, authMethodsApi, probeAuthMethods } from './auth-methods.js'
 import { type BillingApi, billingApi } from './billing.js'
 import { answeringTestVendors, type CatalogApi, catalogApi } from './catalog.js'
 import { ensureDeviceKey } from './db/device-key.js'
@@ -31,6 +31,7 @@ import {
   localDatabase,
   localProfileCache,
   rawDatabase,
+  recheckSchemaOnInboundMarkers,
   refreshKeyStateOnInboundKeys,
   removeLocalDatabases,
 } from './db/project-database.js'
@@ -55,6 +56,7 @@ import {
   signOut,
 } from './session.js'
 import { type SignInMethodsApi, signInMethodsApi } from './sign-in-methods.js'
+import type { Probe } from './startup.js'
 import { type ManagerDependencies, type SyncManager, syncManager } from './sync/manager.js'
 import { type RemoteDatabase, remoteProject } from './sync/remote.js'
 import { pullOnce, type Syncable, type SyncState } from './sync/replication.js'
@@ -296,6 +298,11 @@ export function authMethods(fetchImpl: typeof fetch = fetch): AuthMethodsApi {
   return authMethodsApi(API_BASE, fetchImpl)
 }
 
+/** Whether the API is there, for startup (ADR 0024): `GET /auth/methods`, uncached, bounded. */
+export function signInProbe(fetchImpl: typeof fetch = fetch): Promise<Probe> {
+  return probeAuthMethods(API_BASE, fetchImpl)
+}
+
 /** Email sign-in, wired to the API and this device's refresh-token store. */
 export function emailSignInClient(fetchImpl: typeof fetch = fetch): EmailSignIn {
   return emailSignIn(API_BASE, pouchRefreshTokenStore(localDatabase()), fetchImpl)
@@ -407,7 +414,12 @@ export function projectSync(
     // Before the view notification, on both inbound paths: an inbound `key:*` document means
     // the database's memoised key state (#302) is stale, and the re-read `onIncoming` triggers
     // must already decrypt with the fresh one.
-    onInboundDocs: refreshKeyStateOnInboundKeys,
+    // And a `schema:*` marker means a newer client has written here (#373): the views must
+    // drop their editing controls and the shell offer the update.
+    onInboundDocs: (dbName, docIds) => {
+      refreshKeyStateOnInboundKeys(dbName, docIds)
+      recheckSchemaOnInboundMarkers(dbName, docIds)
+    },
     ...(onState === undefined ? {} : { onState }),
     ...(onIncoming === undefined ? {} : { onIncoming }),
   })
