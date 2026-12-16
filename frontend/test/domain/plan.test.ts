@@ -224,12 +224,6 @@ describe('reading a plan name from outside this build', () => {
   )
 })
 
-<<<<<<< HEAD
-describe('lowestPlanWith (#399)', () => {
-  it('names the first plan, in upgrade order, that includes the feature', () => {
-    expect(lowestPlanWith('transfer')).toBe('pro')
-    expect(lowestPlanWith('clientName')).toBe('pro')
-=======
 describe('the plan name a request carries, until backend #105 is deployed (#384)', () => {
   it('sends Home as member, which servers before and after #105 both accept', () => {
     expect(PLANS.map(wirePlan)).toEqual(['free', 'member', 'pro'])
@@ -239,6 +233,12 @@ describe('the plan name a request carries, until backend #105 is deployed (#384)
     // What is sent must come back as the same plan, or a reread profile would disagree.
     for (const plan of PLANS) expect(readPlan(wirePlan(plan))).toBe(plan)
     expect(Object.keys(WIRE_PLANS)).toEqual(['home'])
->>>>>>> feat/399-pro-to-home
+  })
+})
+
+describe('lowestPlanWith (#399)', () => {
+  it('names the first plan, in upgrade order, that includes the feature', () => {
+    expect(lowestPlanWith('transfer')).toBe('pro')
+    expect(lowestPlanWith('clientName')).toBe('pro')
   })
 })
