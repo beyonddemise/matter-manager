@@ -1839,6 +1839,10 @@
   <source>Stays writable</source>
   <target>Bleibt bearbeitbar</target>
 </trans-unit>
+<trans-unit id="s6d2843dd9e1b4dae">
+  <source>Client: <x id="0" equiv-text="${row.client}"/></source>
+  <target>Kunde: <x id="0" equiv-text="${row.client}"/></target>
+</trans-unit>
 </body>
 </file>
 </xliff>

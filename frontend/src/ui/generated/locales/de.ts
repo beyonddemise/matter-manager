@@ -199,6 +199,7 @@
 's6a567d97c0b01ee6': `Ihre letzte Zahlung ist nicht eingegangen. Aktualisieren Sie Ihre Zahlungsmethode unter „Abrechnung verwalten“.`,
 's6abb1cd87fe0114e': `Home`,
 's6b427df33932c20d': `Mitwirkende verlieren den Zugriff. Ihre Kopie auf diesem Gerät bleibt bearbeitbar, und Sie können sie innerhalb von 90 Tagen wieder auf den Server stellen. Danach löscht der Server das Projekt.`,
+'s6d2843dd9e1b4dae': str`Kunde: ${0}`,
 's6d3f81dc4bcacbda': `Zuletzt verwendet`,
 's6d468ceb366416f1': str`Am ${0} wird es archiviert und 90 Tage später gelöscht.`,
 's6d71a4b6ca2b0e83': `Behalten Sie eines auf diesem Gerät, um daran weiterzuarbeiten, oder exportieren Sie die übrigen.`,

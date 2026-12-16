@@ -1849,3 +1849,52 @@ describe('a plan change ahead (#397)', () => {
     expect(text(find(view, '[data-keep-writable]'))).toContain('Bleibt bearbeitbar')
   })
 })
+
+describe('client names after leaving Pro (#399)', () => {
+  const named = project({ projectId: 'p1', dbName: 'project_p1', name: 'Villa', client: 'Weber' })
+
+  it('shows the client read-only in a Home row, and does not offer to change it', async () => {
+    const view = await page({ plan: 'home', reportedLimit: 3, server: [named] })
+
+    expect(text(find(view, '[data-row="project_p1"] [data-client]')).trim()).toBe('Client: Weber')
+    await click(view, '[data-rename]', find(view, '[data-row="project_p1"]'))
+    expect(view.querySelector('[data-rename-form] [data-field="client"]')).toBeNull()
+  })
+
+  it('keeps the client when a Home owner renames the project', async () => {
+    const view = await page({ plan: 'home', reportedLimit: 3, server: [named] })
+    await click(view, '[data-rename]', find(view, '[data-row="project_p1"]'))
+    type(view, '[data-rename-form] [data-field="name"]', 'Villa Rosa')
+    await click(view, '[data-save]')
+    await settled(view)
+
+    expect(recorded.updated).toEqual([['p1', { name: 'Villa Rosa' }]])
+  })
+
+  it('shows the client read-only on a Free card', async () => {
+    const view = await page({
+      plan: 'free',
+      local: [entry({ dbName: 'project_local_a', name: 'Villa', client: 'Weber' })],
+    })
+    expect(text(find(view, '[data-row="project_local_a"] [data-client]')).trim()).toBe(
+      'Client: Weber',
+    )
+  })
+
+  it('says nothing about a client where there is none', async () => {
+    const view = await page({ plan: 'home', reportedLimit: 3, server: [project()] })
+    expect(view.querySelector('[data-row] [data-client]')).toBeNull()
+  })
+
+  it('makes it editable again on Pro', async () => {
+    const view = await page({ plan: 'pro', reportedLimit: -1, server: [named] })
+    await click(view, '[data-rename]', find(view, '[data-row="project_p1"]'))
+    expect(view.querySelector('[data-rename-form] [data-field="client"]')).not.toBeNull()
+  })
+
+  it('says it in German', async () => {
+    await activateLocale('de')
+    const view = await page({ plan: 'home', reportedLimit: 3, server: [named] })
+    expect(text(find(view, '[data-row="project_p1"] [data-client]')).trim()).toBe('Kunde: Weber')
+  })
+})

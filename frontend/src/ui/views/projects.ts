@@ -5,7 +5,7 @@ import '@awesome.me/webawesome-pro/dist/components/tooltip/tooltip.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type TemplateResult } from 'lit'
 import { type LocalProjectEntry, ProjectLockedError } from '../../data/index.js'
-import { DEFAULT_PLAN, planSyncs, showsUpgrade } from '../../domain/plan.js'
+import { DEFAULT_PLAN, PLAN_FEATURES, planSyncs, showsUpgrade } from '../../domain/plan.js'
 import { projects, provisioningEscrowKey } from '../composition.js'
 import { writeCurrentProjectId } from '../current-project.js'
 import {
@@ -867,7 +867,7 @@ export class ProjectsView extends LitElement {
             ])}
             ${this.renderLifecycle(row, false)}
           </div>
-          ${this.renderRowNote(row)}
+          ${this.renderClient(row)} ${this.renderRowNote(row)}
         </div>
       </wa-card>
     `
@@ -932,7 +932,7 @@ export class ProjectsView extends LitElement {
         <div class="wa-cluster wa-gap-xs app-row-content">
           <div class="wa-cluster wa-gap-2xs app-project-name">${this.renderName(row, false, true)}</div>
           ${this.renderLocation(row)} ${this.renderSync(row)} ${this.renderLifecycle(row)}
-          ${this.renderRowNote(row)}
+          ${this.renderClient(row)} ${this.renderRowNote(row)}
         </div>
         <div class="wa-cluster wa-gap-2xs app-row-actions">
           ${this.renderOpen(row)} ${this.renderMenu(row)}
@@ -1194,6 +1194,16 @@ export class ProjectsView extends LitElement {
    * because Open is missing and the reader would otherwise not know why. Other refusals are said
    * where they are met — on the disabled pen, beside a disabled menu item, or after an attempt.
    */
+  /**
+   * Who the project is for, read-only, on a plan without client names (#399, ADR 0025). A
+   * client given on Pro is kept after a downgrade: it is shown here rather than dropped, and Pro
+   * makes it editable again in its table. Nothing where there is no client.
+   */
+  private renderClient(row: Row): TemplateResult | typeof nothing {
+    if (row.client === undefined || PLAN_FEATURES[this.input.plan].clientName) return nothing
+    return html`<span class="app-empty" data-client>${msg(str`Client: ${row.client}`)}</span>`
+  }
+
   private renderRowNote(row: Row): TemplateResult | typeof nothing {
     const { open } = row.actions
     if (open.reason === undefined) return nothing
