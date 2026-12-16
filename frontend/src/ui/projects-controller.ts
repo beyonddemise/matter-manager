@@ -513,6 +513,8 @@ export class ProjectsController implements ReactiveController {
       adoptEmpty: checked === false && open,
     }).catch(() => undefined)
     const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
+    // Its epoch with it: a newer list landing while this reads must not vouch for this one.
+    const freshAsked = this.freshEpoch
     const facts = await readProjectFacts(store.cache(), fresh, signedIn)
     if (generation !== this.sessionGeneration) return
     // Read across an action: possibly from before it, so neither shown nor applied. Applying it
@@ -526,7 +528,7 @@ export class ProjectsController implements ReactiveController {
     // A fresh list may have just proved an owner's copy an orphan; detaching it changes the
     // index, so these facts are then already out of date and the idle refresh applies their
     // successor instead.
-    if (await this.detachOrphans(generation)) return
+    if (await this.detachOrphans(generation, freshAsked)) return
     this.apply()
   }
 
@@ -545,14 +547,17 @@ export class ProjectsController implements ReactiveController {
    * and is recorded in {@link detachFailed}, so it is tried once per fresh list rather than on
    * every idle refresh — which a failed detach itself triggers, by ending like any action.
    *
+   * @param generation the session the read belongs to; a detach stops once it has ended
+   * @param freshAsked the {@link freshEpoch} of the list the read classified with — captured
+   *   with that list, as a newer one may land meanwhile
    * @returns whether the index changed — here, or in another tab this one yielded to
    */
-  private async detachOrphans(generation: number): Promise<boolean> {
+  private async detachOrphans(generation: number, freshAsked: number): Promise<boolean> {
     // Only a list asked for after the last action began or ended proves anything: see
     // `freshEpoch`. The action's own refresh fetches the next one. And nothing while an action
     // holds the shell, as `apply` waits: a list fetched inside it carries its epoch, and the
     // copy the action is promoting would read as an orphan.
-    if (projectActionRunning() || this.freshEpoch !== projectActionEpoch()) return false
+    if (projectActionRunning() || freshAsked !== projectActionEpoch()) return false
     const orphans = detachableOrphans(projectsModel(this.input())).filter(
       (row) => !this.detachFailed.has(row.dbName),
     )

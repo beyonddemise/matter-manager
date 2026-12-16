@@ -1264,6 +1264,54 @@ describe('which project is open', () => {
 })
 
 describe('a project the server deleted for good (#290)', () => {
+  it('classifies orphans only by a list as new as the epoch it is checked against', async () => {
+    // Found by review. A read classifies with the list it captured; a newer list landing
+    // while it reads moved the epoch it was checked against, so a list from before an action
+    // passed as if it came after — and a project that list predates read as an orphan.
+    localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
+    const base = isolatedProjectStore()
+    let hold: Promise<void> | undefined
+    const store: LocalProjectDependencies = {
+      ...base,
+      cache: () => ({
+        ...base.cache(),
+        readProfile: async () => {
+          const cached = await base.cache().readProfile()
+          await hold
+          return cached
+        },
+      }),
+    }
+    let listed: Project[] = []
+    // The first list, asked for inside an action, does not yet name the project.
+    const end = beginProjectAction()
+    const { element } = await mount({
+      store,
+      local: [copy],
+      cachedProfile: profile(),
+      list: async () => listed,
+    })
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+
+    // The action ends; the read it queues starts with that older list, and is held.
+    let release: () => void = () => {}
+    hold = new Promise((resolve) => {
+      release = resolve
+    })
+    listed = [project()]
+    end()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // A newer list naming the project lands while that read is held.
+    void projectsView(element)?.refresh?.()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    hold = undefined
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    const entries = await base.cache().readLocalProjects()
+    expect(entries.map((candidate) => candidate.dbName)).toEqual(['project_p1'])
+  })
+
   it('detaches nothing while an action holds the shell, even on a list fetched inside it', async () => {
     // Found by review. A list asked for during an action carries that action's epoch, so the
     // epoch alone lets it through, and the copy an action is promoting could be taken for an
