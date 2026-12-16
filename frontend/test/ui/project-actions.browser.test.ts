@@ -1520,3 +1520,91 @@ describe('downloading a server-only project to export it (#398)', () => {
     expect(w.log).toEqual([])
   })
 })
+
+describe('a project the grace archived, with no copy here (#421)', () => {
+  /** The owner's project the read-only grace archived: still readable until the server deletes it. */
+  const archived = (w: ReturnType<typeof world>): Project => {
+    const project: Project = {
+      projectId: `archived-${counter}`,
+      dbName: `project_archived-${counter}`,
+      name: 'Golf',
+      role: 'owner',
+      owner: { ownerType: 'user', ownerId: 'me' },
+      archived: true,
+      autoArchived: true,
+    }
+    w.server.push(project)
+    w.state.onPull = async () => {
+      await w.database(project.dbName).bulkDocs([device('device:one'), device('device:two')])
+    }
+    return project
+  }
+
+  it('downloads it in full with one pull, then stops replicating it', async () => {
+    const w = world()
+    const golf = archived(w)
+    const { model, row } = await w.view(golf.dbName)
+
+    await w.actions.download(model, row)
+
+    expect(await w.cache.readLocalProjects()).toEqual([
+      expect.objectContaining({ dbName: golf.dbName, projectId: golf.projectId, role: 'owner' }),
+    ])
+    expect(await w.count(golf.dbName)).toBe(2)
+    // Replicated for the one pull only: the server refuses every write to an archived project.
+    expect(w.log).toEqual(['set', `pull ${golf.projectId}`, 'set', `readable ${golf.dbName}`])
+    expect(w.sets.at(-1)?.some((p) => p.projectId === golf.projectId)).toBe(false)
+    // Read again, it is a copy of an archived project like any other, still marked by the grace.
+    const after = await w.view(golf.dbName)
+    expect(after.row).toMatchObject({ location: 'local', archived: true })
+    expect(after.row.lifecycle?.state).toBe('auto-archived')
+    expect(w.updated).toEqual([])
+    expect(w.state.refreshed).toBe(1)
+  })
+
+  it('stops replicating it when the pull fails too, and says the download did not finish', async () => {
+    const w = world()
+    const golf = archived(w)
+    w.state.pullFails = true
+    const { model, row } = await w.view(golf.dbName)
+
+    expect(await refusal(w.actions.download(model, row))).toBe('not-downloaded')
+    expect(w.sets.at(-1)?.some((p) => p.projectId === golf.projectId)).toBe(false)
+  })
+
+  it('downloads it in full to export it', async () => {
+    const w = world()
+    const golf = archived(w)
+    const { model, row } = await w.view(golf.dbName)
+
+    await w.actions.downloadForExport(model, row)
+
+    expect(await w.count(golf.dbName)).toBe(2)
+    expect(w.sets.at(-1)?.some((p) => p.projectId === golf.projectId)).toBe(false)
+  })
+
+  it('keeps it on Free as an editable local project, the server’s untouched', async () => {
+    const w = world()
+    const golf = archived(w)
+    const before = structuredClone(w.server)
+    const { model, row } = await w.view(golf.dbName, { plan: 'free', reportedLimit: 1 })
+
+    await w.actions.keep(model, row)
+
+    const entries = await w.cache.readLocalProjects()
+    expect(entries).toHaveLength(1)
+    const kept = entries[0] as LocalProjectEntry
+    expect(kept.projectId).toBeUndefined()
+    expect(kept.dbName.startsWith('project_local_')).toBe(true)
+    const devices = await w
+      .database(kept.dbName)
+      .allDocs({ startkey: 'device:', endkey: 'device:\uffff' })
+    expect(devices.rows.map((r) => r.id)).toEqual(['device:one', 'device:two'])
+    expect((await w.view(kept.dbName, { plan: 'free', reportedLimit: 1 })).row).toMatchObject({
+      location: 'local',
+      editable: true,
+    })
+    expect(w.updated).toEqual([])
+    expect(w.server).toEqual(before)
+  })
+})

@@ -58,6 +58,7 @@ import type { ExportConfirmDetail } from './project-export-dialog.js'
 import './project-export-dialog.js'
 import { clearFields, fieldValue, type Sort, sortRows } from './projects-helpers.js'
 import {
+  deletionText,
   freeGraceText,
   graceText,
   introText,
@@ -1206,7 +1207,20 @@ export class ProjectsView extends LitElement {
     return html`<span class="app-empty" data-client>${msg(str`Client: ${row.client}`)}</span>`
   }
 
+  /**
+   * The line under a row's name: for a project the grace archived with no copy here, the day the
+   * server deletes it (#421), since downloading it before then is the last way to its codes;
+   * otherwise why the row does not open, when it does not.
+   */
   private renderRowNote(row: Row): TemplateResult | typeof nothing {
+    const { lifecycle } = row
+    if (
+      row.location === 'server' &&
+      lifecycle?.state === 'auto-archived' &&
+      lifecycle.deleteAfter !== undefined
+    ) {
+      return html`<span class="app-empty" data-delete-after>${deletionText(lifecycle.deleteAfter)}</span>`
+    }
     const { open } = row.actions
     if (open.reason === undefined) return nothing
     const note = openRefusalText(open.reason)

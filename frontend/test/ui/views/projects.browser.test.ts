@@ -1470,9 +1470,61 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     const tip = text(find(view, '[data-row="project_p3"] [data-lifecycle-tip]'))
     expect(tip).toContain('Dec 20, 2026')
     expect(tip).toContain('Upgrading brings it back')
-    // Nothing to open or act on: the row explains, an upgrade restores.
+    // Said on the row too, not only behind the tag: downloading before then is the last way to
+    // its codes (#421).
+    expect(text(find(view, '[data-row="project_p3"] [data-delete-after]')).trim()).toBe(
+      'The server deletes it on Dec 20, 2026.',
+    )
+    // Nothing to open: it can only be read, downloaded or exported.
     expect(view.querySelector('[data-row="project_p3"] [data-open]')).toBeNull()
-    expect(view.querySelector('[data-row="project_p3"] [data-actions]')).toBeNull()
+    expect(text(item(view, 'project_p3', 'download'))).toContain('Download')
+    expect(text(item(view, 'project_p3', 'export'))).toContain('Export project')
+    expect(item(view, 'project_p3', 'restore')).toBeNull()
+    expect(item(view, 'project_p3', 'keep')).toBeNull()
+  })
+
+  it('names no deletion day the server did not send (#421)', async () => {
+    const view = await page(
+      overInput({
+        local: [],
+        server: [
+          project({
+            projectId: 'p3',
+            dbName: 'project_p3',
+            name: 'Delta',
+            archived: true,
+            autoArchived: true,
+          }),
+        ],
+        reportedLimit: 3,
+      }),
+    )
+    expect(view.querySelector('[data-row="project_p3"] [data-delete-after]')).toBeNull()
+    expect(text(item(view, 'project_p3', 'download'))).toContain('Download')
+  })
+
+  it('on Free, keeps one on this device, saying when the server deletes the archived one (#421)', async () => {
+    const view = await page({
+      plan: 'free',
+      reportedLimit: 1,
+      local: [],
+      server: [
+        project({
+          projectId: 'p3',
+          dbName: 'project_p3',
+          name: 'Delta',
+          archived: true,
+          autoArchived: true,
+          deleteAfter: DELETE,
+        }),
+      ],
+    })
+    await choose(view, 'project_p3', 'keep')
+
+    const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]')).trim()
+    expect(said).toBe(
+      'The archived project on the server stays as it is, readable by you until the server deletes it. The server deletes it on Dec 20, 2026.',
+    )
   })
 
   it('leaves the owner’s own archive as it was', async () => {

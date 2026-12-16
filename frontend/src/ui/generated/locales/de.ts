@@ -349,6 +349,7 @@
 'sbca1ca2f16f1ce33': str`Die übrigen ${0} werden dann schreibgeschützt.`,
 'sbd65c5758efd65aa': `Matter-Manager-Etiketten`,
 'sbe294870a557225c': `Ein manueller Kopplungscode hat 11 oder 21 Ziffern. Leerzeichen und Bindestriche zählen nicht mit, es kommt nur auf die Ziffern an.`,
+'sbe7dbaf7b9be77c2': `Das archivierte Projekt auf dem Server bleibt, wie es ist, und für Sie lesbar, bis der Server es löscht.`,
 'sc00a88b90cd60661': `Verwerfen`,
 'sc0850f0956176caf': `Der Bezahlvorgang wurde abgebrochen. Es wurde nichts berechnet.`,
 'sc16e00a7a8b2fde2': `Zurück`,

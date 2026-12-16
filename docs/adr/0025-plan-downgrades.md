@@ -64,9 +64,11 @@ The full facts and the issue list are in `docs/superpowers/specs/2026-12-16-plan
 - The client name is kept after leaving Pro. It is read-only below Pro and editable again on Pro.
 - A kept project is a new local project. Upgrading later does not merge it back into the server
   project it came from. If both still exist, the owner sees two projects.
-- A project the grace has already archived, with no copy on a device, still offers nothing until
-  an upgrade restores it. Whether to serve an archived project's database to its owner for a
-  download is left open.
+- A project the grace has already archived, with no copy on a device, can still be downloaded,
+  exported or, on Free, kept until the server deletes it at `deleteAfter`. Its row says that
+  day (#421). The server keeps an archived database readable to its participants and still
+  recovers its key, so this is the owner's last way to the codes. The download is a single pull,
+  never live replication, because the server refuses every write to it.
 - We considered applying a switch at once and prorating, as Stripe does by default. We rejected
   it: the owner would lose writable projects mid-period, with no warning, for a plan they had
   already paid for.

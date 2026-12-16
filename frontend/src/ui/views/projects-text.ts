@@ -258,6 +258,16 @@ export function dateText(seconds: number): string {
 }
 
 /**
+ * The day the server deletes a project the grace archived, as a sentence of its own (#211,
+ * #421): in the row's tooltip, on a row with no copy here, and in the dialog that keeps one.
+ *
+ * @param seconds `deleteAfter`, in epoch seconds
+ */
+export function deletionText(seconds: number): string {
+  return msg(str`The server deletes it on ${dateText(seconds)}.`)
+}
+
+/**
  * The page-wide notice of a plan change scheduled for the end of the paid period (#397, ADR
  * 0025): the day and the plan, then what it does to the owner's server projects and what the
  * owner can do about it. Each count is said only when GET /plans `limits` names the new plan's
@@ -336,7 +346,7 @@ export function lifecycleText(lifecycle: Lifecycle, owner: boolean, swaps = true
       )
     : msg('Archived: this project was over its owner’s plan limit.')
   const at = lifecycle.deleteAfter
-  const when = at === undefined ? '' : msg(str`The server deletes it on ${dateText(at)}.`)
+  const when = at === undefined ? '' : deletionText(at)
   const restore = owner
     ? msg('Upgrading brings it back.')
     : msg('Only the owner can bring it back, by upgrading.')

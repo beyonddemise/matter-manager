@@ -1492,8 +1492,8 @@
   <target>Archiviert: Dieses Projekt lag über dem Tariflimit seines Eigentümers.</target>
 </trans-unit>
 <trans-unit id="s45bd381222907687">
-  <source>The server deletes it on <x id="0" equiv-text="${dateText(at)}"/>.</source>
-  <target>Der Server löscht es am <x id="0" equiv-text="${dateText(at)}"/>.</target>
+  <source>The server deletes it on <x id="0" equiv-text="${dateText(seconds)}"/>.</source>
+  <target>Der Server löscht es am <x id="0" equiv-text="${dateText(seconds)}"/>.</target>
 </trans-unit>
 <trans-unit id="s3dc3c2cd803595d9">
   <source>Upgrading brings it back.</source>
@@ -1858,6 +1858,10 @@
 <trans-unit id="s4627e9cb3b348a4a">
   <source>Manufacturer unknown</source>
   <target>Hersteller unbekannt</target>
+</trans-unit>
+<trans-unit id="sbe7dbaf7b9be77c2">
+  <source>The archived project on the server stays as it is, readable by you until the server deletes it.</source>
+  <target>Das archivierte Projekt auf dem Server bleibt, wie es ist, und für Sie lesbar, bis der Server es löscht.</target>
 </trans-unit>
 </body>
 </file>
