@@ -62,12 +62,14 @@ interface Mount {
   outcome?: TokenOutcome
   online?: boolean
   store?: LocalProjectDependencies
+  /** Holds every probe's answer back until it settles. */
+  probeHeld?: Promise<unknown>
 }
 
-/** Mounts the shell with the given startup facts and answers. */
 /** `value`, in a later task. */
 const later = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value)))
 
+/** Mounts the shell with the given startup facts and answers. */
 async function mount(options: Mount) {
   await Promise.all(
     ['wa-page', 'wa-button', 'wa-card', 'wa-tag', 'wa-callout'].map((name) =>
@@ -77,7 +79,10 @@ async function mount(options: Mount) {
   const answers = { probe: options.probe ?? METHODS }
   // The answers come in a later task, as a real `fetch` does, never within the microtasks of
   // the render that asked: the views rendered meanwhile finish their own updates first.
-  const probes = vi.fn(() => later(answers.probe))
+  const probes = vi.fn(async () => {
+    await options.probeHeld
+    return later(answers.probe)
+  })
   const gate: StartupGate = {
     readRefreshToken: async () => options.token,
     probe: probes,
@@ -384,6 +389,31 @@ describe('another person signing in', () => {
 
     expect(element.querySelector('[data-user-email]')?.textContent ?? '').not.toContain('ada@')
     expect(element.querySelector('[data-nav-email]')?.textContent ?? '').not.toContain('ada@')
+  })
+})
+
+describe('a probe overtaken by a session', () => {
+  it('leaves the app open, with the notice, when that session ends before the probe answers', async () => {
+    // A fresh browser back from Google: the handoff exchange signs it in while the methods probe
+    // asked at boot is still out, and then the server ends that session. The late probe answers
+    // a question nobody is asking any more; the ended session is a notice, not the gate.
+    let release = () => {}
+    const probeHeld = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { element, play, probes } = await mount({ probeHeld })
+    await play({ kind: 'refreshed', expiresIn: 300 })
+    await waitUntil(() => element.querySelector('[data-sign-out]') !== null, 'never signed in')
+
+    await play({ kind: 'ended' })
+    release()
+    // The probe's own answer, then whatever the shell made of it.
+    await probes.mock.results[0]?.value
+    await later(undefined)
+    await element.updateComplete
+
+    expect(screen(element)).toBeNull()
+    expect(element.querySelector('[data-session-ended]')).not.toBeNull()
   })
 })
 
