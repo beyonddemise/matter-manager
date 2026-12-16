@@ -1,4 +1,4 @@
-import { expect, recordDevice, test } from './fixtures'
+import { expect, goOffline, goOnline, openSignedIn, recordDevice, test } from './fixtures'
 
 /**
  * Offline behaviour, which is what ADR 0002 makes this application for.
@@ -12,8 +12,8 @@ import { expect, recordDevice, test } from './fixtures'
 test('a device can be recorded with no connectivity at all', async ({ page, context }) => {
   // The scenario the product exists for: somebody in a basement, in front of a device, with a
   // label they cannot scan and no signal.
-  await page.goto('/')
-  await context.setOffline(true)
+  await openSignedIn(page)
+  await goOffline(context)
 
   await recordDevice(page, 'Cellar meter', 'Cellar')
 
@@ -21,12 +21,12 @@ test('a device can be recorded with no connectivity at all', async ({ page, cont
 })
 
 test('it is still there when connectivity comes back', async ({ page, context }) => {
-  await page.goto('/')
-  await context.setOffline(true)
+  await openSignedIn(page)
+  await goOffline(context)
   await recordDevice(page, 'Cellar meter', 'Cellar')
   await expect(page.getByText('Cellar meter')).toBeVisible()
 
-  await context.setOffline(false)
+  await goOnline(context)
   await page.reload()
 
   // Nothing was waiting on a network round trip to be real. A device that appeared while
@@ -37,20 +37,20 @@ test('it is still there when connectivity comes back', async ({ page, context })
 test('says it is offline, quietly', async ({ page, context }) => {
   // Unobtrusive on purpose: nothing here is blocked by being offline, so this explains a delay
   // in sharing rather than a loss of function. A banner would overstate it.
-  await page.goto('/')
-  await context.setOffline(true)
+  await openSignedIn(page)
+  await goOffline(context)
   await page.evaluate(() => window.dispatchEvent(new Event('offline')))
 
   await expect(page.locator('[data-offline]')).toBeVisible()
 })
 
 test('stops saying so once the network is back', async ({ page, context }) => {
-  await page.goto('/')
-  await context.setOffline(true)
+  await openSignedIn(page)
+  await goOffline(context)
   await page.evaluate(() => window.dispatchEvent(new Event('offline')))
   await expect(page.locator('[data-offline]')).toBeVisible()
 
-  await context.setOffline(false)
+  await goOnline(context)
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
 
   await expect(page.locator('[data-offline]')).toHaveCount(0)
@@ -65,10 +65,10 @@ test('opens every view from the service worker with the network gone', async ({
   // injects into index.html), so an installed application opens *every* section offline — not
   // just the one route the first visit happened to render. Reloading offline first makes the
   // claim honest: nothing below can be living off the online visit's module registry.
-  await page.goto('/')
+  await openSignedIn(page)
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
 
-  await context.setOffline(true)
+  await goOffline(context)
   await page.reload()
 
   const views: readonly [string, string][] = [
@@ -89,12 +89,12 @@ test('opens from the service worker with the network gone', async ({ page, conte
   // The strongest claim the suite makes, and the only place it can be made: the application
   // opens with no connectivity at all. That depends on the worker having precached the shell
   // on the first visit, which no unit test can observe.
-  await page.goto('/')
+  await openSignedIn(page)
   // Waiting for the worker to be *controlling*, not merely registered. A registration that has
   // not taken control yet serves nothing, so reloading at that moment would test the network.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
 
-  await context.setOffline(true)
+  await goOffline(context)
   const reloaded = await page.reload()
 
   // Served by the worker, with no network to serve it. A 200 here with `context.setOffline`
