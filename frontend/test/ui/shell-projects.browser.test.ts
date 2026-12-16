@@ -1894,7 +1894,11 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     await pageView(element, 'mobile')
     const dialog = await openUpgrade(element)
-    await waitUntil(() => dialog.querySelector('[data-plan-card="home"]') !== null, 'no cards')
+    // The Projects row, not the `home` card: the built-in tables draw that card too (#384).
+    await waitUntil(
+      () => dialog.querySelector('[data-plan-card] [data-row="Projects"]') !== null,
+      'no cards',
+    )
 
     const cards = [...dialog.querySelectorAll('wa-card[data-plan-card]')] as HTMLElement[]
     expect(cards.map((card) => card.getAttribute('data-plan-card'))).toEqual([
@@ -1920,7 +1924,10 @@ describe('upgrading', () => {
     })
     await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     const dialog = await openUpgrade(element)
-    await waitUntil(() => dialog.querySelector('[data-plan-card="home"]') !== null, 'no matrix')
+    await waitUntil(
+      () => dialog.querySelector('[data-plan-card] [data-row="Projects"]') !== null,
+      'no matrix',
+    )
 
     // The chrome is localized; the matrix is the operator's published copy, shown verbatim.
     expect(text(dialog)).toContain('Ihr Plan')
