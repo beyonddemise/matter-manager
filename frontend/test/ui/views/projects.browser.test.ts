@@ -10,7 +10,7 @@ import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { type LocalProjectEntry, ProjectLockedError } from '../../../src/data/index.js'
 import { CURRENT_PROJECT_KEY } from '../../../src/ui/current-project.js'
@@ -1959,6 +1959,31 @@ describe('a plan change ahead (#397)', () => {
     expect(recorded.refreshed).toBe(1)
   })
 
+  it.each([
+    // Today's backend, before PR #111, refuses the unknown field (400) or an unknown project (404).
+    ['refused', 'The server did not accept this'],
+    ['not-found', 'This project is no longer on the server'],
+  ] as const)(
+    'says it calmly when the server answers the choice with %s',
+    async (reason, words) => {
+      updateFails = new ProjectUpdateError(reason)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        const view = await page(ahead(2))
+
+        await choose(view, 'project_p2', 'chooseWritable')
+        await settled(view)
+        expect(text(find(view, '[data-error]')).trim()).toBe(words)
+        expect(recorded.refreshed).toBe(1)
+        // A known refusal, not a fault: nothing is logged, and the page goes on.
+        expect(logged).not.toHaveBeenCalled()
+        expect(view.querySelector('[data-row="project_p2"]')).not.toBeNull()
+      } finally {
+        logged.mockRestore()
+      }
+    },
+  )
+
   it('against a backend without keepOnDowngrade, announces the change but offers no choice', async () => {
     // The frontend deploys before backend PR #111: an older list carries no field at all.
     const view = await page({
@@ -1975,10 +2000,16 @@ describe('a plan change ahead (#397)', () => {
   })
 
   it('says nothing while no change is scheduled', async () => {
+    // Today's backend before PR #108: /profile carries no pendingChange, though the list may
+    // already report the choice. Neither the callout, the tag nor the choice may show.
     const { pendingChange: _p, ...none } = ahead(2)
     const view = await page(none)
     expect(view.querySelector('[data-plan-change]')).toBeNull()
     expect(view.querySelector('[data-keep-writable]')).toBeNull()
+    for (const row of ['project_p1', 'project_p2']) {
+      expect(item(view, row, 'chooseWritable')).toBeNull()
+      expect(item(view, row, 'unchooseWritable')).toBeNull()
+    }
   })
 
   it('says it in German, formally', async () => {
