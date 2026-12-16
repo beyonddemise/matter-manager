@@ -11,9 +11,10 @@ const created: PouchDB.Database[] = []
  * A local index and project databases of the test's own, for the shell's `projectStore` seam.
  *
  * The shell adopts the first-run catalogue and reads the index on every mount; without this, a
- * shell test would write a `project` document into the browser's real `project_local` and list
- * it in the real `mm-local`, and the next file to read either would find it. Names are unique per
- * call, because PouchDB caches handles by name.
+ * shell test would write a `project` document into the file's `project_local` and list it in the
+ * file's `mm-local`, and the next test in the same file to read either would find it. Files are
+ * already kept apart by `isolate-databases.ts` (#372); this keeps the tests within a file apart.
+ * Names are unique per call, because PouchDB caches handles by name.
  */
 export function isolatedProjectStore(): LocalProjectDependencies {
   counter += 1
