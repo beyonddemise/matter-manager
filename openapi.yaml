@@ -972,11 +972,12 @@ paths:
         - **Plan, entitlement and billing move together, from one side.** When exactly one copy
           is linked to a Stripe customer, that copy's: Stripe is the source of truth for a billed
           account's plan. Otherwise the side whose plan changed since the move; equal plans keep
-          the current copy's, with the higher project limit recorded for that plan. Plans that
-          differ with no base to say which changed, or that both changed, are refused
-          (`plan-conflict`): set both copies to the intended plan with `PUT /customer`, each by
-          its address, then merge. Two different Stripe customers are refused
-          (`billing-conflict`); settle that in Stripe, then reconcile by hand.
+          the current copy's, with the project limit of the copy whose limit alone changed since
+          the move (a pro→free→pro round trip records a lower one), else the higher one recorded
+          for that plan. Plans that differ with no base to say which changed, or that both
+          changed, are refused (`plan-conflict`): set both copies to the intended plan with
+          `PUT /customer`, each by its address, then merge. Two different Stripe customers are
+          refused (`billing-conflict`); settle that in Stripe, then reconcile by hand.
         - **No caps:** per-record limits on passkeys, device keys and refresh tokens apply at
           the next write that enforces them, not here.
 
@@ -985,7 +986,10 @@ paths:
         If a sign-in, webhook or another operator changes either copy in between, both are
         re-read and the merge recomputed; after five attempts the answer is 409
         `concurrent-change`. The old copy is never deleted at a revision the merge has not
-        absorbed, so no write is lost.
+        absorbed, so no write is lost. When the first write lands but the delete does not, the
+        current copy records which revision of the old copy it absorbed, and the next attempt,
+        or a later merge, merges against that revision. So an item the first write copied
+        over and that either copy has removed since stays removed.
 
         **Not a no-op when repeated:** once merged, the subject no longer has two records and a
         repeat answers 404 `not-diverged`.
@@ -1018,18 +1022,26 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '409':
           description: |
-            Nothing was merged. `reason` says why:
+            The merge did not complete: the old copy was not deleted and still holds everything
+            it held. `reason` says why:
 
             - `unexplained-copies`: there are not exactly two copies with exactly one of them
               stamped by a move of the other, so nothing says which copy is current. Reconcile
-              by hand. Nothing was written.
-            - `billing-conflict`: the copies are linked to different Stripe customers. Nothing
-              was written.
+              by hand.
+            - `billing-conflict`: the copies are linked to different Stripe customers.
             - `plan-conflict`: the copies hold different plans and either both changed it or no
-              base says which did. Nothing was written.
-            - `concurrent-change`: the copies kept changing through every attempt. Safe to
-              retry. The current copy may already hold part of the merge, but the old copy still
-              holds everything it held.
+              base says which did.
+            - `concurrent-change`: the copies kept changing through every attempt.
+
+            With `unexplained-copies`, `billing-conflict` or `plan-conflict`, nothing was
+            written, unless a copy changed during this merge after its first attempt had already
+            written the current copy; the merge then stops with that write in place.
+            With `concurrent-change`, the current copy may already hold part of the merge.
+            Retrying is safe either way. A retry merges against the old copy's revision that the
+            partial write absorbed, so it brings back nothing that either copy removed since and
+            deletes the old copy only at a revision it has absorbed. As in any merge, what it
+            cannot place (in `conservative` mode, what it cannot prove was added) is left out and
+            counted in `dropped`. Once the refusal is settled, the retry completes the merge.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/MergeRefused' }
@@ -2443,11 +2455,20 @@ components:
             move, and in `conservative` mode items nothing proves were added after it. Tell the
             person: dropped passkeys and device keys are registered again, devices whose refresh
             token was dropped sign in again.
-          required: [passkeys, deviceKeys, refreshTokens]
+          required: [passkeys, deviceKeys, refreshTokens, identities]
           properties:
             passkeys: { type: integer, minimum: 0 }
             deviceKeys: { type: integer, minimum: 0 }
             refreshTokens: { type: integer, minimum: 0, description: Live entries only. }
+            identities:
+              type: integer
+              minimum: 0
+              description: |
+                Linked providers (GitHub, OIDC, ...) either copy held that the merged record no
+                longer links: rebound differently on each copy, held by one copy only in
+                `conservative` mode, or unlinked on one copy. A provider still linked, if to a
+                rebound subject, is not counted. The next sign-in with such a provider re-links it
+                by verified address, or, where the address differs, starts a separate account.
 
     # Spelled out like `NotAnOperator`, for the same reason: it pins the reasons it can carry.
     MergeRefused:
