@@ -659,6 +659,20 @@ it('stops the refresher when the user signs out, before the sign-out runs', asyn
   expect(stop).toHaveBeenCalledOnce()
 })
 
+it('returns to the landing page once signed out', async () => {
+  // Signing out removes what the account put on this browser, so the page it was on (the
+  // account, a synced project's devices) has nothing left to show. `/` always has something.
+  window.location.hash = '#/account'
+  const { element, play, signOutOf } = await driven()
+  await play({ kind: 'refreshed', expiresIn: 300 })
+  await waitUntil(() => element.querySelector('[data-sign-out]') !== null, 'not signed in')
+  ;(element.querySelector('[data-sign-out]') as HTMLElement).click()
+  await waitUntil(() => element.querySelector('[data-confirm-sign-out]') !== null, 'no dialog')
+  ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
+  await waitUntil(() => signOutOf.mock.calls.length > 0, 'never signed out')
+  await waitUntil(() => window.location.hash === '#/', `still on ${window.location.hash}`)
+})
+
 it('stops the refresher when the shell is removed', async () => {
   const { element, stop } = await driven()
   element.remove()
