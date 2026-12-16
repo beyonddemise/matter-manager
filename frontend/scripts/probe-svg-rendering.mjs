@@ -225,6 +225,12 @@ const PAINT = [
     svg: box('', `${filterRegion}<style>svg { filter: url(#o) }</style>`),
   },
   { name: 'filter= on the root', svg: box('filter="url(#o)"', filterRegion) },
+  {
+    // Matches only once a real pointer is over the plan, never when the sanitiser asks (#375).
+    name: 'filter: drop-shadow on the root, on :hover',
+    svg: box('', '<style>svg:hover { filter: drop-shadow(-250px -250px 0 lime) }</style>'),
+    hover: true,
+  },
 ]
 
 /** A plan whose DTD declares an external entity. The sanitiser must refuse it outright. */
@@ -256,14 +262,18 @@ const useBombSvg = (spell) => {
 /** A path of `n` vertices, three bytes each. */
 const vertices = (n) => `M0 0${' h1'.repeat(n)}`
 
-/** `levels` markers, each a 300-vertex path whose marker-mid is the level below: 300^levels paints. */
+/**
+ * `levels` markers, each a 100-vertex path whose marker-mid is the level below: 100^levels
+ * paints. 100 rather than 300 since #375 weights a marker by its vertices: one level of 300 on
+ * 300 is over the budget, so the sanitiser would refuse it rather than defuse it.
+ */
 const markerBombSvg = (levels) => {
   let defs = ''
   for (let i = 0; i < levels; i += 1) {
     const nested = i > 0 ? ` marker-mid="url(#m${i - 1})"` : ''
-    defs += `<marker id="m${i}" markerWidth="1" markerHeight="1"><path d="${vertices(300)}" stroke="black"${nested}/></marker>`
+    defs += `<marker id="m${i}" markerWidth="1" markerHeight="1"><path d="${vertices(100)}" stroke="black"${nested}/></marker>`
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs>${defs}</defs><path d="${vertices(300)}" marker-mid="url(#m${levels - 1})"/></svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs>${defs}</defs><path d="${vertices(100)}" marker-mid="url(#m${levels - 1})"/></svg>`
 }
 
 /** Documents the sanitiser must refuse outright. Never rendered by the probe, in any mode. */
@@ -271,10 +281,14 @@ const BOMBS = {
   'the <use> bomb': useBombSvg((id) => id),
   'the percent-encoded <use> bomb': useBombSvg((id) => id.replace('l', '%6C')),
   'the 400,000-vertex marker': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><marker id="m"><circle r="1"/></marker><path d="${vertices(400_000)}" marker-mid="url(#m)"/></svg>`,
+  // #375: the marker is on the <use>, and the 200,000 vertices it lands on are in the copy.
+  'the marker on a <use>': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><marker id="m"><circle r="1"/></marker><defs><path id="p" d="${vertices(200_000)}"/></defs><use href="#p" marker-mid="url(#m)"/></svg>`,
+  // #375: two elements, but 2,000 vertices each painting a 50,000-vertex marker.
+  'the 50,000-vertex marker on 2,000 vertices': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><marker id="m"><path d="${vertices(50_000)}" stroke="black"/></marker><path d="${vertices(2_000)}" marker-mid="url(#m)"/></svg>`,
 }
 
 /**
- * Documents the sanitiser accepts once it has defused them: the 300×300×300 marker bomb, which
+ * Documents the sanitiser accepts once it has defused them: the 100×100×100 marker bomb, which
  * cannot nest once marker-* is gone from inside every marker. Checked by structure, never
  * rendered: with `--bypass-sanitiser` rendering it would hang the probe.
  */
@@ -577,11 +591,14 @@ async function measure(withPolicy) {
       if (!mode.startsWith('img'))
         for (const [index, fixture] of PAINT.entries()) {
           await tab.evaluate(([m, i]) => window.__paint(m, i), [mode, index])
+          // A real pointer over the painting holder (`.geometry`), for the `:hover` fixture.
+          if (fixture.hover) await tab.mouse.move(800, 400, { steps: 3 })
           await tab.waitForTimeout(100)
           const png = (await tab.screenshot()).toString('base64')
           if (await tab.evaluate((p) => window.__paintedOutside(p), png))
             r.fired.push(`escaped: ${fixture.name}`)
           await tab.evaluate(() => window.__unpaint())
+          if (fixture.hover) await tab.mouse.move(0, 0)
         }
       await tab.close()
       results[mode] = { ...r, received: [...new Set(received)], strays: [...new Set(strays)] }
