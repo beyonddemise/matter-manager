@@ -164,6 +164,11 @@ export interface ServerProject {
   readonly autoArchived?: boolean
   /** When the server may hard-delete the archived project, in seconds since the epoch. */
   readonly deleteAfter?: number
+  /**
+   * The owner chose to keep it writable when a scheduled downgrade takes effect (#397). Cached so
+   * an offline page still shows the choice; absent reads as no choice.
+   */
+  readonly keepOnDowngrade?: boolean
 }
 
 /**

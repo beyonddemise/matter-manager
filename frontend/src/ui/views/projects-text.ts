@@ -12,7 +12,15 @@ import { msg, str } from '@lit/localize'
 import { getLocale } from '../i18n/localization.js'
 import type { ActionRefusal } from '../project-actions.js'
 import type { UpdateFailure } from '../projects.js'
-import type { CreateRefusal, Lifecycle, Location, Refusal, RowActions } from '../projects-model.js'
+import type {
+  CreateRefusal,
+  Lifecycle,
+  Location,
+  PlanChangeAhead,
+  Refusal,
+  RowActions,
+} from '../projects-model.js'
+import { planName } from '../upgrade-dialog.js'
 
 /** Every reason the page may have to say why something is not possible. */
 export type Reason = Refusal | CreateRefusal | UpdateFailure | ActionRefusal
@@ -121,6 +129,10 @@ export function actionText(action: MenuAction): string {
       return msg('Make read-only')
     case 'keep':
       return msg('Keep on this device')
+    case 'chooseWritable':
+      return msg('Keep writable after the plan change')
+    case 'unchooseWritable':
+      return msg('Don’t keep writable after the plan change')
   }
 }
 
@@ -243,6 +255,43 @@ export function freeGraceText(
  */
 export function dateText(seconds: number): string {
   return new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }).format(seconds * 1000)
+}
+
+/**
+ * The page-wide notice of a plan change scheduled for the end of the paid period (#397, ADR
+ * 0025): the day and the plan, then what it does to the owner's server projects and what the
+ * owner can do about it. Each count is said only when the server named the new limit; the
+ * published matrix is display copy (ADR 0020), so it is never counted from.
+ */
+export function planChangeAheadText(change: PlanChangeAhead): string {
+  const date = dateText(change.at)
+  const plan = planName(change.plan)
+  if (!change.syncs)
+    return [
+      msg(str`On ${date} your plan changes to ${plan}, which does not synchronize.`),
+      msg(str`Your ${change.owned} projects on the server become read-only then.`),
+      msg('Keep one on this device to go on working on it, or export the others.'),
+    ].join(' ')
+  const head = msg(str`On ${date} your plan changes to ${plan}.`)
+  const { limit, readOnlyAfter } = change
+  if (readOnlyAfter === 0) return `${head} ${msg('All your projects stay writable.')}`
+  if (limit === undefined || readOnlyAfter === undefined)
+    return `${head} ${msg(
+      'Choose the projects that stay writable; projects over the new plan’s limit become read-only then.',
+    )}`
+  return [
+    head,
+    msg(str`It includes ${limit} projects; you have ${change.owned} on the server.`),
+    msg(str`Choose the ones that stay writable (${change.chosen} of ${limit} chosen).`),
+    readOnlyAfter === 1
+      ? msg('The other one becomes read-only then.')
+      : msg(str`The other ${readOnlyAfter} become read-only then.`),
+  ].join(' ')
+}
+
+/** The tag on a project its owner chose to keep writable after the plan change (#397). */
+export function keepWritableTagText(): string {
+  return msg('Stays writable')
 }
 
 /** The word on a row's read-only-grace tag (#211, #284); the tooltip says the rest. */

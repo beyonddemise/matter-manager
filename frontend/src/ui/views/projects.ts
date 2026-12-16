@@ -61,6 +61,7 @@ import {
   freeGraceText,
   graceText,
   introText,
+  keepWritableTagText,
   keptLocalText,
   lifecycleTagText,
   lifecycleText,
@@ -68,6 +69,7 @@ import {
   type MenuAction,
   openRefusalText,
   overLimitText,
+  planChangeAheadText,
   reasonText,
   swapText,
 } from './projects-text.js'
@@ -382,6 +384,29 @@ export class ProjectsView extends LitElement {
   }
 
   /**
+   * The owner's choice ahead of a scheduled downgrade (#397): keep this project writable on the
+   * day, or withdraw that. A plain `PATCH`, like a rename: nothing changes on this device or on
+   * the server until the day. The list is read again afterwards, worked or not, so the notice's
+   * count and the tags follow the server's word.
+   */
+  private setKeepOnDowngrade(row: Row, keepOnDowngrade: boolean): void {
+    const { projectId } = row
+    if (projectId === undefined) return
+    void this.run(async () => {
+      try {
+        await updateProject(
+          { api: this.api ?? projects(), online: () => this.input.online },
+          projectId,
+          { keepOnDowngrade },
+        )
+      } finally {
+        // Best effort: a failed re-read must not replace the refusal the reader needs to see.
+        await this.refresh?.().catch(() => undefined)
+      }
+    })
+  }
+
+  /**
    * Creates a project where the model says it goes.
    *
    * Always on this device first (spec decision 9, #326). When the model sends it to the server,
@@ -507,6 +532,10 @@ export class ProjectsView extends LitElement {
     }
     // Neither loses anything: a lock can be lifted the same way, and keeping one active only
     // takes a free slot. So neither is asked first.
+    if (action === 'chooseWritable' || action === 'unchooseWritable') {
+      this.setKeepOnDowngrade(row, action === 'chooseWritable')
+      return
+    }
     if (action === 'keepActive' || action === 'makeReadOnly') {
       this.setReadOnly(row, action === 'makeReadOnly')
       return
@@ -686,6 +715,16 @@ export class ProjectsView extends LitElement {
               ${msg('Offline: new projects stay on this device for now.')}
             </p>`
           : nothing
+      }
+      ${
+        // A downgrade scheduled for the end of the paid period (#397): announced before it
+        // happens, with what it does here. A warning: on the day, writes may stop.
+        model.pendingChange === undefined
+          ? nothing
+          : html`<wa-callout variant="warning" data-plan-change>
+              <wa-icon slot="icon" name="calendar"></wa-icon>
+              ${planChangeAheadText(model.pendingChange)}
+            </wa-callout>`
       }
       ${
         // While the grace has locked some of the reader's projects, the over-limit sentence's
@@ -1188,7 +1227,7 @@ export class ProjectsView extends LitElement {
    */
   private renderLifecycle(row: Row, swaps = true): TemplateResult | typeof nothing {
     const { lifecycle } = row
-    if (lifecycle === undefined) return nothing
+    if (lifecycle === undefined) return this.renderKeepWritable(row)
     const id = `app-lifecycle-${row.key}`
     const owner = row.role === undefined || row.role === 'owner'
     return html`<wa-tag
@@ -1206,6 +1245,19 @@ export class ProjectsView extends LitElement {
       <wa-tooltip data-lifecycle-tip for=${id} trigger="hover focus click">
         ${lifecycleText(lifecycle, owner, swaps)}
       </wa-tooltip>`
+  }
+
+  /**
+   * The owner's choice ahead of a scheduled downgrade (#397), on the row it applies to: a tag in
+   * the row's tag style, so the chosen projects can be told apart at a glance. Only while a
+   * change is scheduled; the menu changes the choice.
+   */
+  private renderKeepWritable(row: Row): TemplateResult | typeof nothing {
+    if (!row.keepOnDowngrade || this.input.pendingChange === undefined) return nothing
+    return html`<wa-tag data-keep-writable size="s" variant="success">
+      <wa-icon name="lock-open"></wa-icon>
+      <span class="app-tag-words">${keepWritableTagText()}</span>
+    </wa-tag>`
   }
 
   /**

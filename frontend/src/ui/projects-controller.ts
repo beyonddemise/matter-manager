@@ -20,6 +20,7 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit'
 import { isLocalOnlyDatabase } from '../data/index.js'
 import { DEFAULT_PLAN } from '../domain/plan.js'
+import { pendingChangeOf } from './billing.js'
 import { projectSync, projects } from './composition.js'
 import {
   PROJECT_CHANGED,
@@ -387,6 +388,7 @@ export class ProjectsController implements ReactiveController {
    */
   input(): ProjectsInput {
     const facts = this.facts ?? NO_FACTS
+    const change = pendingChangeOf(facts.billing)
     // `offline-held` is the shell's "a token is stored, the server unreachable" (#215): for
     // this page it is the same unknown as before the first answer, so it reads as `checking`.
     const believed = this.host.session
@@ -400,6 +402,7 @@ export class ProjectsController implements ReactiveController {
       ...(facts.reportedPlanLimit === undefined
         ? {}
         : { reportedPlanLimit: facts.reportedPlanLimit }),
+      ...(change === undefined ? {} : { pendingChange: change }),
       session,
       online: this.host.online,
       syncStates: (projectId) => this.shownState(projectId),

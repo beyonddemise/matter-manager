@@ -18,12 +18,13 @@
 
 import { msg, str } from '@lit/localize'
 import { html, nothing, type TemplateResult } from 'lit'
-import { type Plan, plansForSale } from '../../domain/plan.js'
+import { type Plan, planSyncs, plansForSale } from '../../domain/plan.js'
 import {
   type Billing,
   canCharge,
   checkoutReturnText,
   grantsPlan,
+  pendingChangeOf,
   type SessionOutcome,
 } from '../billing.js'
 import { getLocale } from '../i18n/localization.js'
@@ -112,6 +113,27 @@ function dates(billing: Billing): TemplateResult | typeof nothing {
   if (billing.cancelAtPeriodEnd)
     return html`<p data-billing-ends>${msg(str`Your subscription ends on ${date}.`)}</p>`
   return html`<p data-billing-next>${msg(str`Next billing date: ${date}`)}</p>`
+}
+
+/**
+ * A plan change Stripe has scheduled for the end of the period (#397, ADR 0025): the day, the
+ * plan, and where the owner acts on it. A warning, because on that day projects may stop taking
+ * writes; the counts and the choices are the projects page's, which has the list.
+ */
+function planChange(billing: Billing): TemplateResult | typeof nothing {
+  const change = pendingChangeOf(billing)
+  if (change === undefined) return nothing
+  const date = day(new Date(change.at * 1000).toISOString())
+  const what = msg(str`On ${date} your plan changes to ${planName(change.plan)}.`)
+  const next = planSyncs(change.plan)
+    ? msg('Choose on the Projects page which projects stay writable.')
+    : msg(
+        'Your projects on the server become read-only then. On the Projects page, keep one on this device, or export the others.',
+      )
+  return html`<wa-callout variant="warning" data-plan-change>
+    <wa-icon slot="icon" name="calendar"></wa-icon>
+    ${what} ${next}
+  </wa-callout>`
 }
 
 /**
@@ -215,7 +237,7 @@ export function renderBilling(
   // after a request: a live region that arrives together with its content is not announced.
   return html`<div data-billing class="wa-stack wa-gap-s">
     ${note}
-    ${billing === undefined ? nothing : html`${dates(billing)}${paymentProblem(billing)}`}
+    ${billing === undefined ? nothing : html`${dates(billing)}${planChange(billing)}${paymentProblem(billing)}`}
     <div data-billing-status role="status" class="wa-stack wa-gap-s">${problem}</div>
     ${actions ? html`<div class="wa-cluster wa-gap-s">${subscribe}${manage}</div>` : nothing}
     ${offline}

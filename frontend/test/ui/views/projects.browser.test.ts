@@ -1736,3 +1736,116 @@ describe('Home → Free: keeping a project on this device (#398)', () => {
     expect(callout).toContain('no new project can be created')
   })
 })
+
+describe('a plan change ahead (#397)', () => {
+  const AT = Date.parse('2027-01-15T12:00:00Z') / 1000
+  /** A Pro owner of three server projects, the first chosen to stay writable. */
+  const ahead = (projectLimit?: number): Partial<ProjectsInput> => ({
+    plan: 'pro',
+    reportedLimit: -1,
+    server: [
+      project({ projectId: 'p1', dbName: 'project_p1', name: 'Alpha', keepOnDowngrade: true }),
+      project({ projectId: 'p2', dbName: 'project_p2', name: 'Beta' }),
+      project({ projectId: 'p3', dbName: 'project_p3', name: 'Gamma' }),
+    ],
+    pendingChange: {
+      plan: 'home',
+      at: AT,
+      ...(projectLimit === undefined ? {} : { projectLimit }),
+    },
+  })
+
+  const item = (view: ProjectsView, key: string, action: string) =>
+    view.querySelector<HTMLElement & { disabled: boolean }>(
+      `[data-row="${key}"] [data-action="${action}"]`,
+    )
+
+  async function choose(view: ProjectsView, key: string, action: string): Promise<void> {
+    const found = item(view, key, action)
+    if (found === null) throw new Error(`no ${action} on ${key}`)
+    found.click()
+    await view.updateComplete
+  }
+
+  it('announces the day, the plan and the counts, and what the choices are', async () => {
+    const view = await page(ahead(2))
+    const notice = find(view, 'wa-callout[data-plan-change]')
+    expect(notice.getAttribute('variant')).toBe('warning')
+    expect(text(notice)).toContain(
+      'On Jan 15, 2027 your plan changes to Home. It includes 2 projects; you have 3 on the server.',
+    )
+    expect(text(notice)).toContain(
+      'Choose the ones that stay writable (1 of 2 chosen). The other one becomes read-only then.',
+    )
+  })
+
+  it('marks the chosen project, and offers the choice on the others', async () => {
+    const view = await page(ahead(2))
+    expect(text(find(view, '[data-row="project_p1"] [data-keep-writable]'))).toContain(
+      'Stays writable',
+    )
+    expect(view.querySelector('[data-row="project_p2"] [data-keep-writable]')).toBeNull()
+    expect(text(item(view, 'project_p2', 'chooseWritable'))).toContain(
+      'Keep writable after the plan change',
+    )
+    expect(item(view, 'project_p1', 'chooseWritable')).toBeNull()
+  })
+
+  it('saves a choice on the server, then reads the list again', async () => {
+    const view = await page(ahead(2))
+
+    await choose(view, 'project_p2', 'chooseWritable')
+    await settled(view)
+    expect(recorded.updated).toEqual([['p2', { keepOnDowngrade: true }]])
+    expect(recorded.refreshed).toBe(1)
+
+    await choose(view, 'project_p1', 'unchooseWritable')
+    await settled(view)
+    expect(recorded.updated.at(-1)).toEqual(['p1', { keepOnDowngrade: false }])
+  })
+
+  it('says nothing becomes read-only when the new plan has room', async () => {
+    const view = await page(ahead(5))
+    expect(text(find(view, '[data-plan-change]'))).toContain('All your projects stay writable.')
+  })
+
+  it('without the new limit, still names the day and asks for the choice', async () => {
+    const view = await page(ahead())
+    expect(text(find(view, '[data-plan-change]')).trim()).toBe(
+      'On Jan 15, 2027 your plan changes to Home. Choose the projects that stay writable; projects over the new plan’s limit become read-only then.',
+    )
+  })
+
+  it('before a change to Free, says every server project becomes read-only and how to keep one', async () => {
+    const view = await page({ ...ahead(), plan: 'home', pendingChange: { plan: 'free', at: AT } })
+    expect(text(find(view, '[data-plan-change]')).trim()).toBe(
+      'On Jan 15, 2027 your plan changes to Free, which does not synchronize. Your 3 projects on the server become read-only then. Keep one on this device to go on working on it, or export the others.',
+    )
+    expect(text(item(view, 'project_p2', 'keep'))).toContain('Keep on this device')
+    expect(item(view, 'project_p2', 'chooseWritable')).toBeNull()
+  })
+
+  it('says, when keeping one before a change to Free, that the server copy is writable until then', async () => {
+    const view = await page({ ...ahead(), plan: 'home', pendingChange: { plan: 'free', at: AT } })
+    await choose(view, 'project_p2', 'keep')
+
+    const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]'))
+    expect(said).toContain('stays as it is until your plan changes')
+  })
+
+  it('says nothing while no change is scheduled', async () => {
+    const { pendingChange: _p, ...none } = ahead(2)
+    const view = await page(none)
+    expect(view.querySelector('[data-plan-change]')).toBeNull()
+    expect(view.querySelector('[data-keep-writable]')).toBeNull()
+  })
+
+  it('says it in German, formally', async () => {
+    await activateLocale('de')
+    const view = await page(ahead(2))
+    expect(text(find(view, '[data-plan-change]')).trim()).toBe(
+      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Er umfasst 2 Projekte; Sie haben 3 auf dem Server. Wählen Sie die, die bearbeitbar bleiben (1 von 2 gewählt). Das übrige wird dann schreibgeschützt.',
+    )
+    expect(text(find(view, '[data-keep-writable]'))).toContain('Bleibt bearbeitbar')
+  })
+})

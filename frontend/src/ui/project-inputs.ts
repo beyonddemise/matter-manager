@@ -19,7 +19,7 @@ import type { LocalCache, LocalProjectEntry, ServerProject } from '../data/index
 import { DEFAULT_PLAN, type Plan } from '../domain/plan.js'
 import type { Billing } from './billing.js'
 import { cachedBilling, cachedPlan, cachedRequest, type PlanRequest } from './profile.js'
-import { type Project, readLifecycle } from './projects.js'
+import { type Project, readKeepOnDowngrade, readLifecycle } from './projects.js'
 import type { ListedProject } from './projects-model.js'
 
 /** The part of the projects page's input that is read from storage and the server. */
@@ -73,6 +73,7 @@ function remembered(project: ListedProject): ServerProject {
     archived: project.archived,
     ...(project.client === undefined ? {} : { client: project.client }),
     ...readLifecycle(project),
+    ...readKeepOnDowngrade(project),
   }
 }
 
@@ -90,6 +91,7 @@ function listed(project: ServerProject): ListedProject {
     archived,
     ...(project.client === undefined ? {} : { client: project.client }),
     ...readLifecycle({ ...project, archived }),
+    ...readKeepOnDowngrade(project),
   }
 }
 

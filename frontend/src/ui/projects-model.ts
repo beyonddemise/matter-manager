@@ -91,6 +91,7 @@ import {
   type Plan,
   planSyncs,
 } from '../domain/plan.js'
+import type { PendingChange } from './billing.js'
 import type { Project } from './projects.js'
 import type { SyncableProject } from './sync/manager.js'
 import type { SyncState } from './sync/replication.js'
@@ -112,6 +113,7 @@ export type ListedProject = Pick<
   | 'graceUntil'
   | 'autoArchived'
   | 'deleteAfter'
+  | 'keepOnDowngrade'
 >
 
 /**
@@ -228,6 +230,14 @@ export interface RowActions {
    * untouched. `warn: 'over-limit'` when the local projects already fill the limit.
    */
   readonly keep: Permission
+  /**
+   * Ahead of a scheduled change to a plan that syncs (#397, ADR 0025): choose this active server
+   * project as one that stays writable on the day (`PATCH keepOnDowngrade: true`). Owner only.
+   * Refused with `limit` once the choices fill the new plan's limit, when the server named it.
+   */
+  readonly chooseWritable: Permission
+  /** Withdraw that choice (`PATCH keepOnDowngrade: false`), which always frees a place. */
+  readonly unchooseWritable: Permission
 }
 
 /** One project on the page. */
@@ -260,6 +270,8 @@ export interface Row {
   readonly editable: boolean
   /** Where it stands in the read-only grace after a downgrade, if it is in it (#211, #284). */
   readonly lifecycle?: Lifecycle
+  /** Whether its owner chose to keep it writable when a scheduled downgrade takes effect (#397). */
+  readonly keepOnDowngrade: boolean
   readonly actions: RowActions
 }
 
@@ -307,6 +319,25 @@ export interface ProjectsModel {
    * service names those, and the page cannot.
    */
   readonly needsName: Row | undefined
+  /** A plan change scheduled for the end of the paid period (#397), and what it does here. */
+  readonly pendingChange: PlanChangeAhead | undefined
+}
+
+/** A scheduled plan change, in the page's terms (#397, ADR 0025). */
+export interface PlanChangeAhead {
+  readonly plan: Plan
+  /** When, in seconds since the epoch. */
+  readonly at: number
+  /** Whether the new plan syncs; if not, every server project becomes read-only. */
+  readonly syncs: boolean
+  /** How many projects the new plan includes, `-1` unlimited, when the server named it. */
+  readonly limit?: number
+  /** The caller's own active server projects: the ones the change can make read-only. */
+  readonly owned: number
+  /** How many of them the owner chose to keep writable (`keepOnDowngrade`). */
+  readonly chosen: number
+  /** How many become read-only on the day; unknown without {@link limit} on a plan that syncs. */
+  readonly readOnlyAfter?: number
 }
 
 /** What the model is computed from. */
@@ -334,6 +365,8 @@ export interface ProjectsInput {
   readonly reportedLimit?: number
   /** The server's `planProjectLimit`, when heard: what the plan includes today. */
   readonly reportedPlanLimit?: number
+  /** A plan change scheduled for the end of the paid period (#397), from the cached profile. */
+  readonly pendingChange?: PendingChange
   readonly session: Session
   readonly online: boolean
   /** `SyncManager.stateOf`. */
@@ -436,6 +469,18 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     source.project?.graceUntil === undefined ? [] : [source.project.graceUntil],
   )
 
+  // Before a change to a plan that does not sync (#397), keeping one on this device is offered
+  // already: the owner can do it while the server project is still theirs to write.
+  const keepsLocally =
+    !syncs || (input.pendingChange !== undefined && !planSyncs(input.pendingChange.plan))
+  // Ahead of a change to a plan that syncs, the owner chooses which projects stay writable.
+  const choosing = input.pendingChange !== undefined && planSyncs(input.pendingChange.plan)
+  const newLimit = input.pendingChange?.projectLimit
+  const chosenCount = sources.filter(
+    (source) =>
+      mine(source) && source.project?.keepOnDowngrade === true && !source.project.archived,
+  ).length
+
   // Every action that needs the server asks these, in this order. Only a fresh list lets one
   // through: a stale one (offline, or the request failed) is good enough to count against, never
   // to act on, and an unheard one is not even that.
@@ -469,6 +514,8 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     const onServer = kind === 'server' || kind === 'synced'
     // Nothing on this device and nothing to do but wait for an upgrade: see `Kind`.
     const inert = kind === 'grace-archived'
+    const archived = project?.archived ?? false
+    const chosen = project?.keepOnDowngrade === true
 
     return {
       key: dbName,
@@ -479,10 +526,11 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
       dbName,
       ...(role === undefined ? {} : { role }),
       ...(entry?.role === undefined ? {} : { recordedRole: entry.role }),
-      archived: project?.archived ?? false,
+      archived,
       ...(syncState === undefined ? {} : { syncState }),
       editable: !readOnly && editable(kind, role, owner, syncs),
       ...(lifecycle === undefined ? {} : { lifecycle }),
+      keepOnDowngrade: chosen,
       actions: {
         // A server-only row has nothing on this device, so it cannot be opened without the server.
         open: inert
@@ -554,7 +602,18 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           [onServer && !readOnly && owner && lockedOwn.length > 0, 'not-applicable'],
           ...needsServer,
         ),
-        keep: keep(gate<Refusal>([onServer && owner && !syncs, 'not-applicable'], ...needsServer)),
+        keep: keep(
+          gate<Refusal>([onServer && owner && keepsLocally, 'not-applicable'], ...needsServer),
+        ),
+        chooseWritable: gate<Refusal>(
+          [choosing && onServer && owner && !archived && !chosen, 'not-applicable'],
+          ...needsServer,
+          [newLimit === undefined || canOwnAnother(chosenCount, newLimit), 'limit'],
+        ),
+        unchooseWritable: gate<Refusal>(
+          [choosing && onServer && owner && !archived && chosen, 'not-applicable'],
+          ...needsServer,
+        ),
       },
     }
   }
@@ -587,6 +646,39 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     createTarget,
     layout: LAYOUTS[plan],
     needsName: owned.find((row) => row.projectId === undefined && row.name.trim() === ''),
+    pendingChange: changeAhead(input.pendingChange, owned),
+  }
+}
+
+/**
+ * What a scheduled plan change does to the caller's own active server projects (#397). The
+ * owner's choices decide *which* become read-only, never how many: that is the new limit's.
+ */
+function changeAhead(
+  change: PendingChange | undefined,
+  owned: readonly Row[],
+): PlanChangeAhead | undefined {
+  if (change === undefined) return undefined
+  const onServer = owned.filter(
+    (row) => (row.location === 'server' || row.location === 'synced') && !row.archived,
+  )
+  const syncs = planSyncs(change.plan)
+  const limit = change.projectLimit
+  const readOnlyAfter = !syncs
+    ? onServer.length
+    : limit === undefined
+      ? undefined
+      : limit < 0
+        ? 0
+        : Math.max(0, onServer.length - limit)
+  return {
+    plan: change.plan,
+    at: change.at,
+    syncs,
+    ...(limit === undefined ? {} : { limit }),
+    owned: onServer.length,
+    chosen: onServer.filter((row) => row.keepOnDowngrade).length,
+    ...(readOnlyAfter === undefined ? {} : { readOnlyAfter }),
   }
 }
 

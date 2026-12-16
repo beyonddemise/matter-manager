@@ -452,6 +452,29 @@ describe('reading the read-only grace lifecycle (#211, #284)', () => {
     expect((error as ProjectCreationError).reason).toBe('failed')
   })
 
+  it('reads the owner’s choice to keep a project writable after a downgrade (#397)', async () => {
+    expect(await listed({ keepOnDowngrade: true })).toMatchObject({ keepOnDowngrade: true })
+    // Anything but exactly `true` is no choice: the server's default applies.
+    for (const value of [false, 'yes', 1, null]) {
+      const project = await listed({ keepOnDowngrade: value } as never)
+      expect(project !== undefined && 'keepOnDowngrade' in project).toBe(false)
+    }
+  })
+
+  it('sends keepOnDowngrade in a patch (#397)', async () => {
+    let sent: unknown
+    const impl = (async (_url: string, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body))
+      return new Response(JSON.stringify(PROJECT), { status: 200 })
+    }) as unknown as typeof fetch
+
+    await projectsApi('https://api.example', () => 't', impl).update('p1', {
+      keepOnDowngrade: false,
+    })
+
+    expect(sent).toEqual({ keepOnDowngrade: false })
+  })
+
   it('sends readOnly in a patch', async () => {
     let sent: unknown
     const impl = (async (_url: string, init?: RequestInit) => {

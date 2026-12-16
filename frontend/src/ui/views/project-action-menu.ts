@@ -38,6 +38,9 @@ const MENU_ACTIONS: readonly MenuAction[] = [
   // The owner's swap during the read-only grace (#284): safe, reversible, so above the removals.
   'keepActive',
   'makeReadOnly',
+  // The owner's choice ahead of a scheduled downgrade (#397): reversible, like the swap.
+  'chooseWritable',
+  'unchooseWritable',
   'export',
   'removeLocal',
   'deleteLocal',
@@ -47,7 +50,14 @@ const MENU_ACTIONS: readonly MenuAction[] = [
 /** The actions that ask before they run. */
 export type ConfirmedAction = Exclude<
   MenuAction,
-  'promote' | 'download' | 'restore' | 'export' | 'keepActive' | 'makeReadOnly'
+  | 'promote'
+  | 'download'
+  | 'restore'
+  | 'export'
+  | 'keepActive'
+  | 'makeReadOnly'
+  | 'chooseWritable'
+  | 'unchooseWritable'
 >
 
 /** Whether an action asks before it runs. */
@@ -182,7 +192,16 @@ function wording({ action, row }: Confirmation): {
         body: html`
           <p>${msg('A copy becomes your project on this device: editable, offline too. It no longer synchronizes.')}</p>
           <p data-server-stays>
-            ${msg('The project on the server stays as it is: read-only, readable by its members until it is archived, and deleted later.')}
+            ${
+              // Before a scheduled change to Free (#397) the server project is still writable.
+              row.lifecycle?.state === 'read-only'
+                ? msg(
+                    'The project on the server stays as it is: read-only, readable by its members until it is archived, and deleted later.',
+                  )
+                : msg(
+                    'The project on the server stays as it is until your plan changes. Then it becomes read-only, readable by its members until it is archived, and deleted later.',
+                  )
+            }
           </p>
           ${
             row.actions.keep.warn === 'over-limit'

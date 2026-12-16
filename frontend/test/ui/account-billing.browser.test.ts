@@ -423,3 +423,54 @@ describe('in German', () => {
     expect(buttons(el, '[data-subscribe]').map(text)).toEqual(['Home abonnieren', 'Pro abonnieren'])
   })
 })
+
+describe('a plan change ahead (#397)', () => {
+  /** A Pro subscription Stripe has scheduled to change at the end of its period. */
+  const changing = (plan: string): Billing => ({
+    status: 'active',
+    currentPeriodEnd: '2027-01-15T12:00:00Z',
+    cancelAtPeriodEnd: plan === 'free',
+    pendingChange: { plan, at: '2027-01-15T12:00:00Z' },
+  })
+
+  it('names the day and the plan, and where to choose what stays writable', async () => {
+    const { el } = await account({ plan: 'pro', offer: ['home', 'pro'], billing: changing('home') })
+    const notice = el.querySelector('wa-callout[data-plan-change]')
+    expect(notice?.getAttribute('variant')).toBe('warning')
+    expect(text(notice)).toBe(
+      'On Jan 15, 2027 your plan changes to Home. Choose on the Projects page which projects stay writable.',
+    )
+  })
+
+  it('tells a change to Free that server projects become read-only, and how to keep them', async () => {
+    const { el } = await account({
+      plan: 'home',
+      offer: ['home', 'pro'],
+      billing: changing('free'),
+    })
+    expect(text(el.querySelector('[data-plan-change]'))).toBe(
+      'On Jan 15, 2027 your plan changes to Free. Your projects on the server become read-only then. On the Projects page, keep one on this device, or export the others.',
+    )
+  })
+
+  it('says nothing while no change is scheduled', async () => {
+    const { el } = await account({
+      plan: 'pro',
+      offer: ['pro'],
+      billing: {
+        status: 'active',
+        currentPeriodEnd: '2027-01-15T12:00:00Z',
+        cancelAtPeriodEnd: false,
+      },
+    })
+    expect(el.querySelector('[data-plan-change]')).toBeNull()
+  })
+
+  it('says it in German, formally', async () => {
+    await activateLocale('de')
+    const { el } = await account({ plan: 'pro', offer: ['home', 'pro'], billing: changing('home') })
+    expect(text(el.querySelector('[data-plan-change]'))).toBe(
+      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben.',
+    )
+  })
+})

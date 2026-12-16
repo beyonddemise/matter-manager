@@ -143,6 +143,8 @@ describe('the page for every plan × session × connection × server list × loc
               keepActive: na,
               makeReadOnly: na,
               keep: na,
+              chooseWritable: na,
+              unchooseWritable: na,
             })
           })
 
@@ -169,6 +171,8 @@ describe('the page for every plan × session × connection × server list × loc
               // Free only (#398): the copy becomes the Free project, on this device. Alpha is
               // already one, so keeping this one goes over the limit, which is allowed and said.
               keep: syncs ? na : (server() ?? { allowed: true, warn: 'over-limit' }),
+              chooseWritable: na,
+              unchooseWritable: na,
             })
           })
 
@@ -227,6 +231,8 @@ describe('the page for every plan × session × connection × server list × loc
                 keepActive: na,
                 makeReadOnly: na,
                 keep: syncs ? na : (server() ?? { allowed: true, warn: 'over-limit' }),
+                chooseWritable: na,
+                unchooseWritable: na,
               })
             })
 
@@ -249,6 +255,8 @@ describe('the page for every plan × session × connection × server list × loc
                 keepActive: na,
                 makeReadOnly: na,
                 keep: na,
+                chooseWritable: na,
+                unchooseWritable: na,
               })
             })
 
@@ -269,6 +277,8 @@ describe('the page for every plan × session × connection × server list × loc
                 keepActive: na,
                 makeReadOnly: na,
                 keep: na,
+                chooseWritable: na,
+                unchooseWritable: na,
               })
             })
 
@@ -686,6 +696,8 @@ describe('a promotion that stopped half way', () => {
       keepActive: na,
       makeReadOnly: na,
       keep: na,
+      chooseWritable: na,
+      unchooseWritable: na,
     })
   })
 
@@ -1055,5 +1067,113 @@ describe('keep on this device (#398)', () => {
 
   it('a downloaded copy on Free opens read-only: the server refuses its writes', () => {
     expect(byKey(free(), 'project_bravo').editable).toBe(false)
+  })
+})
+
+describe('a plan change ahead (#397)', () => {
+  const AT = 1_800_000_000
+  /** A Home account of four owned server projects, one shared, one archived copy. */
+  const home = (over: Partial<ProjectsInput> = {}) =>
+    projectsModel(
+      input({
+        server: [
+          server('p1', { name: 'One', keepOnDowngrade: true }),
+          server('p2', { name: 'Two' }),
+          server('p3', { name: 'Three', keepOnDowngrade: true }),
+          server('p4', { name: 'Four' }),
+          server('echo', { role: 'write', owner: { ownerType: 'user', ownerId: 'them' } }),
+          server('delta', { archived: true }),
+        ],
+        // The owner's copy of the archived one is listed; the archive itself is not.
+        local: [local({ dbName: 'project_delta', projectId: 'delta', name: 'Delta' })],
+        reportedLimit: 5,
+        ...over,
+      }),
+    )
+
+  it('is nothing while no change is scheduled', () => {
+    expect(home().pendingChange).toBeUndefined()
+  })
+
+  it('counts the owner’s active server projects, and those chosen to stay writable', () => {
+    const model = home({ pendingChange: { plan: 'home', at: AT, projectLimit: 3 } })
+    expect(model.pendingChange).toEqual({
+      plan: 'home',
+      at: AT,
+      syncs: true,
+      limit: 3,
+      owned: 4,
+      chosen: 2,
+      readOnlyAfter: 1,
+    })
+    expect(byKey(model, 'project_p1').keepOnDowngrade).toBe(true)
+    expect(byKey(model, 'project_p2').keepOnDowngrade).toBe(false)
+  })
+
+  it('cannot say how many become read-only when the server named no limit', () => {
+    const change = home({ pendingChange: { plan: 'home', at: AT } }).pendingChange
+    expect(change?.limit).toBeUndefined()
+    expect(change?.readOnlyAfter).toBeUndefined()
+  })
+
+  it('makes none read-only when the new plan has room, or no limit', () => {
+    expect(
+      home({ pendingChange: { plan: 'home', at: AT, projectLimit: 10 } }).pendingChange,
+    ).toMatchObject({ readOnlyAfter: 0 })
+    expect(
+      home({ pendingChange: { plan: 'pro', at: AT, projectLimit: -1 } }).pendingChange,
+    ).toMatchObject({ readOnlyAfter: 0 })
+  })
+
+  it('makes every server project read-only on a plan that does not sync', () => {
+    const model = home({ pendingChange: { plan: 'free', at: AT, projectLimit: 1 } })
+    expect(model.pendingChange).toMatchObject({ syncs: false, owned: 4, readOnlyAfter: 4 })
+  })
+
+  it('lets the owner choose which active server projects stay writable', () => {
+    const model = home({ pendingChange: { plan: 'home', at: AT, projectLimit: 3 } })
+    // p2 is not chosen yet: it can be; p1 is: it can be withdrawn.
+    expect(byKey(model, 'project_p2').actions.chooseWritable.allowed).toBe(true)
+    expect(byKey(model, 'project_p2').actions.unchooseWritable).toEqual(na)
+    expect(byKey(model, 'project_p1').actions.chooseWritable).toEqual(na)
+    expect(byKey(model, 'project_p1').actions.unchooseWritable.allowed).toBe(true)
+    // Not somebody else's project, nor an archived one.
+    expect(byKey(model, 'project_echo').actions.chooseWritable).toEqual(na)
+    expect(byKey(model, 'project_delta').actions.chooseWritable).toEqual(na)
+  })
+
+  it('refuses choosing more projects than the new plan includes', () => {
+    const model = home({ pendingChange: { plan: 'home', at: AT, projectLimit: 2 } })
+    expect(byKey(model, 'project_p2').actions.chooseWritable).toEqual({
+      allowed: false,
+      reason: 'limit',
+    })
+    // Withdrawing a choice is always possible: it frees a place.
+    expect(byKey(model, 'project_p1').actions.unchooseWritable.allowed).toBe(true)
+  })
+
+  it('offers no choice without a change ahead, or before a change to a plan that does not sync', () => {
+    expect(byKey(home(), 'project_p2').actions.chooseWritable).toEqual(na)
+    expect(
+      byKey(home({ pendingChange: { plan: 'free', at: AT } }), 'project_p2').actions.chooseWritable,
+    ).toEqual(na)
+  })
+
+  it('needs the server to choose', () => {
+    const model = home({ pendingChange: { plan: 'home', at: AT, projectLimit: 3 }, online: false })
+    expect(byKey(model, 'project_p2').actions.chooseWritable).toEqual({
+      allowed: false,
+      reason: 'offline',
+    })
+  })
+
+  it('offers Keep on this device before a change to a plan that does not sync', () => {
+    const toFree = home({ pendingChange: { plan: 'free', at: AT } })
+    expect(byKey(toFree, 'project_p2').actions.keep.allowed).toBe(true)
+    expect(byKey(toFree, 'project_echo').actions.keep).toEqual(na)
+    // Not before a change to another plan that syncs.
+    expect(
+      byKey(home({ pendingChange: { plan: 'home', at: AT } }), 'project_p2').actions.keep,
+    ).toEqual(na)
   })
 })
