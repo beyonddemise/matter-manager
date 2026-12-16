@@ -1843,6 +1843,10 @@
   <source>Client: <x id="0" equiv-text="${row.client}"/></source>
   <target>Kunde: <x id="0" equiv-text="${row.client}"/></target>
 </trans-unit>
+<trans-unit id="sde61efc41596ffa9">
+  <source>Your chosen projects come first, then the most recently changed.</source>
+  <target>Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

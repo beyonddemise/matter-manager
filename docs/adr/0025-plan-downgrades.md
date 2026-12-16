@@ -38,7 +38,9 @@ The full facts and the issue list are in `docs/superpowers/specs/2026-12-16-plan
    before it takes effect, and when the grace archives projects.
 3. **The owner chooses in advance which projects stay writable** (`keepOnDowngrade` on the
    project pointer). `GraceLifecycle` takes the chosen projects first, then the most recently
-   changed ones.
+   changed ones; a chosen read-only project wins a slot over an unchosen writable one. The
+   grace swap writes the same choice (`readOnly: false` sets it, `readOnly: true` clears it), so
+   the later intent wins, and the two are never sent in one request (backend PR #111).
 4. **Home → Free means "keep one project on this device".**
    - The owner keeps one server project: it is downloaded and detached into an editable local
      project (the #290 detach). The server project is untouched and goes through the grace
