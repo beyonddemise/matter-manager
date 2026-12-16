@@ -1783,6 +1783,27 @@
   <source>Standard pairing</source>
   <target>Standardkopplung</target>
 </trans-unit>
+<trans-unit id="sea4f08110bb8f15d">
+  <source>Remove</source>
+  <target>Entfernen</target>
+</trans-unit>
+<trans-unit id="s5fe6319c10835260">
+  <source>Export <x id="0" equiv-text="${single}"/> shown in this room</source>
+  <target><x id="0" equiv-text="${single}"/> angezeigte in diesem Raum exportieren</target>
+</trans-unit>
+<trans-unit id="s5ee6e2ff26bb55fc">
+  <source>Nothing matches “<x id="0" equiv-text="${query}"/>” with the chosen filters.</source>
+  <target>Mit den gewählten Filtern passt nichts zu „<x id="0" equiv-text="${query}"/>“.</target>
+</trans-unit>
+<trans-unit id="sb048cc93f8a6764a">
+  <source>Labels for <x id="0" equiv-text="${shownCount}"/> shown</source>
+  <target>Etiketten für <x id="0" equiv-text="${shownCount}"/> angezeigte</target>
+</trans-unit>
+<trans-unit id="s91a4365d1be7c4d3">
+  <source> (<x id="0" equiv-text="${shownIn(path)}"/> shown)</source>
+  <target> (<x id="0" equiv-text="${shownIn(path)}"/> angezeigt)</target>
+  <note from="lit-localize">Follows a room in the export menu when the list is filtered.</note>
+</trans-unit>
 <trans-unit id="s4627e9cb3b348a4a">
   <source>Manufacturer unknown</source>
   <target>Hersteller unbekannt</target>

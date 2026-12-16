@@ -85,6 +85,32 @@ const labelBuilder = () => import('../pdf/labels.js')
 const xlsxBuilder = () => import('../xlsx/export.js')
 
 /**
+ * A filter choice that removes itself when pressed: a small pill button ending in a cross.
+ *
+ * A button rather than `wa-tag with-remove`, whose remove button is out of the tab order: a
+ * tag could only be removed by mouse (WCAG 2.2 2.1.1). Its name is the choice then "Remove",
+ * so a screen reader says what pressing it takes away.
+ *
+ * @param text what is chosen, e.g. `Manufacturer: IKEA`
+ * @param onRemove lifts the choice
+ * @param facet the property, for `data-active-filter`; absent for the room, which is
+ *   `data-room-filter`
+ */
+function removableChoice(text: string, onRemove: () => void, facet?: string) {
+  return html`<wa-button
+    size="s"
+    pill
+    appearance="filled-outlined"
+    data-active-filter=${facet ?? nothing}
+    ?data-room-filter=${facet === undefined}
+    @click=${onRemove}
+  >
+    ${text}
+    <wa-icon slot="end" name="xmark" library="system" variant="solid" label=${msg('Remove')}></wa-icon>
+  </wa-button>`
+}
+
+/**
  * The device list: rooms, in order, with what is in them.
  *
  * Every decision about *which* devices and *in what order* is `browseDevices` in `core` — a
@@ -137,6 +163,7 @@ export class DeviceListView extends LitElement {
   /**
    * The manufacturer, product and pairing choices (#394), from the address like {@link room}:
    * `#/devices?maker=IKEA&pairing=ble`. Back undoes a choice, and a shared link keeps them.
+   * "Show disabled devices" is not among them: it is a view preference, as before #394.
    */
   declare facets: ListFacets
   /**
@@ -417,6 +444,11 @@ export class DeviceListView extends LitElement {
         (other) => other.path !== path && other.path !== '' && isWithinRoom(other.path, path),
       )
     const segments = splitRoomPath(group.path)
+    // When the list is narrowed a room export takes only what is shown, so it says how many
+    // (#394): "Export this room" would read as the whole room.
+    const shownIn = (path: string) =>
+      this.narrowed() ? countSelected(groups, { kind: 'room', path }) : undefined
+    const single = shownIn(group.path)
 
     if (segments.length === 1) {
       return html`<wa-button
@@ -427,7 +459,13 @@ export class DeviceListView extends LitElement {
         @click=${() => void this.onExport({ kind: 'room', path: group.path })}
       >
         <wa-icon slot="start" name="file-pdf"></wa-icon>
-        ${hasRoomsBelow(group.path) ? msg('Export this room and its sub-rooms') : msg('Export this room')}
+        ${
+          single !== undefined
+            ? msg(str`Export ${single} shown in this room`)
+            : hasRoomsBelow(group.path)
+              ? msg('Export this room and its sub-rooms')
+              : msg('Export this room')
+        }
       </wa-button>`
     }
 
@@ -457,6 +495,12 @@ export class DeviceListView extends LitElement {
                   desc: 'Follows a room name in the export menu: "Ground Floor, Kitchen, and its sub-rooms".',
                 })
               : nothing
+          }${
+            shownIn(path) === undefined
+              ? nothing
+              : msg(str` (${shownIn(path)} shown)`, {
+                  desc: 'Follows a room in the export menu when the list is filtered.',
+                })
           }
         </wa-dropdown-item>`,
       )}
@@ -724,7 +768,7 @@ export class DeviceListView extends LitElement {
     const { makers, products, pairing } = this.facets
     const remove = (next: ListFacets) => () => this.chooseFacets(next)
     const tag = (facet: string, text: string, onRemove: () => void) =>
-      html`<wa-tag data-active-filter=${facet} size="s" with-remove @wa-remove=${onRemove}>${text}</wa-tag>`
+      removableChoice(text, onRemove, facet)
     const shown = groups.reduce((sum, group) => sum + group.devices.length, 0)
     const total = this.devices.length
     const anyChoice = this.room !== undefined || this.activeFilterCount() > 0
@@ -779,6 +823,11 @@ export class DeviceListView extends LitElement {
     this.room = undefined
     this.facets = { makers: [], products: [], pairing: [] }
     window.location.hash = '#/devices'
+    // Clear all removes itself, and focus would fall to the page (WCAG 2.2 2.4.3). The Filter
+    // button is where the choices it lifted were made, so it is where focus goes.
+    void this.updateComplete.then(() => {
+      ;(this.querySelector('[data-filter-button]') as HTMLElement | null)?.focus()
+    })
   }
 
   /** Whether anything but "show disabled" narrows the list, so the exports must say so. */
@@ -792,7 +841,7 @@ export class DeviceListView extends LitElement {
   }
 
   /**
-   * The room the list is filtered to, as a tag that removes the filter.
+   * The room the list is filtered to, as a choice that removes the filter when pressed.
    *
    * Removing it goes back to `#/devices` rather than clearing a field, so the address and the
    * list never disagree and Back returns to the filtered list.
@@ -804,17 +853,10 @@ export class DeviceListView extends LitElement {
     const label = msg(str`Room: ${roomPathBreadcrumb(this.room)}`, {
       desc: 'A removable filter above the device list.',
     })
-    return html`<wa-tag
-      data-room-filter
-      size="s"
-      with-remove
-      @wa-remove=${() => {
-        // The other choices stay: removing the room tag lifts the room, nothing else.
-        window.location.hash = devicesHref({ facets: this.facets })
-      }}
-    >
-      ${label}
-    </wa-tag>`
+    // The other choices stay: removing the room lifts the room, nothing else.
+    return removableChoice(label, () => {
+      window.location.hash = devicesHref({ facets: this.facets })
+    })
   }
 
   /**
@@ -857,6 +899,11 @@ export class DeviceListView extends LitElement {
       </p>`
     }
 
+    if (makers.length + products.length + pairing.length > 0) {
+      return html`<p class="app-empty">
+        ${msg(str`Nothing matches “${query}” with the chosen filters.`)}
+      </p>`
+    }
     return html`<p class="app-empty">${msg(str`Nothing matches “${query}”.`)}</p>`
   }
 
@@ -1139,15 +1186,20 @@ export class DeviceListView extends LitElement {
             <wa-button
               data-labels
               appearance="outlined"
-              ?disabled=${this.exporting || !this.loaded}
+              ?disabled=${this.exporting || !this.loaded || shownCount === 0}
               @click=${() => {
                 this.labelsOpen = true
               }}
             >
               <wa-icon slot="start" name="tags"></wa-icon>
-              ${msg('Labels')}
+              ${shownCount === undefined ? msg('Labels') : msg(str`Labels for ${shownCount} shown`)}
             </wa-button>
-            <wa-button data-export appearance="outlined" @click=${() => void this.onExport()} ?disabled=${this.exporting || !this.loaded}>
+            <wa-button
+              data-export
+              appearance="outlined"
+              @click=${() => void this.onExport()}
+              ?disabled=${this.exporting || !this.loaded || shownCount === 0}
+            >
               <wa-icon slot="start" name="file-pdf"></wa-icon>
               ${
                 // Says how many when the list is narrowed: the export takes what is shown, and
@@ -1160,7 +1212,7 @@ export class DeviceListView extends LitElement {
             <wa-button
               data-export-xlsx
               appearance="outlined"
-              ?disabled=${this.exporting || !this.loaded}
+              ?disabled=${this.exporting || !this.loaded || shownCount === 0}
               @click=${() => void this.onExportXlsx()}
             >
               <wa-icon slot="start" name="file-excel"></wa-icon>

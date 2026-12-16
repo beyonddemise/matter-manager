@@ -1130,8 +1130,7 @@ describe('filtered to one room', () => {
     const element = await list()
     expect(shown(element)).toEqual(['device:attic'])
 
-    const tag = element.querySelector('[data-room-filter]') as HTMLElement
-    tag.dispatchEvent(new CustomEvent('wa-remove', { bubbles: true, composed: true }))
+    ;(element.querySelector('[data-room-filter]') as HTMLElement).click()
 
     expect(window.location.hash).toBe('#/devices')
     await waitUntil(() => shown(element).length === 5, 'the filter was never lifted')
@@ -1633,8 +1632,7 @@ describe('the filter popover (#394)', () => {
     const element = await list()
     expect(shown(element)).toEqual(['device:plug'])
 
-    const makerTag = element.querySelector('[data-active-filter="maker"]') as HTMLElement
-    makerTag.dispatchEvent(new CustomEvent('wa-remove', { bubbles: true, composed: true }))
+    ;(element.querySelector('[data-active-filter="maker"]') as HTMLElement).click()
     expect(window.location.hash).toBe('#/devices?room=Hall&pairing=custom')
 
     ;(element.querySelector('[data-clear-filters]') as HTMLElement).click()
@@ -1699,6 +1697,72 @@ describe('the filter popover (#394)', () => {
     expect(
       element.querySelector('[data-active-filter]')?.textContent?.replace(/\s+/g, ' ').trim(),
     ).toBe('Manufacturer: Not looked up yet')
+  })
+
+  it('lets a keyboard remove one choice, the room included', async () => {
+    // wa-tag's remove button is out of the tab order, so a tag could only be removed by mouse;
+    // with the room that meant Clear all, which lifted every other choice too (WCAG 2.1.1).
+    await seedCatalogue()
+    at('#/devices?room=Hall&maker=IKEA')
+    const element = await list()
+
+    const room = element.querySelector('[data-room-filter]') as HTMLElement
+    expect(room.tagName).toBe('WA-BUTTON')
+    room.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(window.location.hash).toBe('#/devices?maker=IKEA')
+    const maker = page
+      .elementLocator(element)
+      .getByRole('button', { name: 'Manufacturer: IKEA Remove' })
+    await expect.element(maker).toBeInTheDocument()
+  })
+
+  it('moves focus to the Filter button after Clear all, rather than dropping it', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=IKEA')
+    const element = await list()
+
+    ;(element.querySelector('[data-clear-filters]') as HTMLElement).click()
+    const button = element.querySelector('[data-filter-button]') as HTMLElement
+    await waitUntil(
+      () => document.activeElement === button,
+      'focus was not moved to the Filter button',
+    )
+  })
+
+  it('says how many a room export and the labels take when the list is narrowed', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=IKEA')
+    const element = await list()
+
+    const hall = element.querySelector('[data-export-room="Hall"]') as HTMLElement
+    expect(hall.textContent?.replace(/\s+/g, ' ').trim()).toBe('Export 1 shown in this room')
+    expect(element.querySelector('[data-labels]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Labels for 2 shown',
+    )
+  })
+
+  it('offers no export of nothing when the filters match no device', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=IKEA&pairing=soft-ap')
+    const element = await list()
+
+    expect(shown(element)).toEqual([])
+    for (const selector of ['[data-export]', '[data-export-xlsx]', '[data-labels]']) {
+      expect(element.querySelector(selector)?.hasAttribute('disabled')).toBe(true)
+    }
+    expect(element.querySelector('[data-no-filter-match]')).not.toBeNull()
+  })
+
+  it('names the filters, not only the search, when both leave nothing', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=Eve%20Systems')
+    const element = await list()
+
+    await search(element, 'bulb')
+    expect(element.querySelector('p.app-empty')?.textContent?.trim()).toBe(
+      'Nothing matches “bulb” with the chosen filters.',
+    )
   })
 
   it('closes on Escape and gives focus back to the Filter button', async () => {
