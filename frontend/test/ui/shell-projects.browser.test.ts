@@ -966,6 +966,36 @@ describe('a project the server deleted for good (#290)', () => {
     expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
   })
 
+  it('detaches nothing while an action runs: its copy may be indexed after the list was asked', async () => {
+    const store = isolatedProjectStore()
+    const network = fakeNetwork(true)
+    const { list } = await mount({
+      store,
+      network,
+      local: [],
+      cachedProfile: profile(),
+      list: async () => [],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    // An action indexes a copy whose server project the list fetched now does not name yet.
+    const end = beginProjectAction()
+    try {
+      await store.cache().addLocalProject(copy)
+      const asked = list.mock.calls.length
+      network.go(false)
+      network.go(true)
+      await waitUntil(() => list.mock.calls.length > asked, 'the list was never fetched again')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+
+      const names = (await store.cache().readLocalProjects()).map((entry) => entry.dbName)
+      expect(names).toContain('project_p1')
+      expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
+    } finally {
+      end()
+    }
+  })
+
   it('retries a failed detach only when the next fresh list arrives', async () => {
     // A detach ends like any project action, and the idle refresh that follows re-reads the
     // index — where a *failed* detach still sits as an orphan. Retrying it there would loop on
