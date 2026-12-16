@@ -1542,6 +1542,30 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     )
   })
 
+  it('on Free, keeps one whose deletion day the server did not send, naming no day (#421)', async () => {
+    // A backend older than backend PR #75 (#58) archives without reporting `deleteAfter`.
+    const view = await page({
+      plan: 'free',
+      reportedLimit: 1,
+      local: [],
+      server: [
+        project({
+          projectId: 'p3',
+          dbName: 'project_p3',
+          name: 'Delta',
+          archived: true,
+          autoArchived: true,
+        }),
+      ],
+    })
+    await choose(view, 'project_p3', 'keep')
+
+    const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]')).trim()
+    expect(said).toBe(
+      'The archived project on the server stays as it is, readable by you until the server deletes it.',
+    )
+  })
+
   it('leaves the owner’s own archive as it was', async () => {
     const view = await page({
       plan: 'home',
