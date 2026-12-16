@@ -1743,6 +1743,9 @@ describe('upgrading', () => {
     pro: { Projects: 'Unlimited*', Price: 'Announced at launch' },
   }
   const publishing = (matrix: PlanMatrix): PlansApi => ({ read: async () => matrix })
+  // The matrix is told from the built-in tables by its Projects row, which only it has (ADR
+  // 0020): since #384 both draw a `home` column, so waiting on that would pass before the
+  // matrix arrived.
 
   it('compares the published plans in the server’s order, values verbatim', async () => {
     await page.viewport(1280, 800)
@@ -1755,7 +1758,7 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     await pageView(element, 'desktop')
     const dialog = await openUpgrade(element)
-    await waitUntil(() => dialog.querySelector('[data-plan-column="home"]') !== null, 'no matrix')
+    await waitUntil(() => dialog.querySelector('[data-row="Projects"]') !== null, 'no matrix')
     const table = dialog.querySelector('[data-plan-table]') as HTMLElement
 
     expect(
@@ -1816,7 +1819,7 @@ describe('upgrading', () => {
     const dialog = await openUpgrade(element)
 
     await waitUntil(
-      () => dialog.querySelector('[data-plan-column="home"]') !== null,
+      () => dialog.querySelector('[data-row="Projects"]') !== null,
       'no cached matrix',
     )
     const table = dialog.querySelector('[data-plan-table]') as HTMLElement
@@ -1877,7 +1880,7 @@ describe('upgrading', () => {
     expect(reads).toBe(1)
     release(MATRIX)
     await waitUntil(
-      () => reopened.querySelector('[data-plan-column="home"]') !== null,
+      () => reopened.querySelector('[data-row="Projects"]') !== null,
       'the joined load never reached the reopened dialog',
     )
   })
