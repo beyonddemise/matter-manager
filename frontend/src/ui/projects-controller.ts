@@ -496,7 +496,9 @@ export class ProjectsController implements ReactiveController {
     // The stored token, not `host.session`: that is unknown until the refresher answers (and
     // through an offline start), and an early read must not filter by a stale profile. An
     // `expired` session keeps its token: still that person's device, still their view.
-    const signedIn = await store.signedIn().catch(() => false)
+    // A check that fails is unknown, not signed out: see the adoption below.
+    const checked = await store.signedIn().catch(() => undefined)
+    const signedIn = checked === true
     // Ruling C-R7: a device that has never known a project adopts its catalogue, even empty, so
     // it has one project to open, under the default name (#389). Signed in, only one holding
     // data is adopted: an empty one is left for the account's default project, which waits for
@@ -505,8 +507,10 @@ export class ProjectsController implements ReactiveController {
     // Before startup has decided, the browser may be about to sign in: the empty catalogue
     // waits too, and the shell reads again once startup opens.
     const open = this.host.startupOpen !== false
+    // Only a confirmed signed-out browser adopts an empty one: unknown may be a signed-in Pro
+    // account, which would get a project before its server list is known.
     await adoptLegacyCatalogue(defaultProjectName(), store, {
-      adoptEmpty: !signedIn && open,
+      adoptEmpty: checked === false && open,
     }).catch(() => undefined)
     const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
     const facts = await readProjectFacts(store.cache(), fresh, signedIn)
@@ -545,8 +549,10 @@ export class ProjectsController implements ReactiveController {
    */
   private async detachOrphans(generation: number): Promise<boolean> {
     // Only a list asked for after the last action began or ended proves anything: see
-    // `freshEpoch`. The action's own refresh fetches the next one.
-    if (this.freshEpoch !== projectActionEpoch()) return false
+    // `freshEpoch`. The action's own refresh fetches the next one. And nothing while an action
+    // holds the shell, as `apply` waits: a list fetched inside it carries its epoch, and the
+    // copy the action is promoting would read as an orphan.
+    if (projectActionRunning() || this.freshEpoch !== projectActionEpoch()) return false
     const orphans = detachableOrphans(projectsModel(this.input())).filter(
       (row) => !this.detachFailed.has(row.dbName),
     )

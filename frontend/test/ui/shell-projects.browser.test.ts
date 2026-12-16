@@ -658,6 +658,22 @@ describe('creating before the profile is heard', () => {
 })
 
 describe('the first run, while startup decides (ADR 0024)', () => {
+  it('adopts no empty catalogue when the sign-in check fails: it may be signed in', async () => {
+    // Found by review. A failed check is unknown, not signed out: adopting the empty catalogue
+    // would make a project for a signed-in Pro account before its server list is known.
+    const store = {
+      ...isolatedProjectStore(),
+      signedIn: async () => {
+        throw new Error('the token store could not be read')
+      },
+    }
+    const { element } = await mount({ store })
+    await inputSettles(element, () => true, 'never read')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
   it('adopts nothing until startup opens: the browser may be about to sign in', async () => {
     // No token yet, the methods probe unanswered: startup is deciding. A Google return's token
     // may land any moment, and an empty catalogue adopted now would be a project its account
@@ -1248,6 +1264,31 @@ describe('which project is open', () => {
 })
 
 describe('a project the server deleted for good (#290)', () => {
+  it('detaches nothing while an action holds the shell, even on a list fetched inside it', async () => {
+    // Found by review. A list asked for during an action carries that action's epoch, so the
+    // epoch alone lets it through, and the copy an action is promoting could be taken for an
+    // orphan. The shell changes nothing while an action holds it (project-busy.ts).
+    localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
+    const store = isolatedProjectStore()
+    await store.database('project_p1').put({ _id: 'device:one', type: 'device', name: 'One' })
+    const end = beginProjectAction()
+    try {
+      const { element } = await mount({
+        store,
+        local: [copy],
+        cachedProfile: profile(),
+        list: async () => [],
+      })
+      await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+      await new Promise((resolve) => setTimeout(resolve, 500))
+
+      const entries = await store.cache().readLocalProjects()
+      expect(entries.map((candidate) => candidate.dbName)).toEqual(['project_p1'])
+    } finally {
+      end()
+    }
+  })
+
   it('detaches the owner’s copy into a plain local project, and keeps it open', async () => {
     localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
     const store = isolatedProjectStore()
