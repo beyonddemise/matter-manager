@@ -382,6 +382,8 @@ export class AppShell extends LitElement implements ViewHost {
    * dropped once another has begun: a session that arrived meanwhile has already decided.
    */
   private startupGeneration = 0
+  /** Counts boots; see {@link boot}. */
+  private bootRun = 0
   /** The device's facts being read; `getUpdateComplete` waits for it. */
   private booting: Promise<void> | undefined
 
@@ -1015,13 +1017,16 @@ export class AppShell extends LitElement implements ViewHost {
    * return, and `GET /auth/methods` says whether the API is there.
    */
   private async boot(): Promise<void> {
+    const run = ++this.bootRun
     const facts = await this.readStartupFacts()
-    if (!this.isConnected) return
+    // A reconnect while the facts were read starts another boot: only the newest may install
+    // its facts, its refresher and its probe, or a stale read would undo a confirmed session.
+    if (!this.isConnected || run !== this.bootRun) return
     this.startupFacts = facts
     this.startupGeneration += 1
     this.startupSettled = false
     this.startup = initialStartup(facts)
-    // A reconnect while the facts were read boots twice: only one refresher may run.
+    // Belt and braces: a refresher left from an earlier boot never runs beside this one.
     this.tokenRefresher?.stop()
     this.tokenRefresher = (this.refresher ?? startRealRefresher)((outcome) =>
       this.onTokenOutcome(outcome),
