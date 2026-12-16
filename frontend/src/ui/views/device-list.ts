@@ -106,7 +106,7 @@ function removableChoice(text: string, onRemove: () => void, facet?: string) {
     @click=${onRemove}
   >
     ${text}
-    <wa-icon slot="end" name="xmark" library="system" variant="solid" label=${msg('Remove')}></wa-icon>
+    <wa-icon slot="end" name="xmark" label=${msg('Remove')}></wa-icon>
   </wa-button>`
 }
 
