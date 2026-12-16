@@ -39,6 +39,7 @@ import type { ProjectsInput, Row } from '../../../src/ui/projects-model.js'
 import type { SyncableProject } from '../../../src/ui/sync/manager.js'
 import type { ProjectsView } from '../../../src/ui/views/projects.js'
 import '../../../src/ui/views/projects.js'
+import { shownDay } from '../support/dates.js'
 
 /**
  * The projects page, through what it renders.
@@ -1381,10 +1382,7 @@ describe('the actions menu', () => {
 describe('the read-only grace after a downgrade (#211, #284)', () => {
   // Noon UTC, so the date is the same in every time zone a test browser might run in.
   const GRACE = 1_793_016_000 // 2026-10-26
-  const DELETE = 1_797_768_000 // 2026-12-20, noon UTC
-  // The day as this browser shows it: `dateText` formats in the browser's time zone, and noon
-  // UTC is already the next day east of UTC+12.
-  const DELETE_DAY = new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(DELETE * 1000)
+  const DELETE = 1_797_768_000 // 2026-12-20, noon UTC: say it through `shownDay`
 
   /** Over a Home limit of one: Beta kept writable, Gamma read-only, both downloaded. */
   const overInput = (over: Partial<ProjectsInput> = {}): Partial<ProjectsInput> => ({
@@ -1428,7 +1426,7 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     expect(tag.querySelector('wa-icon[name="lock"]')).not.toBeNull()
     const tip = text(find(view, '[data-row="project_p2"] [data-lifecycle-tip]'))
     expect(tip).toContain('over your plan’s project limit')
-    expect(tip).toContain('Oct 26, 2026')
+    expect(tip).toContain(`${shownDay(GRACE)}`)
     expect(tip).toContain('Upgrade')
     // The writable row carries no mark.
     expect(view.querySelector('[data-row="project_p1"] [data-lifecycle]')).toBeNull()
@@ -1438,7 +1436,7 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     const view = await page(overInput())
 
     const callout = text(find(view, '[data-grace]'))
-    expect(callout).toContain('read-only until Oct 26, 2026')
+    expect(callout).toContain(`read-only until ${shownDay(GRACE)}`)
     expect(callout).toContain('Upgrade')
     // Instead of the plain over-limit sentence, which says everything stays usable.
     expect(view.querySelector('[data-over-limit]')).toBeNull()
@@ -1486,12 +1484,12 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     const tag = find(view, '[data-row="project_p3"] [data-lifecycle="auto-archived"]')
     expect(text(tag)).toContain('Archived by plan')
     const tip = text(find(view, '[data-row="project_p3"] [data-lifecycle-tip]'))
-    expect(tip).toContain(DELETE_DAY)
+    expect(tip).toContain(shownDay(DELETE))
     expect(tip).toContain('Upgrading brings it back')
     // Said on the row too, not only behind the tag: downloading before then is the last way to
     // its codes (#421).
     expect(text(find(view, '[data-row="project_p3"] [data-delete-after]')).trim()).toBe(
-      `The server deletes it on ${DELETE_DAY}.`,
+      `The server deletes it on ${shownDay(DELETE)}.`,
     )
     // Nothing to open: it can only be read, downloaded or exported.
     expect(view.querySelector('[data-row="project_p3"] [data-open]')).toBeNull()
@@ -1541,7 +1539,7 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
 
     const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]')).trim()
     expect(said).toBe(
-      `The archived project on the server stays as it is, readable by you until the server deletes it. The server deletes it on ${DELETE_DAY}.`,
+      `The archived project on the server stays as it is, readable by you until the server deletes it. The server deletes it on ${shownDay(DELETE)}.`,
     )
   })
 
@@ -1708,7 +1706,9 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     await activateLocale('de')
     const view = await page(overInput())
 
-    expect(text(find(view, '[data-row="project_p2"] [data-lifecycle-tip]'))).toContain('26.10.2026')
+    expect(text(find(view, '[data-row="project_p2"] [data-lifecycle-tip]'))).toContain(
+      `${shownDay(GRACE, 'de')}`,
+    )
     expect(text(item(view, 'project_p2', 'keepActive'))).toContain('Dieses Projekt aktiv halten')
   })
 })
@@ -1816,7 +1816,7 @@ describe('Home → Free: keeping a project on this device (#398)', () => {
     expect(callout).toContain('Projects your plan includes on this device: 1.')
     expect(callout).toContain('Projects on this device: 0.')
     expect(callout).toContain('Projects on the server, read-only on your plan: 3.')
-    expect(callout).toContain('archived on Oct 26, 2026')
+    expect(callout).toContain(`archived on ${shownDay(GRACE)}`)
     // The new project the plan includes can still be created, in its empty slot (#388).
     expect(view.querySelector('[data-slot-empty] [data-create]')).not.toBeNull()
   })
@@ -1870,7 +1870,7 @@ describe('a plan change ahead (#397)', () => {
     const notice = find(view, 'wa-callout[data-plan-change]')
     expect(notice.getAttribute('variant')).toBe('warning')
     expect(text(notice)).toContain(
-      'On Jan 15, 2027 your plan changes to Home. It includes 2 projects; you have 3 on the server.',
+      `On ${shownDay(AT)} your plan changes to Home. It includes 2 projects; you have 3 on the server.`,
     )
     expect(text(notice)).toContain(
       'Choose the ones that stay writable (1 of 2 chosen). Your chosen projects come first, then the most recently changed. The other one becomes read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that.',
@@ -1910,14 +1910,14 @@ describe('a plan change ahead (#397)', () => {
   it('without the new limit, still names the day and asks for the choice', async () => {
     const view = await page(ahead())
     expect(text(find(view, '[data-plan-change]')).trim()).toBe(
-      'On Jan 15, 2027 your plan changes to Home. Choose the projects that stay writable; projects over the new plan’s limit become read-only then. Your chosen projects come first, then the most recently changed. Read-only projects are archived 30 days later, and deleted 90 days after that.',
+      `On ${shownDay(AT)} your plan changes to Home. Choose the projects that stay writable; projects over the new plan’s limit become read-only then. Your chosen projects come first, then the most recently changed. Read-only projects are archived 30 days later, and deleted 90 days after that.`,
     )
   })
 
   it('before a change to Free, says every server project becomes read-only and how to keep one', async () => {
     const view = await page({ ...ahead(), plan: 'home', pendingChange: { plan: 'free', at: AT } })
     expect(text(find(view, '[data-plan-change]')).trim()).toBe(
-      'On Jan 15, 2027 your plan changes to Free, which does not synchronize. Your 3 projects on the server become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that. Keep one on this device to go on working on it, or export the others.',
+      `On ${shownDay(AT)} your plan changes to Free, which does not synchronize. Your 3 projects on the server become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that. Keep one on this device to go on working on it, or export the others.`,
     )
     expect(text(item(view, 'project_p2', 'keep'))).toContain('Keep on this device')
     expect(item(view, 'project_p2', 'chooseWritable')).toBeNull()
@@ -2071,7 +2071,7 @@ describe('a plan change ahead (#397)', () => {
     await activateLocale('de')
     const view = await page(ahead(2))
     expect(text(find(view, '[data-plan-change]')).trim()).toBe(
-      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Er umfasst 2 Projekte; Sie haben 3 auf dem Server. Wählen Sie die, die bearbeitbar bleiben (1 von 2 gewählt). Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten. Das übrige wird dann schreibgeschützt. Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.',
+      `Am ${shownDay(AT, 'de')} wechselt Ihr Tarif zu Home. Er umfasst 2 Projekte; Sie haben 3 auf dem Server. Wählen Sie die, die bearbeitbar bleiben (1 von 2 gewählt). Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten. Das übrige wird dann schreibgeschützt. Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.`,
     )
     expect(text(find(view, '[data-keep-writable]'))).toContain('Bleibt bearbeitbar')
   })
