@@ -330,7 +330,7 @@ export interface PlanChangeAhead {
   readonly at: number
   /** Whether the new plan syncs; if not, every server project becomes read-only. */
   readonly syncs: boolean
-  /** How many projects the new plan includes, `-1` unlimited, when the server named it. */
+  /** How many projects the new plan includes, `-1` unlimited, when GET /plans `limits` says. */
   readonly limit?: number
   /** The caller's own active server projects: the ones the change can make read-only. */
   readonly owned: number
@@ -367,6 +367,12 @@ export interface ProjectsInput {
   readonly reportedPlanLimit?: number
   /** A plan change scheduled for the end of the paid period (#397), from the cached profile. */
   readonly pendingChange?: PendingChange
+  /**
+   * Each plan's project limit as GET /plans `limits` publishes it (backend #109), `-1`
+   * unlimited, a plan absent when unknown: read by `readProjectLimits` (#407). Here it gives
+   * the counts of a {@link pendingChange}; never the published matrix's display copy.
+   */
+  readonly planLimits?: Readonly<Partial<Record<Plan, number>>>
   readonly session: Session
   readonly online: boolean
   /** `SyncManager.stateOf`. */
@@ -475,7 +481,8 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     !syncs || (input.pendingChange !== undefined && !planSyncs(input.pendingChange.plan))
   // Ahead of a change to a plan that syncs, the owner chooses which projects stay writable.
   const choosing = input.pendingChange !== undefined && planSyncs(input.pendingChange.plan)
-  const newLimit = input.pendingChange?.projectLimit
+  const newLimit =
+    input.pendingChange === undefined ? undefined : input.planLimits?.[input.pendingChange.plan]
   const chosenCount = sources.filter(
     (source) =>
       mine(source) && source.project?.keepOnDowngrade === true && !source.project.archived,
@@ -646,7 +653,7 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     createTarget,
     layout: LAYOUTS[plan],
     needsName: owned.find((row) => row.projectId === undefined && row.name.trim() === ''),
-    pendingChange: changeAhead(input.pendingChange, owned),
+    pendingChange: changeAhead(input.pendingChange, newLimit, owned),
   }
 }
 
@@ -656,6 +663,7 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
  */
 function changeAhead(
   change: PendingChange | undefined,
+  limit: number | undefined,
   owned: readonly Row[],
 ): PlanChangeAhead | undefined {
   if (change === undefined) return undefined
@@ -663,7 +671,6 @@ function changeAhead(
     (row) => (row.location === 'server' || row.location === 'synced') && !row.archived,
   )
   const syncs = planSyncs(change.plan)
-  const limit = change.projectLimit
   const readOnlyAfter = !syncs
     ? onServer.length
     : limit === undefined

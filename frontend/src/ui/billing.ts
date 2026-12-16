@@ -77,7 +77,8 @@ export interface Billing {
   readonly cancelAtPeriodEnd: boolean
   /**
    * A plan change Stripe has scheduled (#397, backend #98): `{ plan, at }`, `at` an ISO-8601
-   * instant; absent or `null` when nothing is scheduled. Left unchecked here, so a malformed one
+   * instant; absent when nothing is scheduled, and `null` is read the same way.
+   * TODO(backend PR #108): the contract mirror lands in openapi.yaml after #108 merges. Left unchecked here, so a malformed one
    * never costs the rest of the subscription: read it through {@link pendingChangeOf}.
    */
   readonly pendingChange?: unknown
@@ -91,11 +92,6 @@ export interface PendingChange {
   readonly plan: Plan
   /** When, in seconds since the epoch, as the page's other dates are. */
   readonly at: number
-  /**
-   * How many projects the new plan includes, `-1` unlimited — when the server names it. The
-   * page states the numbers only then: the published matrix is display copy (ADR 0020).
-   */
-  readonly projectLimit?: number
 }
 
 const isStatus = (value: unknown): value is BillingStatus =>
@@ -120,15 +116,11 @@ export function isBilling(value: unknown): value is Billing {
 export function pendingChangeOf(billing: Billing | undefined): PendingChange | undefined {
   const raw = billing?.pendingChange
   if (typeof raw !== 'object' || raw === null) return undefined
-  const { plan: rawPlan, at: rawAt, projectLimit } = raw as Record<string, unknown>
+  const { plan: rawPlan, at: rawAt } = raw as Record<string, unknown>
   const plan = readPlan(rawPlan)
   const at = typeof rawAt === 'string' ? Date.parse(rawAt) : Number.NaN
   if (plan === undefined || Number.isNaN(at)) return undefined
-  return {
-    plan,
-    at: Math.floor(at / 1000),
-    ...(Number.isInteger(projectLimit) ? { projectLimit: projectLimit as number } : {}),
-  }
+  return { plan, at: Math.floor(at / 1000) }
 }
 
 /** Whether the account has a subscription that can still charge it; see {@link CHARGES}. */

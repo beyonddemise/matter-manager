@@ -1469,13 +1469,6 @@ paths:
                     The owner's choice during the read-only grace (#57): `false` keeps this
                     project writable (taking one of the plan's writable slots), `true` gives its
                     slot up so another project can take it. Owner only.
-                keepOnDowngrade:
-                  type: boolean
-                  description: |
-                    The owner's choice ahead of a scheduled downgrade (backend #99): `true` keeps
-                    this project among those that stay writable when the change takes effect,
-                    `false` withdraws the choice. The grace then takes chosen projects first and
-                    the most recently changed after them. Owner only.
       responses:
         '200':
           description: The project as it now stands
@@ -2333,23 +2326,6 @@ components:
         cancelAtPeriodEnd:
           type: boolean
           description: True when the subscription ends at `currentPeriodEnd` instead of renewing.
-        pendingChange:
-          type: object
-          description: >-
-            A downgrade Stripe has scheduled (backend #98), announced before it happens: a
-            cancellation at the period end (`plan` is `free`, `at` is `currentPeriodEnd`), or a
-            switch to a lower plan at the next billing period. The profile's `plan` stays the
-            current one until then. Absent when nothing is scheduled.
-          required: [plan, at]
-          properties:
-            plan:
-              type: string
-              enum: [free, home, pro]
-              description: The plan the account will be on.
-            at:
-              type: string
-              format: date-time
-              description: When the change takes effect.
 
     BillingOffer:
       type: object
@@ -2582,11 +2558,6 @@ components:
             Archived because its read-only grace ended, rather than by a person (#57): a plan
             switch that makes room brings it back, which it never does for an archive somebody
             chose. Always present; only ever `true` on an archived project.
-        keepOnDowngrade:
-          type: boolean
-          description: |
-            The owner chose to keep this project writable when a scheduled downgrade takes effect
-            (backend #99, `PATCH /projects/{projectId}`). Absent reads as `false`.
 
     Member:
       type: object

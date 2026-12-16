@@ -260,8 +260,8 @@ export function dateText(seconds: number): string {
 /**
  * The page-wide notice of a plan change scheduled for the end of the paid period (#397, ADR
  * 0025): the day and the plan, then what it does to the owner's server projects and what the
- * owner can do about it. Each count is said only when the server named the new limit; the
- * published matrix is display copy (ADR 0020), so it is never counted from.
+ * owner can do about it. Each count is said only when GET /plans `limits` names the new plan's
+ * limit (backend #109); the matrix's display copy (ADR 0020) is never counted from.
  */
 export function planChangeAheadText(change: PlanChangeAhead): string {
   const date = dateText(change.at)
