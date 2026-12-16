@@ -250,6 +250,11 @@ describe('the downgrade to Free (#398)', () => {
     expect(said).toContain('“Keep on this device”, “Download” or “Export project”')
     expect(said).not.toContain('no new project')
     expect(freeGraceText(1, 2, 3, undefined)).toContain('no new project can be created')
+    // An unlimited plan names no limit, and is never over it.
+    const unlimited = freeGraceText(-1, 2, 3, undefined)
+    expect(unlimited).not.toContain('-1')
+    expect(unlimited).toContain('Projects on this device: 2.')
+    expect(unlimited).not.toContain('no new project can be created')
   })
 
   it('says over the limit on Free what this device holds', () => {
