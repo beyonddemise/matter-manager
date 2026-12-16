@@ -31,7 +31,7 @@ import {
 import { currentProjectDatabaseName, useProjectDatabase } from './db/project-database.js'
 import {
   adoptLegacyCatalogue,
-  detachOrphanedProject,
+  detachServerCopy,
   type LocalProjectDependencies,
   localProjectDefaults,
 } from './local-projects.js'
@@ -123,6 +123,13 @@ export class ProjectsController implements ReactiveController {
 
   /** This session's `GET /projects`, if it answered. Dropped whenever the session ends. */
   private fresh: readonly Project[] | undefined
+
+  /**
+   * The project-action epoch when {@link fresh} was asked for. A list asked for before an action
+   * cannot name what the action put on the server — a project just created, whose copy is now
+   * indexed — so it proves no copy an orphan once an action has run since ({@link detachOrphans}).
+   */
+  private freshEpoch = -1
 
   /**
    * Copies whose detach failed under the current fresh list ({@link detachOrphans}). Skipped
@@ -412,6 +419,7 @@ export class ProjectsController implements ReactiveController {
   async refresh(fetchList: boolean): Promise<void> {
     const generation = this.sessionGeneration
     if (fetchList && this.host.session === 'signed-in' && this.host.online) {
+      const asked = projectActionEpoch()
       const listed = await fetchProjectList(
         this.host.listProjects ?? (() => projects().list()),
         this.store().cache(),
@@ -420,6 +428,7 @@ export class ProjectsController implements ReactiveController {
       if (generation !== this.sessionGeneration) return
       // A failed fetch drops the fresh list: the remembered one stands in, stale (C-R5).
       this.fresh = listed
+      this.freshEpoch = asked
       // A new list — or none — is a new verdict on every orphan: failed detaches may try again.
       this.detachFailed.clear()
     }
@@ -469,7 +478,7 @@ export class ProjectsController implements ReactiveController {
    * the server already decided — and until it runs the owner's own data sits read-only.
    *
    * The work (copy before destroy, verified, under the exclusive Web Lock) is
-   * {@link detachOrphanedProject}'s; here it is held like any project action, with the copy's
+   * {@link detachServerCopy}'s; here it is held like any project action, with the copy's
    * replication suspended, so a refresh in the middle can neither reopen the database being
    * emptied nor hand replication a list of its own. When the orphan is the open project, the
    * views move onto the finished copy just before the source is destroyed — same data, and
@@ -480,6 +489,9 @@ export class ProjectsController implements ReactiveController {
    * @returns whether the index changed — here, or in another tab this one yielded to
    */
   private async detachOrphans(generation: number): Promise<boolean> {
+    // Only a list asked for after the last action began or ended proves anything: see
+    // `freshEpoch`. The action's own refresh fetches the next one.
+    if (this.freshEpoch !== projectActionEpoch()) return false
     const orphans = detachableOrphans(projectsModel(this.input())).filter(
       (row) => !this.detachFailed.has(row.dbName),
     )
@@ -493,7 +505,7 @@ export class ProjectsController implements ReactiveController {
         const { projectId } = row
         if (projectId !== undefined) this.sync?.suspend(projectId)
         try {
-          await detachOrphanedProject(row.dbName, store, {
+          await detachServerCopy(row.dbName, store, {
             beforeDestroy: (newDbName) => {
               if (currentProjectDatabaseName() !== row.dbName) return
               writeCurrentProjectId(() => localStorage, newDbName)

@@ -797,6 +797,28 @@ describe('a project the server deleted for good (#290)', () => {
     expect(localStorage.getItem(CURRENT_PROJECT_KEY)).toBe(dbName)
   })
 
+  it('does not take a copy an action listed after the list was fetched for an orphan', async () => {
+    // Creating a synchronized project indexes its copy once `POST /projects` answers; the idle
+    // refresh at the action's end re-reads the index against the list fetched *before* it, which
+    // cannot name the project. That list proves nothing about the copy, and detaching it would
+    // leave the new server project behind and the reader's data in a second, local project.
+    const store = isolatedProjectStore()
+    let listed: Project[] = []
+    await mount({ store, local: [], cachedProfile: profile(), list: async () => listed })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const end = beginProjectAction()
+    await store.cache().addLocalProject(copy)
+    listed = [project()]
+    end()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    // The copy stays the project's copy; nothing was detached into a local project.
+    const names = (await store.cache().readLocalProjects()).map((listed) => listed.dbName)
+    expect(names).toContain('project_p1')
+    expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
+  })
+
   it('retries a failed detach only when the next fresh list arrives', async () => {
     // A detach ends like any project action, and the idle refresh that follows re-reads the
     // index — where a *failed* detach still sits as an orphan. Retrying it there would loop on
