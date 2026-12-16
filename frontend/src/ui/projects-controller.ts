@@ -447,15 +447,16 @@ export class ProjectsController implements ReactiveController {
     // have changed what it read, and the idle refresh queued behind it brings the facts that
     // count.
     const epoch = projectActionEpoch()
-    // The list these facts are read against, and when it was asked for, taken together: a newer
-    // list stored while this read runs vouches for its own facts, not these (`detachOrphans`).
-    const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
-    const freshEpoch = this.freshEpoch
     const store = this.store()
     // Ruling C-R7: a device that has never known a project adopts its catalogue, even empty, so
     // it has one project to name and open. A no-op anywhere else. A failure leaves the page
     // offering to create a project instead, which loses nothing.
     await adoptLegacyCatalogue('', store).catch(() => undefined)
+    // The list these facts are read against, and when it was asked for, taken together and as
+    // late as possible: a newer list stored while the read below runs vouches for its own facts,
+    // not these (`detachOrphans`), and has its own read queued behind this one.
+    const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
+    const freshEpoch = this.freshEpoch
     const facts = await readProjectFacts(
       store.cache(),
       fresh,
