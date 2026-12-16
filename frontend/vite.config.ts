@@ -135,10 +135,19 @@ function nameLazyViewChunksInShell(): Plugin {
   }
 }
 
+/**
+ * Where `.env` is read from: the repository root, beside `.env.example`.
+ *
+ * One level up from this file, not two. `'../..'` was right while this file lived in
+ * `packages/web/`; the move to `frontend/` (6e17aab) kept it, so Vite looked in the directory
+ * *above* the checkout, found no `.env`, and every `DEV_*` setting was silently ignored - the
+ * proxy only worked where the defaults happened to match. Exported so a test pins it to the
+ * directory that really holds `.env.example`.
+ */
+export const ENV_DIR = join(import.meta.dirname, '..')
+
 export default defineConfig(({ mode }) => {
-  // From the repository root, where `.env` lives beside `.env.example` - the same file the API
-  // and the compose stack read, so there is one place to say where things are.
-  const env = loadEnv(mode, join(import.meta.dirname, '../..'), '')
+  const env = loadEnv(mode, ENV_DIR, '')
 
   return {
     // import.meta.dirname (not __dirname): this package is "type": "module", and under
@@ -189,7 +198,8 @@ export default defineConfig(({ mode }) => {
 
     server: {
       // Fail rather than move. Vite picks the next free port when 5173 is taken, and everything
-      // around it is written down: `dev-stack.mjs` prints 5173, and the API's `APP_ORIGIN` names
+      // around it is written down: the backend's dev profile and CouchDB's development CORS overlay
+      // both say 5173, and the API's `APP_ORIGIN` names
       // it as the one origin allowed to make a cross-origin request. A silent move leaves the
       // application loading at an address the API refuses, which reads as a broken sign-in
       // rather than as a busy port.
