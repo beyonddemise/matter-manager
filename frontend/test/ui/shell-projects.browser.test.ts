@@ -2945,10 +2945,13 @@ describe('upgrading', () => {
     const status = dialog.querySelector('[data-waitlist-status]') as HTMLElement
 
     ;(dialog.querySelector('[data-leave-waitlist]') as HTMLElement).click()
-    await waitUntil(() => dialog.querySelector('[data-waiting]') === null, 'never left')
+    // The outcome, not the request marker: any read already queued picks up the cached profile
+    // and drops `[data-waiting]` before the leave's own refresh settles and the words are set
+    // (CI on #425).
+    await waitUntil(() => text(status) === 'You left the waitlist.', 'never said it left')
 
+    expect(dialog.querySelector('[data-waiting]')).toBeNull()
     expect(dialog.querySelector('[data-waitlist-status]')).toBe(status)
-    expect(text(status)).toBe('You left the waitlist.')
     // Said once: the shell's region speaks only when the dialog goes away.
     expect(text(element.querySelector('[data-status-announcement]'))).toBe('')
 
