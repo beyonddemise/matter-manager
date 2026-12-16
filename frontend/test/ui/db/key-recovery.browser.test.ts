@@ -11,6 +11,7 @@ import {
   forgetProject,
   openProject,
   PROJECT_DATABASE_NAME,
+  projectReadable,
   rawDatabase,
   useKeyRecovery,
   useProjectDatabase,
@@ -262,5 +263,44 @@ describe('a locked project on open', () => {
     expect(after?.manualCode).toBe('34970112332')
     expect(posts).toHaveLength(0)
     expect(warned).toHaveBeenCalled()
+  })
+})
+
+describe('whether a copy is readable here, before it is kept (#398)', () => {
+  const noContent = () => Promise.resolve(new Response(null, { status: 204 }))
+
+  it('a copy with no keys is readable: its codes were never encrypted', async () => {
+    const dbName = uniqueName('project_plain')
+    await rawDatabase(dbName).put({ _id: DEVICE_ID, type: 'device', name: 'Lamp' })
+    expect(await projectReadable(dbName)).toBe(true)
+  })
+
+  it('a locked copy is readable once escrow recovery brings this device’s wrap, and waits for it', async () => {
+    const dbName = uniqueName('project_recover')
+    const { server, rewrapOnServer } = await lockedServerProject(dbName)
+    registerRecovery(server, async () => {
+      await rewrapOnServer()
+      return noContent()
+    })
+
+    expect(await projectReadable(dbName)).toBe(true)
+    // And the codes do read, through the same handle the views use.
+    const [stored] = await openProject(dbName).devices.list()
+    expect(stored?.manualCode).toBe('34970112332')
+  })
+
+  it('a locked copy the server will not re-wrap is not readable', async () => {
+    const dbName = uniqueName('project_refused')
+    const { server } = await lockedServerProject(dbName)
+    registerRecovery(server, () => Promise.resolve(new Response(null, { status: 403 })))
+    expect(await projectReadable(dbName)).toBe(false)
+  })
+
+  it('a locked copy is not readable when recovery fails outright, or none is registered', async () => {
+    const dbName = uniqueName('project_failing')
+    const { server } = await lockedServerProject(dbName)
+    expect(await projectReadable(dbName)).toBe(false)
+    registerRecovery(server, () => Promise.reject(new TypeError('offline')))
+    expect(await projectReadable(dbName)).toBe(false)
   })
 })

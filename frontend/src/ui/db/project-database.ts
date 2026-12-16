@@ -313,6 +313,28 @@ function recoverLockedProject(dbName: string, database: PouchDB.Database): void 
     })
 }
 
+/**
+ * Whether this device can read the codes in a project database, asking escrow recovery for this
+ * device's wrap — and waiting for it, unlike an open — when the copy is locked.
+ *
+ * For keeping a project on this device (#398): a copy detached from its server project has no
+ * server side left to recover a key from, so it must be readable *before* it is kept. A copy
+ * with no keys at all is readable: once it has been pulled in full, that is a project whose codes
+ * were never encrypted. A recovery that throws is a `false`, after asking the database itself, as
+ * {@link recoverLockedProject} does: its first batch may have delivered the wrap.
+ */
+export async function projectReadable(dbName: string): Promise<boolean> {
+  const database = rawDatabase(dbName)
+  if ((await resolveKeyState(database))?.kind !== 'locked') return true
+  const recovered = await (keyRecovery?.(dbName, database) ?? Promise.resolve(false)).catch(
+    () => false,
+  )
+  const unlocked = recovered || (await unlocksNow(database))
+  // The views' memo may say locked; the next read must find the key.
+  if (unlocked) refreshProjectKeyState(dbName)
+  return unlocked
+}
+
 /** Whether this device's wrap is in the database and opens; a broken one answers `false`. */
 async function unlocksNow(database: PouchDB.Database): Promise<boolean> {
   try {

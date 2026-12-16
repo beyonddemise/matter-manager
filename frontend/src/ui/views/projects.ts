@@ -8,7 +8,11 @@ import { type LocalProjectEntry, ProjectLockedError } from '../../data/index.js'
 import { DEFAULT_PLAN, planSyncs, showsUpgrade } from '../../domain/plan.js'
 import { projects, provisioningEscrowKey } from '../composition.js'
 import { writeCurrentProjectId } from '../current-project.js'
-import { currentProjectDatabaseName, useProjectDatabase } from '../db/project-database.js'
+import {
+  currentProjectDatabaseName,
+  projectReadable,
+  useProjectDatabase,
+} from '../db/project-database.js'
 import { lockedProjectMessage } from '../i18n/problems.js'
 import {
   createLocalProject,
@@ -54,6 +58,7 @@ import type { ExportConfirmDetail } from './project-export-dialog.js'
 import './project-export-dialog.js'
 import { clearFields, fieldValue, type Sort, sortRows } from './projects-helpers.js'
 import {
+  freeGraceText,
   graceText,
   introText,
   keptLocalText,
@@ -148,11 +153,11 @@ function toggleTipOnKey(tip: string): (event: KeyboardEvent) => void {
 /**
  * The menu actions a plan that does not sync leaves off its rows (ruling C-R14): each reaches the
  * server, or the read-only grace a synced plan's downgrade leaves, and the upgrade hint covers
- * them instead.
+ * them instead. Download stays (#398): a downgraded owner's read-only copy is one of the ways to
+ * keep a server project's codes, beside Keep and Export.
  */
 const LOCAL_PLAN_HIDDEN: readonly MenuAction[] = [
   'promote',
-  'download',
   'restore',
   'keepActive',
   'makeReadOnly',
@@ -183,6 +188,9 @@ const LOCAL_PROJECTS: LocalProjects = {
 const NO_SYNC: ActionSync = {
   set: () => {},
   pushNow: async () => {
+    throw new Error('Nothing is being synchronized.')
+  },
+  pullNow: async () => {
     throw new Error('Nothing is being synchronized.')
   },
   suspend: () => {},
@@ -545,6 +553,11 @@ export class ProjectsView extends LitElement {
     // Reads this device's copy only, so it is not a project action: nothing on the server or
     // in the index changes, and replication need not be held for it.
     void this.run(async () => {
+      // A project only on the server is downloaded first (#398): the export reads this device's
+      // copy, and a Free owner may have no other way to the codes.
+      if (row.location === 'server') {
+        await this.projectActions().downloadForExport(this.model(), row)
+      }
       // Loaded when chosen, like the PDF builders: the zip writer and the archive format are
       // for a rare action and have no business in the bundle every visitor downloads.
       const run =
@@ -574,7 +587,8 @@ export class ProjectsView extends LitElement {
       return
     }
     await this.run(async () => {
-      if (asked.action === 'removeLocal') await actions.removeLocalCopy(model, row)
+      if (asked.action === 'keep') await actions.keep(model, row)
+      else if (asked.action === 'removeLocal') await actions.removeLocalCopy(model, row)
       else if (asked.action === 'removeServer') await actions.removeFromServer(model, row)
       else await actions.deleteLocalProject(model, row, this.typed)
     })
@@ -598,6 +612,7 @@ export class ProjectsView extends LitElement {
         refresh: async () => {
           await this.refresh?.()
         },
+        readable: projectReadable,
       })
     )
   }
@@ -694,19 +709,22 @@ export class ProjectsView extends LitElement {
           ? html`<wa-callout variant="warning" data-grace>
               <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
               ${
-                // A plan that does not sync hides the swap (C-R14): there, upgrading is the way back.
-                graceText(
-                  model.limit,
-                  model.ownedCount,
-                  model.graceUntil,
-                  planSyncs(this.input.plan),
-                )
+                // A plan that does not sync has every server project read-only, and its limit
+                // counts this device's projects (#398): that callout says so, and how to keep one.
+                planSyncs(this.input.plan)
+                  ? graceText(model.limit, model.ownedCount, model.graceUntil)
+                  : freeGraceText(
+                      model.limit,
+                      model.ownedCount,
+                      model.readOnlyCount,
+                      model.graceUntil,
+                    )
               }
             </wa-callout>`
           : model.overLimit
             ? html`<wa-callout variant="neutral" data-over-limit>
               <wa-icon slot="icon" name="circle-info"></wa-icon>
-              ${overLimitText(model.limit, model.ownedCount)}
+              ${overLimitText(model.limit, model.ownedCount, planSyncs(this.input.plan))}
             </wa-callout>`
             : nothing
       }

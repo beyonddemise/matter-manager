@@ -1402,6 +1402,112 @@ describe('a project the server deleted for good (#290)', () => {
     expect(localStorage.getItem(CURRENT_PROJECT_KEY)).toBe(dbName)
   })
 
+  it('does not take a copy an action listed after the list was fetched for an orphan', async () => {
+    // Creating a synchronized project indexes its copy once `POST /projects` answers; the idle
+    // refresh at the action's end re-reads the index against the list fetched *before* it, which
+    // cannot name the project. That list proves nothing about the copy, and detaching it would
+    // leave the new server project behind and the reader's data in a second, local project.
+    const store = isolatedProjectStore()
+    let listed: Project[] = []
+    await mount({ store, local: [], cachedProfile: profile(), list: async () => listed })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const end = beginProjectAction()
+    await store.cache().addLocalProject(copy)
+    listed = [project()]
+    end()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    // The copy stays the project's copy; nothing was detached into a local project.
+    const names = (await store.cache().readLocalProjects()).map((listed) => listed.dbName)
+    expect(names).toContain('project_p1')
+    expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
+  })
+
+  it('does not take a copy for an orphan on facts read from a list older than the one stored', async () => {
+    // A read takes the list it reads against when it starts. A newer list stored while it runs
+    // (one fetched after an action, which names that action's project) must not vouch for facts
+    // read from the older one, which cannot name it.
+    const store = isolatedProjectStore()
+    const network = fakeNetwork(true)
+    let listed: Project[] = []
+    const { list } = await mount({
+      store,
+      network,
+      local: [],
+      cachedProfile: profile(),
+      list: async () => listed,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    // The idle read after the action reads the index twice: adoption's check, then the facts.
+    // The second waits until the test lets it go, with the older list already taken.
+    const cache = store.cache()
+    const readIndex = cache.readLocalProjects.bind(cache)
+    let calls: number | undefined
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    cache.readLocalProjects = async () => {
+      const entries = await readIndex()
+      if (calls !== undefined) {
+        calls += 1
+        if (calls === 2) await gate
+      }
+      return entries
+    }
+
+    const end = beginProjectAction()
+    await store.cache().addLocalProject(copy)
+    listed = [project()]
+    calls = 0
+    end()
+    await waitUntil(() => (calls ?? 0) >= 2, 'the idle read never read the facts')
+    // The connection comes back: a list fetched now names the project, and is stored.
+    const asked = list.mock.calls.length
+    network.go(false)
+    network.go(true)
+    await waitUntil(() => list.mock.calls.length > asked, 'the list was never fetched again')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    const names = (await store.cache().readLocalProjects()).map((entry) => entry.dbName)
+    expect(names).toContain('project_p1')
+    expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
+  })
+
+  it('detaches nothing while an action runs: its copy may be indexed after the list was asked', async () => {
+    const store = isolatedProjectStore()
+    const network = fakeNetwork(true)
+    const { list } = await mount({
+      store,
+      network,
+      local: [],
+      cachedProfile: profile(),
+      list: async () => [],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    // An action indexes a copy whose server project the list fetched now does not name yet.
+    const end = beginProjectAction()
+    try {
+      await store.cache().addLocalProject(copy)
+      const asked = list.mock.calls.length
+      network.go(false)
+      network.go(true)
+      await waitUntil(() => list.mock.calls.length > asked, 'the list was never fetched again')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+
+      const names = (await store.cache().readLocalProjects()).map((entry) => entry.dbName)
+      expect(names).toContain('project_p1')
+      expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
+    } finally {
+      end()
+    }
+  })
+
   it('retries a failed detach only when the next fresh list arrives', async () => {
     // A detach ends like any project action, and the idle refresh that follows re-reads the
     // index — where a *failed* detach still sits as an orphan. Retrying it there would loop on
@@ -2948,9 +3054,9 @@ describe('upgrading', () => {
     const status = dialog.querySelector('[data-waitlist-status]') as HTMLElement
 
     ;(dialog.querySelector('[data-leave-waitlist]') as HTMLElement).click()
-    // The outcome, not the request marker: any read already queued picks up the cached profile
-    // and drops `[data-waiting]` before the leave's own refresh settles and the words are set
-    // (CI on #425).
+    // Wait on the outcome, not the request marker. Any read already queued picks up the cached
+    // profile and drops `[data-waiting]` before the leave's own refresh settles and the words are
+    // set, so the words can land a render later (CI flakes on #410 and #425).
     await waitUntil(() => text(status) === 'You left the waitlist.', 'never said it left')
 
     expect(dialog.querySelector('[data-waiting]')).toBeNull()
