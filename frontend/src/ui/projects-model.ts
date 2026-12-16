@@ -557,6 +557,10 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     // Only a backend that reports the choice can save it (backend PR #111): an older one omits
     // the field, and the page then offers nothing it would refuse or ignore.
     const choosable = choosing && project?.keepOnDowngrade !== undefined
+    // Listed and active on the server, whatever the row's location: a half-done promotion's
+    // matched project counts among the chosen (`activeOnServer`), so its choice must be
+    // changeable too. Only the choice reads this; the other actions keep `onServer`.
+    const listedActive = project !== undefined && !project.archived
 
     return {
       key: dbName,
@@ -647,12 +651,12 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           ),
         ),
         chooseWritable: gate<Refusal>(
-          [choosable && onServer && owner && !archived && !chosen, 'not-applicable'],
+          [choosable && listedActive && owner && !chosen, 'not-applicable'],
           ...needsServer,
           [newLimit === undefined || canOwnAnother(chosenCount, newLimit), 'limit'],
         ),
         unchooseWritable: gate<Refusal>(
-          [choosable && onServer && owner && !archived && chosen, 'not-applicable'],
+          [choosable && listedActive && owner && chosen, 'not-applicable'],
           ...needsServer,
         ),
       },

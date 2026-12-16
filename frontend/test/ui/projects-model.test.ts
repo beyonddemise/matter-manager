@@ -1151,6 +1151,29 @@ describe('a plan change ahead (#397)', () => {
     expect(model.pendingChange).toMatchObject({ owned: 5, chosen: 3, readOnlyAfter: 2 })
   })
 
+  it('lets the owner change the choice on a project an unfinished promotion matched', () => {
+    // Counted among the chosen, so it must be withdrawable: otherwise a full choice could only
+    // be changed after the promotion finished. The orphan, not on the server, offers neither.
+    const model = home({
+      pendingChange: { plan: 'home', at: AT },
+      planLimits: { home: 3 },
+      server: [
+        server('p1', { name: 'One', keepOnDowngrade: true }),
+        server('p5', { name: 'Five', keepOnDowngrade: true }),
+        server('p6', { name: 'Six', keepOnDowngrade: false }),
+      ],
+      local: [
+        local({ dbName: 'project_local_five', projectId: 'p5', name: 'Five' }),
+        local({ dbName: 'project_local_six', projectId: 'p6', name: 'Six' }),
+        local({ dbName: 'project_gone', projectId: 'gone', name: 'Gone' }),
+      ],
+    })
+    expect(byKey(model, 'project_local_five').actions.unchooseWritable.allowed).toBe(true)
+    expect(byKey(model, 'project_local_six').actions.chooseWritable.allowed).toBe(true)
+    expect(byKey(model, 'project_gone').actions.chooseWritable).toEqual(na)
+    expect(byKey(model, 'project_gone').actions.unchooseWritable).toEqual(na)
+  })
+
   it('cannot say how many become read-only when /plans named no limit for the new plan', () => {
     const change = home({ pendingChange: { plan: 'home', at: AT } }).pendingChange
     expect(change?.limit).toBeUndefined()
