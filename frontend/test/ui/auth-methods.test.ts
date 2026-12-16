@@ -99,14 +99,48 @@ describe('probeAuthMethods: is the API there, for startup (ADR 0024)', () => {
     expect(await probeAuthMethods('/api', answering(answer))).toEqual({ kind: 'unreachable' })
   })
 
-  it('calls a 404 a deployment with no sign-in method', async () => {
-    expect(await probeAuthMethods('/api', answering(json(404, {})))).toEqual({
+  /** A 4xx the way the API sends it: `problem+json`, its `status` repeated in the body. */
+  const problem = (status: number) =>
+    new Response(JSON.stringify({ title: 'Problem', status }), {
+      status,
+      headers: { 'content-type': 'application/problem+json' },
+    })
+
+  it('calls the API’s 404 a deployment with no sign-in method', async () => {
+    expect(await probeAuthMethods('/api', answering(problem(404)))).toEqual({
       kind: 'no-sign-in',
     })
   })
 
-  it.each([429, 400, 403])('calls a %i busy: the API answered', async (status) => {
-    expect(await probeAuthMethods('/api', answering(json(status, {})))).toEqual({ kind: 'busy' })
+  it('calls the limiter’s 429 busy, in either of its shapes', async () => {
+    const limiter = json(429, { error: 'too many requests' })
+    expect(await probeAuthMethods('/api', answering(limiter))).toEqual({ kind: 'busy' })
+    expect(await probeAuthMethods('/api', answering(problem(429)))).toEqual({ kind: 'busy' })
+  })
+
+  it.each([400, 401, 403])('calls the API’s %i unavailable, with its status', async (status) => {
+    expect(await probeAuthMethods('/api', answering(problem(status)))).toEqual({
+      kind: 'unavailable',
+      status,
+    })
+  })
+
+  it.each([
+    [
+      'a 404 without the marker (a proxy’s page)',
+      new Response('<html>404</html>', { status: 404 }),
+    ],
+    ['a 429 without the marker', json(429, { slow: 'down' })],
+    [
+      'a problem whose status does not match',
+      new Response(JSON.stringify({ status: 404 }), {
+        status: 403,
+        headers: { 'content-type': 'application/problem+json' },
+      }),
+    ],
+    ['a 403 in plain JSON', json(403, { status: 403 })],
+  ])('calls %s unreachable: it is not the API answering', async (_name, answer) => {
+    expect(await probeAuthMethods('/api', answering(answer))).toEqual({ kind: 'unreachable' })
   })
 
   it('gives up after the timeout and calls it unreachable', async () => {

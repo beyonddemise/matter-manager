@@ -1767,6 +1767,10 @@
   <source>Matter Manager could not reach its server. After the first sign-in it works offline on this device; until then it needs a connection.</source>
   <target>Matter Manager konnte seinen Server nicht erreichen. Nach der ersten Anmeldung funktioniert es auf diesem Gerät offline; bis dahin braucht es eine Verbindung.</target>
 </trans-unit>
+<trans-unit id="sc41d4d6a0b58a445">
+  <source>Sign-in isn't available on this server right now (error <x id="0" equiv-text="${status}"/>).</source>
+  <target>Die Anmeldung ist auf diesem Server derzeit nicht verfügbar (Fehler <x id="0" equiv-text="${status}"/>).</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

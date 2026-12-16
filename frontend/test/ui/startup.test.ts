@@ -175,6 +175,23 @@ describe('the decision from the methods probe (token none or expired)', () => {
   })
 })
 
+describe('a sign-in service that refuses for good (a marked 4xx other than 404 and 429)', () => {
+  it('opens a known browser with a notice, and gives an unknown one the reason without a retry', () => {
+    const refused = { kind: 'unavailable', status: 403 } as const
+    expect(afterProbe(facts({ user: KNOWN }), refused)).toEqual({
+      kind: 'open',
+      pending: false,
+      prompt: false,
+      unavailable: 403,
+    })
+    expect(afterProbe(facts({}), refused)).toEqual({
+      kind: 'sign-in',
+      busy: false,
+      unavailable: 403,
+    })
+  })
+})
+
 describe('the decision from the refresh answer (token valid)', () => {
   it('opens signed in, opens offline without a pending notice, and asks to sign in when ended', () => {
     expect(afterRefresh({ kind: 'refreshed', expiresIn: 300 })).toEqual({

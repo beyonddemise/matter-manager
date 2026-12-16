@@ -202,6 +202,38 @@ describe('a browser that has never signed in', () => {
     expect(element.querySelector('[data-gate-retry]')).not.toBeNull()
   })
 
+  it('names the reason, with no retry, when the server refuses sign-in for good', async () => {
+    const { element } = await mount({
+      probe: { kind: 'unavailable', status: 403 },
+      outcome: { kind: 'signed-out' },
+    })
+    await waitFor(element, 'sign-in')
+
+    expect(element.querySelector('[data-sign-in-unavailable]')?.textContent).toContain('403')
+    expect(element.querySelector('[data-gate-retry]')).toBeNull()
+    expect(element.querySelector('[data-google-sign-in]')).toBeNull()
+    await waitUntil(
+      () => document.activeElement === element.querySelector('[data-gate-heading]'),
+      'focus did not land on the heading',
+    )
+  })
+
+  it('moves focus to the methods when a busy service lets sign-in through', async () => {
+    const { element, answers } = await mount({
+      probe: { kind: 'busy' },
+      outcome: { kind: 'signed-out' },
+    })
+    await waitFor(element, 'sign-in')
+    answers.probe = METHODS
+    ;(element.querySelector('[data-gate-retry]') as HTMLElement).click()
+
+    await waitUntil(
+      () => document.activeElement === element.querySelector('[data-google-sign-in]'),
+      'focus did not move to the first method',
+    )
+    expect(element.querySelector('[data-gate-status]')).toBeNull()
+  })
+
   it('opens ungated on a deployment with no sign-in method (404)', async () => {
     const { element } = await mount({ probe: { kind: 'no-sign-in' } })
     await waitFor(element, 'app')
@@ -295,6 +327,17 @@ describe('a browser that knows its user', () => {
     })
     await waitUntil(() => element.querySelector('[data-sign-in-prompt]') !== null, 'no prompt')
     expect(screen(element)).toBeNull()
+  })
+
+  it('opens with a notice when the server refuses sign-in for good', async () => {
+    const { element } = await mount({
+      token: refreshToken(false),
+      probe: { kind: 'unavailable', status: 403 },
+      outcome: { kind: 'signed-out' },
+    })
+    await waitUntil(() => element.querySelector('[data-sign-in-unavailable]') !== null, 'no notice')
+    expect(screen(element)).toBeNull()
+    expect(element.querySelector('[data-sign-in-prompt]')).toBeNull()
   })
 })
 

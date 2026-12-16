@@ -335,6 +335,7 @@
 'sc16e00a7a8b2fde2': `Zurück`,
 'sc1adf1395010ab6c': `Melden Sie sich an, um sich auf die Warteliste zu setzen`,
 'sc1e9cbf343a3131b': `Als Entwurf speichern`,
+'sc41d4d6a0b58a445': str`Die Anmeldung ist auf diesem Server derzeit nicht verfügbar (Fehler ${0}).`,
 'sc46c45770922ff5b': `Dieses Gerät ist ein Entwurf: Es wurde gespeichert, bevor alle Pflichtfelder ausgefüllt waren. Stellen Sie es fertig, um das Fehlende zu ergänzen.`,
 'sc57ea0983bcd594f': `Setup-Code`,
 'sc611e5288567bd05': `Die Kamera wird von einer anderen Anwendung verwendet. Schließen Sie diese und versuchen Sie es erneut, oder geben Sie den Code ein.`,

@@ -15,7 +15,7 @@
  * @module
  */
 
-import { msg } from '@lit/localize'
+import { msg, str } from '@lit/localize'
 import { html, type TemplateResult } from 'lit'
 import { renderSignInPanel, type SignInActions, type SignInStep } from './sign-in-dialog.js'
 import type { Startup } from './startup.js'
@@ -44,7 +44,7 @@ function card(screen: GateScreen, kind: string, heading: string, body: TemplateR
     <wa-card class="app-gate-card">
       <div class="wa-stack wa-gap-l">
         <img class="app-gate-mark" src=${screen.brandMark} alt="" />
-        <h1 class="wa-heading-l" data-gate-heading>${heading}</h1>
+        <h1 class="wa-heading-l" data-gate-heading tabindex="-1">${heading}</h1>
         ${body}
       </div>
     </wa-card>
@@ -62,6 +62,11 @@ function retry(screen: GateScreen): TemplateResult {
   >
     ${msg('Try again')}
   </wa-button>`
+}
+
+/** What the screen and the application's notice say when the API refuses sign-in for good. */
+export function unavailableText(status: number): string {
+  return msg(str`Sign-in isn't available on this server right now (error ${status}).`)
 }
 
 /**
@@ -86,11 +91,15 @@ export function renderStartupScreen(
         screen,
         'sign-in',
         msg('Sign in to Matter Manager'),
-        startup.busy
-          ? html`<p>${msg('Sign-in is busy. Please try again in a moment.')}</p>
+        startup.unavailable !== undefined
+          ? // No Try again: the API refused for a reason a retry cannot fix, and a button that
+            // can only fail again would send the person round a loop.
+            html`<p data-sign-in-unavailable>${unavailableText(startup.unavailable)}</p>`
+          : startup.busy
+            ? html`<p>${msg('Sign-in is busy. Please try again in a moment.')}</p>
               ${retry(screen)}
               <output role="status" data-gate-status>${screen.notice}</output>`
-          : html`<p>${msg('Your devices are kept with your account and stay on this device for use offline.')}</p>
+            : html`<p>${msg('Your devices are kept with your account and stay on this device for use offline.')}</p>
               ${renderSignInPanel(screen.step, screen.notice, screen.online, screen.actions)}`,
       )
     case 'sign-in-once':

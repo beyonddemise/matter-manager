@@ -72,8 +72,10 @@ export const PROBE_TIMEOUT_MS = 5000
  * - `cache: 'no-store'`: the response is cacheable for 300 s, and a cached one would say
  *   "reachable" while offline.
  * - A 2xx counts only with the API's JSON. A captive portal answers 200 with its own page.
- * - A 404 is the backend's feature gate: no sign-in method is configured on this deployment.
- * - A 429 (the `/auth/*` limiter) or another 4xx is the API answering, so it is reachable.
+ * - A 4xx is the API's answer only with the API's marker ({@link isApiRefusal}); anything else
+ *   is somebody else answering (a proxy, a portal) and counts as unreachable. Marked: a 404 is
+ *   the backend's feature gate (no sign-in method on this deployment), a 429 the `/auth/*`
+ *   limiter (temporary), any other status persistent (`unavailable`).
  */
 export async function probeAuthMethods(
   baseUrl: string,
@@ -97,8 +99,13 @@ export async function probeAuthMethods(
       timedOut,
     ])
     if (response === undefined) return { kind: 'unreachable' }
-    if (response.status === 404) return { kind: 'no-sign-in' }
-    if (response.status >= 400 && response.status < 500) return { kind: 'busy' }
+    if (response.status >= 400 && response.status < 500) {
+      const body: unknown = await Promise.race([response.json().catch(() => undefined), timedOut])
+      if (!isApiRefusal(response, body)) return { kind: 'unreachable' }
+      if (response.status === 404) return { kind: 'no-sign-in' }
+      if (response.status === 429) return { kind: 'busy' }
+      return { kind: 'unavailable', status: response.status }
+    }
     if (!response.ok) return { kind: 'unreachable' }
     const body: unknown = await Promise.race([response.json(), timedOut])
     return isAuthMethods(body)
@@ -107,4 +114,18 @@ export async function probeAuthMethods(
   } catch {
     return { kind: 'unreachable' }
   }
+}
+
+/**
+ * Whether a 4xx carries the API's marker, and so is the API answering rather than something in
+ * front of it. Two shapes: `application/problem+json` whose body repeats the response's
+ * `status` (every refusal the backend writes, its feature gate's 404 included), or the rate
+ * limiter's plain `{"error":"too many requests"}` on a 429.
+ */
+function isApiRefusal(response: Response, body: unknown): boolean {
+  if (typeof body !== 'object' || body === null) return false
+  const fields = body as Record<string, unknown>
+  const type = response.headers.get('content-type') ?? ''
+  if (type.includes('application/problem+json')) return fields.status === response.status
+  return response.status === 429 && fields.error === 'too many requests'
 }

@@ -145,9 +145,11 @@ export type Probe =
   | { readonly kind: 'reachable'; readonly methods: AuthMethods }
   /** A 404: this deployment has no sign-in method, so there is nothing to gate on. */
   | { readonly kind: 'no-sign-in' }
-  /** A 429 or another 4xx: the API answered, but will not help right now. */
+  /** The API's 429: it answered, and will help again in a moment. */
   | { readonly kind: 'busy' }
-  /** A network error, a timeout, a 5xx, or a 2xx that is not the API's (a captive portal). */
+  /** Any other 4xx with the API's marker: it answered, and will not help until fixed. */
+  | { readonly kind: 'unavailable'; readonly status: number }
+  /** A network error, a timeout, a 5xx, or an answer that is not the API's (a captive portal). */
   | { readonly kind: 'unreachable' }
 
 /**
@@ -156,13 +158,21 @@ export type Probe =
  * - `deciding`: nobody is known and nothing has answered yet. Nothing renders but a spinner.
  * - `open`: the application, on local data. `pending` is "Offline · sign-in pending" in the
  *   status bar; `prompt` is a non-blocking callout asking the person to sign in.
- * - `sign-in`: the sign-in screen, and nothing else. `busy` swaps the methods for a retry.
+ *   `unavailable` is the API's status when sign-in cannot work on this server for now: a
+ *   notice instead of a prompt.
+ * - `sign-in`: the sign-in screen, and nothing else. `busy` swaps the methods for a retry;
+ *   `unavailable` swaps them for the reason, with no retry, since retrying cannot help.
  * - `sign-in-once`: offline, and nobody is known: "Sign in once while online to start".
  */
 export type Startup =
   | { readonly kind: 'deciding' }
-  | { readonly kind: 'open'; readonly pending: boolean; readonly prompt: boolean }
-  | { readonly kind: 'sign-in'; readonly busy: boolean }
+  | {
+      readonly kind: 'open'
+      readonly pending: boolean
+      readonly prompt: boolean
+      readonly unavailable?: number
+    }
+  | { readonly kind: 'sign-in'; readonly busy: boolean; readonly unavailable?: number }
   | { readonly kind: 'sign-in-once' }
 
 const OPEN: Startup = { kind: 'open', pending: false, prompt: false }
@@ -184,6 +194,8 @@ export function initialStartup(facts: StartupFacts): Startup {
  *   and prompts: at first sign-in that data becomes the account's.
  * - Busy: reachable too. A browser that opens anyway gets a prompt (the header's Sign in works
  *   once the service lets it); an unknown one gets the screen with a retry.
+ * - Unavailable: the API refuses for a reason a retry cannot fix. Open with a notice, or show
+ *   the reason in place of the methods; nothing asks again by itself.
  * - Unreachable: open as "sign-in pending", or ask to sign in once while online.
  * - No sign-in method: open, as every deployment did before accounts.
  */
@@ -199,6 +211,10 @@ export function afterProbe(facts: StartupFacts, probe: Probe): Startup {
       return knowsSomeone(facts)
         ? { kind: 'open', pending: false, prompt: true }
         : { kind: 'sign-in', busy: true }
+    case 'unavailable':
+      return knowsSomeone(facts)
+        ? { kind: 'open', pending: false, prompt: false, unavailable: probe.status }
+        : { kind: 'sign-in', busy: false, unavailable: probe.status }
     case 'unreachable':
       return knowsSomeone(facts)
         ? { kind: 'open', pending: true, prompt: false }

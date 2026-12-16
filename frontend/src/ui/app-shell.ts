@@ -89,7 +89,7 @@ import {
   type StartupFacts,
   tokenStateOf,
 } from './startup.js'
-import { renderStartupScreen } from './startup-screens.js'
+import { renderStartupScreen, unavailableText } from './startup-screens.js'
 import type { SyncManager } from './sync/manager.js'
 import type { SyncState } from './sync/replication.js'
 import { startRefresher } from './token-refresher.js'
@@ -216,6 +216,17 @@ export interface StartupGate {
   probe(): Promise<Probe>
   /** The clock in seconds, for the token's `exp`. */
   now?(): number
+}
+
+/**
+ * Which screen a startup state shows, for telling a change of screen from a re-render: the busy
+ * and the refused sign-in screens are the same `kind` as the ordinary one, but different screens
+ * with different first controls.
+ */
+function screenOf(startup: Startup | undefined): string | undefined {
+  if (startup?.kind !== 'sign-in') return startup?.kind
+  if (startup.unavailable !== undefined) return 'sign-in-unavailable'
+  return startup.busy ? 'sign-in-busy' : 'sign-in'
 }
 
 /**
@@ -952,6 +963,8 @@ export class AppShell extends LitElement implements ViewHost {
     this.startupFacts = facts
     this.startupSettled = false
     this.startup = initialStartup(facts)
+    // A reconnect while the facts were read boots twice: only one refresher may run.
+    this.tokenRefresher?.stop()
     this.tokenRefresher = (this.refresher ?? startRealRefresher)((outcome) =>
       this.onTokenOutcome(outcome),
     )
@@ -1061,7 +1074,7 @@ export class AppShell extends LitElement implements ViewHost {
     this.gateNotice = ''
     try {
       const now = await this.runProbe()
-      if (now === undefined || before === undefined || now.kind !== before.kind) return
+      if (now === undefined || screenOf(now) !== screenOf(before)) return
       // The status region is on the page already, so this is announced (WCAG 4.1.3).
       this.gateNotice =
         now.kind === 'sign-in-once'
@@ -1229,10 +1242,12 @@ export class AppShell extends LitElement implements ViewHost {
     if (changed.has('startup')) {
       const was = changed.get('startup') as Startup | undefined
       const now = this.startup
-      if (now !== undefined && now.kind !== was?.kind) {
-        if (now.kind === 'sign-in' && !now.busy) void this.focusSignInStep('chooser')
-        else if (now.kind === 'sign-in' || now.kind === 'sign-in-once')
+      if (now !== undefined && screenOf(now) !== screenOf(was)) {
+        if (now.kind === 'sign-in' && !now.busy && now.unavailable === undefined)
+          void this.focusSignInStep('chooser')
+        else if (now.kind === 'sign-in-once' || (now.kind === 'sign-in' && now.busy))
           void this.focusWhenReady('[data-gate-retry]')
+        else if (now.kind === 'sign-in') void this.focusWhenReady('[data-gate-heading]')
       }
     }
     if (changed.get('upgrading') === true && !this.upgrading) {
@@ -2277,6 +2292,17 @@ export class AppShell extends LitElement implements ViewHost {
                       ${msg('Sign in')}
                     </wa-button>
                   </div>
+                </wa-callout>`
+              : ''
+          }
+          ${
+            // The API refuses sign-in for a reason a retry cannot fix: said once, never blocking.
+            this.startup.kind === 'open' &&
+            this.startup.unavailable !== undefined &&
+            this.session !== 'signed-in'
+              ? html`<wa-callout variant="warning" data-sign-in-unavailable>
+                  <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                  ${unavailableText(this.startup.unavailable)}
                 </wa-callout>`
               : ''
           }
