@@ -65,6 +65,9 @@ interface Mount {
 }
 
 /** Mounts the shell with the given startup facts and answers. */
+/** `value`, in a later task. */
+const later = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value)))
+
 async function mount(options: Mount) {
   await Promise.all(
     ['wa-page', 'wa-button', 'wa-card', 'wa-tag', 'wa-callout'].map((name) =>
@@ -72,7 +75,9 @@ async function mount(options: Mount) {
     ),
   )
   const answers = { probe: options.probe ?? METHODS }
-  const probes = vi.fn(async () => answers.probe)
+  // The answers come in a later task, as a real `fetch` does, never within the microtasks of
+  // the render that asked: the views rendered meanwhile finish their own updates first.
+  const probes = vi.fn(() => later(answers.probe))
   const gate: StartupGate = {
     readRefreshToken: async () => options.token,
     probe: probes,
@@ -88,7 +93,7 @@ async function mount(options: Mount) {
         report.current = onOutcome
         if (options.outcome !== undefined) {
           const first = options.outcome
-          queueMicrotask(() => onOutcome(first))
+          void later(first).then(onOutcome)
         }
         return { stop() {} }
       }}
@@ -332,6 +337,8 @@ describe('a browser that knows its user', () => {
       outcome: { kind: 'refreshed', expiresIn: 300 },
     })
     await waitFor(element, 'app')
+    // Mid-session: the first answer is in (Sign out is offered only to a session).
+    await waitUntil(() => element.querySelector('[data-sign-out]') !== null, 'never signed in')
 
     await play({ kind: 'ended' })
     await waitUntil(() => element.querySelector('[data-session-ended]') !== null, 'no notice')
