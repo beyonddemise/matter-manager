@@ -13,6 +13,7 @@ import { SOURCE_LOCALE } from '../../src/ui/i18n/locale.js'
 import { activateLocale } from '../../src/ui/i18n/localization.js'
 import {
   renderSignInDialog,
+  renderSignInPanel,
   type SignInActions,
   type SignInStep,
 } from '../../src/ui/sign-in-dialog.js'
@@ -43,6 +44,13 @@ async function mounted(
   const container = await fixture(html`<div></div>`)
   render(renderSignInDialog(state, notice, online, actions), container as HTMLElement)
   await customElements.whenDefined('wa-dialog')
+  return container as HTMLElement
+}
+
+/** The panel alone, with no dialog around it: how the startup screen shows it (ADR 0024). */
+async function panelAlone(state: SignInStep, actions: SignInActions) {
+  const container = await fixture(html`<div></div>`)
+  render(renderSignInPanel(state, '', true, actions), container as HTMLElement)
   return container as HTMLElement
 }
 
@@ -318,4 +326,30 @@ describe('offline', () => {
       expect((root.querySelector(action) as HTMLElement).hasAttribute('disabled')).toBe(true)
     },
   )
+})
+
+describe('the panel outside the dialog (the startup screen)', () => {
+  it('sends the address typed into it', async () => {
+    const actions = recording()
+    const root = await panelAlone({ step: 'email', busy: false }, actions)
+
+    ;(root.querySelector('[data-email-input]') as HTMLElement & { value: string }).value =
+      'ada@example.com'
+    ;(root.querySelector('[data-send-code]') as HTMLElement).click()
+
+    expect(actions.onSendCode).toHaveBeenCalledWith('ada@example.com')
+  })
+
+  it('verifies the code typed into it with Sign in', async () => {
+    const actions = recording()
+    const root = await panelAlone(
+      { step: 'code', email: 'ada@example.com', busy: false, resendWaitSeconds: 0 },
+      actions,
+    )
+
+    ;(root.querySelector('[data-code-input]') as HTMLElement & { value: string }).value = '123456'
+    ;(root.querySelector('[data-verify]') as HTMLElement).click()
+
+    expect(actions.onVerify).toHaveBeenCalledWith('123456')
+  })
 })
