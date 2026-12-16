@@ -451,6 +451,7 @@
 'sf79de50470de29c9': `Dieses Projekt ist zu groß, um es als eine Datei zu exportieren. Es wurde nichts heruntergeladen.`,
 'sf80c83f83ecaeb11': `Diesen Schritt prüfen`,
 'sf8113792b44d84dc': `Ein Gerät braucht einen Namen; darüber finden Sie es später wieder.`,
+'sf86472c32e7e97dd': `Dieses Projekt wurde mit einer neueren Version von Matter Manager gespeichert, daher kann diese Version es nicht ändern. Nichts wurde gespeichert, und Ihre Eingaben sind noch da: Aktualisieren Sie die App und speichern Sie dann erneut.`,
 'sf9ec6fbd6124932c': str`Projekte, die Ihr Tarif umfasst: ${0}.`,
 'sfabdf1d04838350b': `Ohne Raum`,
 'sfaf416c8e2304e20': `und Spalte`,

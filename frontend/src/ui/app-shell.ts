@@ -31,7 +31,7 @@ import {
   waitlist as waitlistClient,
 } from './composition.js'
 import { browserConnectivity, type ConnectivitySource, watchConnectivity } from './connectivity.js'
-import { PROJECT_CHANGED } from './current-project.js'
+import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from './current-project.js'
 import { localDatabase, projectNeedsUpdate } from './db/project-database.js'
 import type { EmailSignIn, StartOutcome, VerifyOutcome } from './email-signin.js'
 import { negotiateLocale } from './i18n/locale.js'
@@ -436,6 +436,13 @@ export class AppShell extends LitElement implements ViewHost {
     this.requestUpdate()
     this.stopBackfill()
     if (this.session === 'signed-in' && this.online) this.triggerBackfill()
+  }
+  /**
+   * The open project's documents changed: what flips the newer-schema notice (#373), since a
+   * marker arriving by replication is the same project, not a switch. Re-rendered, nothing more.
+   */
+  private readonly onProjectDataChanged = (): void => {
+    this.requestUpdate()
   }
 
   /**
@@ -851,6 +858,7 @@ export class AppShell extends LitElement implements ViewHost {
     // The cache's answer now, for the header; the server is asked once a session is confirmed.
     void this.loadBillingOffer()
     window.addEventListener(PROJECT_CHANGED, this.onProjectChanged)
+    window.addEventListener(PROJECT_DATA_CHANGED, this.onProjectDataChanged)
     window.addEventListener(BACKFILL_WANTED, this.onBackfillWanted)
     this.stopWatchingNetwork = watchConnectivity(
       this.connectivity ?? browserConnectivity(),
@@ -1077,6 +1085,7 @@ export class AppShell extends LitElement implements ViewHost {
     this.footerObserver = undefined
     document.documentElement.style.removeProperty('--app-footer-height')
     window.removeEventListener(PROJECT_CHANGED, this.onProjectChanged)
+    window.removeEventListener(PROJECT_DATA_CHANGED, this.onProjectDataChanged)
     window.removeEventListener(BACKFILL_WANTED, this.onBackfillWanted)
     this.stopBackfill()
     // Replication is ended by the projects controller, which is disconnected with the shell.

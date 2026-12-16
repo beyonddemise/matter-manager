@@ -22,7 +22,7 @@ import {
 } from '../../data/index.js'
 import { PROJECT_KEY_PREFIX } from '../../domain/documents/keys.js'
 import { SCHEMA_MARKER_PREFIX } from '../../domain/documents/schema.js'
-import { PROJECT_CHANGED } from '../current-project.js'
+import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
 import { cachedEscrowKey } from '../escrow-client.js'
 import { coordinateWrites } from './db-lock.js'
 import {
@@ -166,8 +166,13 @@ const newerSchemaProjects = new Set<string>()
 
 /**
  * Finds out whether a project holds a newer schema than this build, and if the answer for the
- * open project changed, says so with {@link PROJECT_CHANGED}, so the views drop their editing
- * controls (or bring them back) and the shell shows or hides its notice.
+ * open project changed, says so with {@link PROJECT_DATA_CHANGED}, so the views re-render
+ * without their editing controls (or with them back) and the shell shows or hides its notice.
+ *
+ * **Never {@link PROJECT_CHANGED}.** The project is the same one, and the forms treat a switch as
+ * a reason to throw their input away: a marker arriving while somebody types a setup code would
+ * lose the code. On the same-project event a form keeps every control as typed, and the save
+ * that follows is refused with its own sentence (#373 review).
  *
  * Only the views' half: the repositories ask the database themselves on every write, so a write
  * racing this check is refused all the same. A failed read leaves the last answer standing.
@@ -182,7 +187,7 @@ export async function checkProjectSchema(dbName: string): Promise<void> {
   if (newer === newerSchemaProjects.has(dbName)) return
   if (newer) newerSchemaProjects.add(dbName)
   else newerSchemaProjects.delete(dbName)
-  if (dbName === currentName) window.dispatchEvent(new CustomEvent(PROJECT_CHANGED))
+  if (dbName === currentName) window.dispatchEvent(new CustomEvent(PROJECT_DATA_CHANGED))
 }
 
 /**

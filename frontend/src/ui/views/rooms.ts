@@ -1,6 +1,6 @@
 import { msg, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyDeclarations, type TemplateResult } from 'lit'
-import { ProjectLockedError, type ProjectRepositories } from '../../data/index.js'
+import type { ProjectRepositories } from '../../data/index.js'
 import {
   type Room,
   type RoomPathProblem,
@@ -13,7 +13,12 @@ import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
 import { projectDatabase, projectIsEditable } from '../db/project-database.js'
 import { deviceCountText, draftCountText } from '../i18n/counts.js'
 import { displayOrder } from '../i18n/localization.js'
-import { lockedProjectMessage, problemMessage } from '../i18n/problems.js'
+import {
+  problemMessage,
+  refusedChangeMessage,
+  type WriteRefusal,
+  writeRefusalOf,
+} from '../i18n/problems.js'
 import { fieldValue } from './device-form.js'
 import { projectLine } from './project-line.js'
 import { roomSpellings } from './room-breadcrumb.js'
@@ -50,7 +55,7 @@ export class RoomsView extends LitElement {
     devices: { state: true },
     loaded: { state: true },
     failed: { state: true },
-    locked: { state: true },
+    refused: { state: true },
     editing: { state: true },
     renameProblem: { state: true },
     busy: { state: true },
@@ -65,11 +70,12 @@ export class RoomsView extends LitElement {
   /** A read or a rename did not finish. */
   declare failed: boolean
   /**
-   * The last rename was refused because the project is locked on this device (#303). Apart
-   * from {@link failed} because the sentence differs: a locked project refuses the first write,
-   * so nothing was saved, and retrying cannot help until the key arrives.
+   * Why the last rename was refused, when the project refused it: locked on this device (#303)
+   * or holding data from a newer build (#373). Apart from {@link failed} because the sentence
+   * differs: the project refuses the first write, so nothing was saved, and retrying cannot help
+   * until the key arrives or the app is updated.
    */
-  declare locked: boolean
+  declare refused: WriteRefusal | undefined
   /** The room in the rename dialog, or `undefined` when it is closed. */
   declare editing: Editing | undefined
   /** Why the name last tried in the dialog is not a room path, until it is changed or closed. */
@@ -83,7 +89,7 @@ export class RoomsView extends LitElement {
     this.devices = []
     this.loaded = false
     this.failed = false
-    this.locked = false
+    this.refused = undefined
     this.busy = false
   }
 
@@ -140,7 +146,7 @@ export class RoomsView extends LitElement {
       // the flag, so a fresh refusal still shows, and a read after the key arrived ends a stale
       // "after the next sync" (#303). A read still locked keeps nothing stale either: the
       // sentence returns with the next refused rename.
-      this.locked = false
+      this.refused = undefined
     } catch {
       // Not logged: a device document carries a setup code. The message says the one thing
       // that is certainly true — the rooms were not read, and nothing has been lost.
@@ -180,14 +186,14 @@ export class RoomsView extends LitElement {
     if (planned.length === 0) return
 
     this.busy = true
-    this.locked = false
+    this.refused = undefined
     try {
       for (const device of planned) await this.repos().devices.save(device)
       await this.load()
     } catch (error) {
       await this.load()
-      if (error instanceof ProjectLockedError) this.locked = true
-      else this.failed = true
+      this.refused = writeRefusalOf(error)
+      if (this.refused === undefined) this.failed = true
     } finally {
       this.busy = false
     }
@@ -213,12 +219,16 @@ export class RoomsView extends LitElement {
             : ''
         }
         ${
-          this.locked
-            ? html`<wa-callout variant="warning" data-rooms-locked>
+          this.refused === undefined
+            ? ''
+            : html`<wa-callout
+                variant="warning"
+                ?data-rooms-locked=${this.refused === 'locked'}
+                ?data-rooms-needs-update=${this.refused === 'update'}
+              >
                 <wa-icon slot="icon" name="circle-info"></wa-icon>
-                ${lockedProjectMessage('change')}
+                ${refusedChangeMessage(this.refused)}
               </wa-callout>`
-            : ''
         }
 
         ${

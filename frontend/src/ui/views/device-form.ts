@@ -4,7 +4,7 @@ import '@awesome.me/webawesome-pro/dist/components/combobox/combobox.js'
 import '@awesome.me/webawesome-pro/dist/components/option/option.js'
 import { msg, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, type PropertyDeclarations, type TemplateResult } from 'lit'
-import { isConflict, ProjectLockedError, type ProjectRepositories } from '../../data/index.js'
+import { isConflict, type ProjectRepositories } from '../../data/index.js'
 import {
   type CatalogNames,
   type DeviceFields,
@@ -20,7 +20,13 @@ import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
 import { projectDatabase } from '../db/project-database.js'
 import { displayOrder } from '../i18n/localization.js'
 import { shownManufacturer } from '../i18n/manufacturer.js'
-import { lockedProjectMessage, problemMessage } from '../i18n/problems.js'
+import {
+  lockedProjectMessage,
+  needsUpdateMessage,
+  problemMessage,
+  type WriteRefusal,
+  writeRefusalOf,
+} from '../i18n/problems.js'
 
 /**
  * Reads a form control's value defensively; controls report through DOM properties.
@@ -92,7 +98,7 @@ export abstract class DeviceFormView extends LitElement {
    * `changed` (#358) means the document moved on elsewhere while this form saved, so the form
    * has read it again and the next save goes through. Only the add form sets `changed`.
    */
-  declare saveFailed: false | 'storage' | 'locked' | 'changed'
+  declare saveFailed: false | 'storage' | 'changed' | WriteRefusal
   /**
    * Whether the last refused write was refused as a conflict (a stale `_rev`), which the add form
    * answers by reading the draft again and retrying once rather than as "storage" (#358).
@@ -273,7 +279,7 @@ export abstract class DeviceFormView extends LitElement {
       this.saveFailed = false
       return saved
     } catch (error) {
-      this.saveFailed = error instanceof ProjectLockedError ? 'locked' : 'storage'
+      this.saveFailed = writeRefusalOf(error) ?? 'storage'
       this.lastWriteConflicted = isConflict(error)
       return undefined
     }
@@ -437,6 +443,17 @@ export abstract class DeviceFormView extends LitElement {
         <wa-callout variant="warning" data-save-locked>
           <wa-icon slot="icon" name="circle-info"></wa-icon>
           ${lockedProjectMessage('change')}
+        </wa-callout>
+      `
+    }
+
+    // Its own sentence, not "could not save to storage" (#373): the input is kept, and the
+    // update the shell offers is what makes the next save work.
+    if (this.saveFailed === 'update') {
+      return html`
+        <wa-callout variant="warning" data-save-needs-update>
+          <wa-icon slot="icon" name="circle-info"></wa-icon>
+          ${needsUpdateMessage()}
         </wa-callout>
       `
     }

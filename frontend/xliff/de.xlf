@@ -1820,6 +1820,10 @@
   <source>Update</source>
   <target>Aktualisieren</target>
 </trans-unit>
+<trans-unit id="sf86472c32e7e97dd">
+  <source>This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved, and what you entered is still here: update the app, then save again.</source>
+  <target>Dieses Projekt wurde mit einer neueren Version von Matter Manager gespeichert, daher kann diese Version es nicht ändern. Nichts wurde gespeichert, und Ihre Eingaben sind noch da: Aktualisieren Sie die App und speichern Sie dann erneut.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

@@ -18,6 +18,7 @@
  */
 
 import { msg } from '@lit/localize'
+import { ProjectLockedError, ProjectNeedsUpdateError } from '../../data/index.js'
 import type { DraftProblem } from '../../domain/index.js'
 import type { ImageProblem } from '../scan/image.js'
 
@@ -145,6 +146,38 @@ export function imageMessage(problem: ImageProblem | DraftProblem): string {
       // question `problemMessage` already answers.
       return problemMessage(problem)
   }
+}
+
+/**
+ * Why `data/` refused a write, when it was not a storage failure: the project is locked on this
+ * device (#303), or it holds data from a newer build (#373). Each has its own remedy, so each
+ * has its own sentence, and neither may be reported as "could not save to storage".
+ */
+export type WriteRefusal = 'locked' | 'update'
+
+/** The refusal an error from a repository write stands for, if it is one. */
+export function writeRefusalOf(error: unknown): WriteRefusal | undefined {
+  if (error instanceof ProjectNeedsUpdateError) return 'update'
+  if (error instanceof ProjectLockedError) return 'locked'
+  return undefined
+}
+
+/** What a view says for a refused change: {@link lockedProjectMessage} or {@link needsUpdateMessage}. */
+export function refusedChangeMessage(refusal: WriteRefusal): string {
+  return refusal === 'update' ? needsUpdateMessage() : lockedProjectMessage('change')
+}
+
+/**
+ * What a write refused on a project of a newer schema means (#373): a newer version of the
+ * application wrote data this one does not understand, so it changes nothing there.
+ *
+ * The remedy is the update the shell offers beside it, and the reassurance matters as much: a
+ * form keeps everything typed into it, so updating and saving again loses nothing.
+ */
+export function needsUpdateMessage(): string {
+  return msg(
+    'This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved, and what you entered is still here: update the app, then save again.',
+  )
 }
 
 /**

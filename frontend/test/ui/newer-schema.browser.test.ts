@@ -2,6 +2,7 @@ import '@awesome.me/webawesome-pro/dist/components/page/page.js'
 import '@awesome.me/webawesome-pro/dist/components/button/button.js'
 import '@awesome.me/webawesome-pro/dist/components/callout/callout.js'
 import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
+import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import { fixture, fixtureCleanup, html, waitUntil } from '@open-wc/testing-helpers'
 import PouchDB from 'pouchdb-browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +16,7 @@ import {
   rawDatabase,
   recheckSchemaOnInboundMarkers,
 } from '../../src/ui/db/project-database.js'
+import type { AddDeviceView } from '../../src/ui/views/add-device.js'
 import {
   destroyProjectStores,
   isolatedProjectStore,
@@ -97,5 +99,36 @@ describe('a project written by a newer build (#373)', () => {
 
     await waitUntil(() => notice(element) !== null, 'the marker never reached the shell')
     await waitUntil(() => addButton(element) === null, 'Add was still offered')
+  })
+
+  it('keeps what a form holds when the marker arrives mid-entry, and says why it cannot save', async () => {
+    window.location.hash = '#/devices/new'
+    const element = await shell()
+    await waitUntil(() => element.querySelector('add-device-view') !== null, 'no form')
+    const add = element.querySelector('add-device-view') as AddDeviceView
+    await add.updateComplete
+    const credential = () =>
+      (add.querySelector('[data-field="credential"]') as unknown as { value: string }).value
+    ;(add.querySelector('[data-field="credential"]') as unknown as { value: string }).value =
+      'MT:Y.K9042C00KA0648G00'
+
+    await views().put(NEWER)
+    recheckSchemaOnInboundMarkers(currentProjectDatabaseName(), [NEWER._id])
+    await waitUntil(() => notice(element) !== null, 'the marker never reached the shell')
+
+    // The same form, still holding the code: a marker is not a project switch.
+    expect(element.querySelector('add-device-view')).toBe(add)
+    expect(window.location.hash).toBe('#/devices/new')
+    expect(credential()).toBe('MT:Y.K9042C00KA0648G00')
+
+    const before = (await views().info()).update_seq
+    add.querySelector<HTMLElement>('[data-save-draft]')?.click()
+    await waitUntil(
+      () => add.querySelector('[data-save-needs-update]') !== null,
+      'the refusal never said to update',
+    )
+    expect(add.querySelector('[data-save-failed]')).toBeNull()
+    expect(credential()).toBe('MT:Y.K9042C00KA0648G00')
+    expect((await views().info()).update_seq).toBe(before)
   })
 })
