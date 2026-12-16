@@ -40,8 +40,10 @@ import {
   type PlansApi,
   type PublishedPlans,
 } from '../../src/ui/plans.js'
+import { CreatedLocallyError } from '../../src/ui/project-actions.js'
 import { beginProjectAction, projectActionRunning } from '../../src/ui/project-busy.js'
-import type { Project } from '../../src/ui/projects.js'
+import type { NewProject, Project } from '../../src/ui/projects.js'
+import type { ProjectsInput } from '../../src/ui/projects-model.js'
 import type { SyncableProject } from '../../src/ui/sync/manager.js'
 import '../../src/ui/styles/app.css'
 import type { BillingApi } from '../../src/ui/billing.js'
@@ -216,7 +218,33 @@ interface Options {
   readonly billing?: BillingApi
   /** Where the shell sends the browser for Stripe; a stub, so a test never navigates. */
   readonly redirect?: (url: string) => void
+  /**
+   * Where the default project (#389) is remembered. By default one that says every account
+   * already had it, so a test about something else never finds a project it did not make; the
+   * first-run tests pass {@link memoryStorage}.
+   */
+  readonly defaultProjectStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
+  /** The default project's synchronized creation; one that records and resolves by default. */
+  readonly createSynced?: (input: ProjectsInput, request: NewProject) => Promise<void>
 }
+
+/** A `localStorage` stand-in that starts empty and remembers what it is told. */
+function memoryStorage(): () => Pick<Storage, 'getItem' | 'setItem'> {
+  const items = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      items.set(key, value)
+    },
+  }
+  return () => storage
+}
+
+/** A store in which every account the tests use has had its default project already. */
+const DEFAULT_ALREADY_GIVEN = (): Pick<Storage, 'getItem' | 'setItem'> => ({
+  getItem: () => JSON.stringify(['google|1']),
+  setItem: () => {},
+})
 
 /** A billing API that knows nothing: the answer the real one gives without a token. */
 const NO_BILLING: BillingApi = {
@@ -270,6 +298,8 @@ async function mount(options: Options = {}) {
       .backfill=${backfill}
       .projectStore=${store}
       .signOutPushTimeoutMs=${options.signOutPushTimeoutMs}
+      .defaultProjectStorage=${options.defaultProjectStorage ?? DEFAULT_ALREADY_GIVEN}
+      .createSynced=${options.createSynced ?? (async () => {})}
     ></app-shell>
   `)) as AppShell
   await element.updateComplete
@@ -555,13 +585,13 @@ describe('a project the server refuses', () => {
 })
 
 describe('the first run', () => {
-  it('adopts the catalogue on this device, so there is a project to name', async () => {
-    // Ruling C-R7.
+  it('adopts the catalogue on a signed-out device as My SmartHome (#389)', async () => {
+    // Ruling C-R7: a device that never knew a project has one to open.
     const { element, store } = await mount({ session: 'signed-out' })
 
-    await waitUntil(() => element.querySelector('[data-name-project]') !== null, 'nothing to name')
+    await inputSettles(element, (i) => i.local.length === 1, 'nothing adopted')
     expect(await store.cache().readLocalProjects()).toMatchObject([
-      { dbName: 'project_local', name: '' },
+      { dbName: 'project_local', name: 'My SmartHome' },
     ])
   })
 
@@ -584,7 +614,108 @@ describe('the first run', () => {
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
 
     expect(await store.cache().readLocalProjects()).toEqual([])
-    expect(element.querySelector('[data-name-project]')).toBeNull()
+  })
+})
+
+describe('the default project, My SmartHome (#389)', () => {
+  /** A shell for an account with no project anywhere, remembering into a fresh store. */
+  async function firstRun(over: Options = {}) {
+    const storage = memoryStorage()
+    const createSynced = vi.fn(async (_input: ProjectsInput, _request: NewProject) => {})
+    const mounted = await mount({
+      // A stored session: signed in, the empty catalogue is left for the default to replace.
+      store: { ...isolatedProjectStore(), signedIn: async () => true },
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      defaultProjectStorage: storage,
+      createSynced,
+      ...over,
+    })
+    return { ...mounted, storage, createSynced }
+  }
+
+  it('makes a new Free account a local My SmartHome, once the server says it has none', async () => {
+    const { element, store, storage, createSynced } = await firstRun()
+
+    await inputSettles(element, (i) => i.local.length === 1, 'no default project')
+    expect(await store.cache().readLocalProjects()).toMatchObject([
+      { name: 'My SmartHome', account: 'google|1' },
+    ])
+    // Not the legacy catalogue: signed in, an empty one is left for the default to replace.
+    expect((await store.cache().readLocalProjects())[0]?.dbName).not.toBe('project_local')
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(storage().getItem('mm-default-project')).toBe(JSON.stringify(['google|1']))
+  })
+
+  it('makes a Home account a synchronized one, through the page’s own creation', async () => {
+    const { element, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+    })
+
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never created')
+    expect(createSynced.mock.calls[0]?.[1]).toEqual({ name: 'My SmartHome' })
+    const [input] = createSynced.mock.calls[0] ?? []
+    expect(input?.plan).toBe('home')
+    // And only once, however often the page is read again meanwhile.
+    await projectsView(element)?.refresh?.()
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).toHaveBeenCalledTimes(1)
+  })
+
+  it('remembers a Home default kept local by an offline promotion as given', async () => {
+    const createSynced = vi.fn(async () => {
+      throw new CreatedLocallyError(entry({ name: 'My SmartHome' }), new Error('offline'))
+    })
+    const { storage } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+
+    await waitUntil(
+      () => storage().getItem('mm-default-project') !== null,
+      'the local default was not remembered',
+    )
+    expect(createSynced).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives a Home account with a project on another device no second one', async () => {
+    const { element, store, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      list: async () => [project()],
+    })
+
+    await inputSettles(element, (i) => i.server?.length === 1, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('gives Pro nothing: it starts empty, with Add project', async () => {
+    const { element, store, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'pro', projectLimit: -1 }),
+    })
+
+    await inputSettles(element, (i) => i.plan === 'pro' && i.server !== undefined, 'no list')
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('does not make it again once this browser gave it, even after it was deleted', async () => {
+    const storage = memoryStorage()
+    storage().setItem('mm-default-project', JSON.stringify(['google|1']))
+    const { element, store } = await firstRun({ defaultProjectStorage: storage })
+
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('waits for a fresh list: offline, nothing is made from what the browser does not know', async () => {
+    const { element, store } = await firstRun({ network: fakeNetwork(false) })
+
+    await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toEqual([])
   })
 })
 

@@ -295,13 +295,6 @@ export interface ProjectsModel {
    * when the next plan's limit is unknown, because nothing is guessed (ADR 0020).
    */
   readonly lockedSlots: number
-  /**
-   * The owned local-only project that has no name yet, if any: the first-run catalogue, adopted
-   * before the reader was asked what to call it. The page asks for the name before anything
-   * else, since until then there is nothing to "continue with". Never a server project — the
-   * service names those, and the page cannot.
-   */
-  readonly needsName: Row | undefined
 }
 
 /** What the model is computed from. */
@@ -580,7 +573,6 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     layout: LAYOUTS[plan],
     emptySlots,
     lockedSlots: lockedSlotsFor(plan, input.planLimits, ownedCount + emptySlots),
-    needsName: owned.find((row) => row.projectId === undefined && row.name.trim() === ''),
   }
 }
 

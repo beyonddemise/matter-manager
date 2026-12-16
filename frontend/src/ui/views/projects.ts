@@ -723,36 +723,13 @@ export class ProjectsView extends LitElement {
     return html`<p class="app-empty" data-create-reason>${reasonText(reason)}</p>`
   }
 
-  /** First run: the adopted catalogue has no name yet, and it is the one thing to ask. */
-  private renderNameCard(row: Row): TemplateResult {
-    return html`
-      <wa-card data-name-project class="app-form">
-        <div class="wa-stack wa-gap-m">
-          <h2>${msg('Name your project')}</h2>
-          <p>${msg('Everything recorded on this device so far is in it.')}</p>
-          <wa-input data-field="name" maxlength=${TEXT_MAX_LENGTH} label=${msg('Name')}></wa-input>
-          <wa-button
-            data-save
-            variant="brand"
-            ?disabled=${this.busy}
-            @click=${(event: Event) => this.save(row, this.containerOf(event, '[data-name-project]'))}
-          >
-            ${msg('Save')}
-          </wa-button>
-        </div>
-      </wa-card>
-    `
-  }
-
   /**
    * Free and Home (#388): one row per project the plan allows, filled or not. The empty ones are
    * where projects are created, so "how many more can I have" is answered by looking rather than
    * by a number. On a plan that does not sync, the slots the next plan would add follow, locked:
-   * Free sees what Home gives. Naming the first-run project comes first, because until it has a
-   * name there is nothing to open.
+   * Free sees what Home gives.
    */
   private renderSlots(model: ProjectsModel): TemplateResult {
-    if (model.needsName !== undefined) return this.renderNameCard(model.needsName)
     const syncs = planSyncs(this.input.plan)
     return html`
       ${this.renderCreateReason(model)}

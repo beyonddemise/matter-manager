@@ -492,6 +492,38 @@ describe('adopting the legacy catalogue', () => {
   })
 })
 
+describe('adopting the legacy catalogue under the default name (#389)', () => {
+  it('names a catalogue an earlier build adopted without a name, now that nothing asks', async () => {
+    await adoptLegacyCatalogue('')
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([{ name: '' }])
+
+    await adoptLegacyCatalogue('My SmartHome')
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
+    expect(await rawDatabase(PROJECT_DATABASE_NAME).get(PROJECT_DOCUMENT_ID)).toMatchObject({
+      name: 'My SmartHome',
+    })
+  })
+
+  it('leaves an empty catalogue alone when told to, for the signed-in default to replace', async () => {
+    await adoptLegacyCatalogue('My SmartHome', localProjectDefaults, { adoptEmpty: false })
+
+    expect(await localProfileCache().readLocalProjects()).toEqual([])
+  })
+
+  it('still adopts one holding devices when told to leave an empty one: data is never left out', async () => {
+    await projectDatabase().devices.save(device('device:lamp'))
+
+    await adoptLegacyCatalogue('My SmartHome', localProjectDefaults, { adoptEmpty: false })
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
+  })
+})
+
 describe('adopting the legacy catalogue keys and encrypts it (#331)', () => {
   const PAYLOAD = 'MT:Y.K9042C00KA0648G00'
 

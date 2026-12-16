@@ -567,25 +567,40 @@ async function holdsUserContent(database: PouchDB.Database): Promise<boolean> {
  *
  * An empty `project_local` is adopted only on a device that has **never known a project**
  * (ruling C-R7, refined): nothing indexed and no server list remembered. A brand-new device then
- * has one project, which the projects page asks the reader to name, rather than a page with
- * nothing to open and nowhere to record a device. Anywhere else an empty catalogue would be a
+ * has one project, under the default name (#389), rather than a page with nothing to open and
+ * nowhere to record a device. A signed-in browser passes `adoptEmpty: false`: there the account's
+ * default project is made once its server list is known (`projects-controller.ts`), synchronized
+ * on a plan that syncs, and an empty catalogue adopted first would be a second, local one. Anywhere else an empty catalogue would be a
  * project nobody made — beside other projects, or for a Home account that has just removed their last
  * local copy, whose projects are on the server and whose plan it would count against.
  *
- * @param name what to call it, used only when it has no name yet; `''` leaves it to be named
+ * An entry an earlier build adopted without a name — it asked for one on the projects page,
+ * which no longer does (#389) — is given `name`; a named one is never renamed.
+ *
+ * @param name what to call it, used only when it has no name yet
+ * @param options.adoptEmpty whether a catalogue without user content may be adopted (default);
+ *   one holding user content is adopted either way, because its data must never be left out
  */
 export async function adoptLegacyCatalogue(
   name: string,
   deps: LocalProjectDependencies = localProjectDefaults,
+  { adoptEmpty = true }: { readonly adoptEmpty?: boolean } = {},
 ): Promise<void> {
   const cache = deps.cache()
   const indexed = await cache.readLocalProjects()
-  if (indexed.some((entry) => entry.dbName === PROJECT_DATABASE_NAME)) return
+  const adopted = indexed.find((entry) => entry.dbName === PROJECT_DATABASE_NAME)
+  if (adopted !== undefined) {
+    if (adopted.name.trim() === '' && name !== '') {
+      await renameLocalProject(PROJECT_DATABASE_NAME, name, deps)
+    }
+    return
+  }
 
   const database = deps.database(PROJECT_DATABASE_NAME)
   // `rawDatabase` creates the store on open, so existence is judged by content. An empty one is
   // adopted only as the device's first project; see above.
   if (!(await holdsUserContent(database))) {
+    if (!adoptEmpty) return
     const known = indexed.length > 0 || (await cache.readProjects()).length > 0
     if (known) return
   }

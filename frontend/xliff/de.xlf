@@ -666,14 +666,6 @@
   <source>Create</source>
   <target>Erstellen</target>
 </trans-unit>
-<trans-unit id="sba3dfed50cb0be74">
-  <source>Name your project</source>
-  <target>Benennen Sie Ihr Projekt</target>
-</trans-unit>
-<trans-unit id="s8a5fa5ad06a2e960">
-  <source>Everything recorded on this device so far is in it.</source>
-  <target>Alles, was Sie bisher auf diesem Gerät erfasst haben, ist darin.</target>
-</trans-unit>
 <trans-unit id="s33f85f24c0f5f008">
   <source>Save</source>
   <target>Speichern</target>
@@ -1714,6 +1706,11 @@
 <trans-unit id="s23e1f4ae62cdc3b8">
   <source>Upgrade to unlock</source>
   <target>Zum Freischalten upgraden</target>
+</trans-unit>
+<trans-unit id="sa9b938b648e981e1">
+  <source>My SmartHome</source>
+  <note from="lit-localize">The name of the project made for a new account (#389).</note>
+  <target>Mein Smart Home</target>
 </trans-unit>
 </body>
 </file>

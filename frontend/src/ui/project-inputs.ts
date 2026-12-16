@@ -36,6 +36,8 @@ export interface ProjectFacts {
   readonly reportedLimit?: number
   /** What the plan includes today, when the server ever said (ADR 0020). */
   readonly reportedPlanLimit?: number
+  /** The signed-in account's `sub`, when the profile was ever heard. */
+  readonly account?: string
   /** The signed-in account's email, when the profile was ever heard. */
   readonly email?: string
   /** The plan the account is waiting for, when the cached profile says it is (#224). */
@@ -165,6 +167,7 @@ export async function readProjectFacts(
     ...(profile?.planProjectLimit === undefined
       ? {}
       : { reportedPlanLimit: profile.planProjectLimit }),
+    ...(sub === undefined ? {} : { account: sub }),
     ...(profile?.email === undefined ? {} : { email: profile.email }),
     ...(request === undefined ? {} : { request }),
     ...(billing === undefined ? {} : { billing }),

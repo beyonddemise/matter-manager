@@ -20,7 +20,7 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit'
 import { isLocalOnlyDatabase } from '../data/index.js'
 import { DEFAULT_PLAN, type Plan } from '../domain/plan.js'
-import { projectSync, projects } from './composition.js'
+import { projectSync, projects, provisioningEscrowKey } from './composition.js'
 import {
   PROJECT_CHANGED,
   PROJECT_DATA_CHANGED,
@@ -30,11 +30,19 @@ import {
 } from './current-project.js'
 import { currentProjectDatabaseName, useProjectDatabase } from './db/project-database.js'
 import {
+  defaultProjectGiven,
+  defaultProjectName,
+  defaultProjectTarget,
+  rememberDefaultProject,
+} from './default-project.js'
+import {
   adoptLegacyCatalogue,
+  createLocalProject,
   detachOrphanedProject,
   type LocalProjectDependencies,
   localProjectDefaults,
 } from './local-projects.js'
+import { CreatedLocallyError, projectActions } from './project-actions.js'
 import {
   beginProjectAction,
   onProjectActionsIdle,
@@ -42,7 +50,7 @@ import {
   projectActionRunning,
 } from './project-busy.js'
 import { fetchProjectList, type ProjectFacts, readProjectFacts } from './project-inputs.js'
-import type { Project } from './projects.js'
+import type { NewProject, Project } from './projects.js'
 import {
   detachableOrphans,
   type ProjectsInput,
@@ -77,6 +85,10 @@ export interface ProjectsHost extends ReactiveControllerHost {
   readonly projectStore?: LocalProjectDependencies
   /** How long signing out waits for each push; injected by tests, 30 s otherwise. */
   readonly signOutPushTimeoutMs?: number | undefined
+  /** Where the default project (#389) is remembered as given; `localStorage` otherwise. */
+  readonly defaultProjectStorage?: (() => Pick<Storage, 'getItem' | 'setItem'>) | undefined
+  /** Creates a synchronized project; the real project actions otherwise. Injected by tests. */
+  readonly createSynced?: ((input: ProjectsInput, request: NewProject) => Promise<void>) | undefined
 }
 
 /** What signing out found before destroying anything; see {@link ProjectsController.unpushedCopies}. */
@@ -136,6 +148,9 @@ export class ProjectsController implements ReactiveController {
    * loop on every idle transition. Cleared beside every assignment of {@link fresh}.
    */
   private readonly detachFailed = new Set<string>()
+
+  /** Whether the default project (#389) is being made, so a re-read does not make a second. */
+  private makingDefault = false
 
   /** The tail of the read queue. */
   private reading: Promise<void> = Promise.resolve()
@@ -442,18 +457,20 @@ export class ProjectsController implements ReactiveController {
     // count.
     const epoch = projectActionEpoch()
     const store = this.store()
+    // The stored token, not `host.session`: that is unknown until the refresher answers (and
+    // through an offline start), and an early read must not filter by a stale profile. An
+    // `expired` session keeps its token: still that person's device, still their view.
+    const signedIn = await store.signedIn().catch(() => false)
     // Ruling C-R7: a device that has never known a project adopts its catalogue, even empty, so
-    // it has one project to name and open. A no-op anywhere else. A failure leaves the page
+    // it has one project to open, under the default name (#389). Signed in, only one holding
+    // data is adopted: an empty one is left for the account's default project, which waits for
+    // the server list (`makeDefaultProject`). A no-op anywhere else. A failure leaves the page
     // offering to create a project instead, which loses nothing.
-    await adoptLegacyCatalogue('', store).catch(() => undefined)
-    const facts = await readProjectFacts(
-      store.cache(),
-      this.host.session === 'signed-in' ? this.fresh : undefined,
-      // The stored token, not `host.session`: that is unknown until the refresher answers (and
-      // through an offline start), and an early read must not filter by a stale profile. An
-      // `expired` session keeps its token: still that person's device, still their view.
-      await store.signedIn().catch(() => false),
+    await adoptLegacyCatalogue(defaultProjectName(), store, { adoptEmpty: !signedIn }).catch(
+      () => undefined,
     )
+    const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
+    const facts = await readProjectFacts(store.cache(), fresh, signedIn)
     if (generation !== this.sessionGeneration) return
     // Read across an action: possibly from before it, so neither shown nor applied. Applying it
     // after the action let go would undo the action — resurrect a removed copy's replication,
@@ -461,6 +478,8 @@ export class ProjectsController implements ReactiveController {
     if (epoch !== projectActionEpoch()) return
     this.facts = facts
     this.stateChanged()
+    // Not awaited: making it re-reads through this queue, which this read is still holding.
+    void this.makeDefaultProject(facts, fresh, signedIn, generation)
     // A fresh list may have just proved an owner's copy an orphan; detaching it changes the
     // index, so these facts are then already out of date and the idle refresh applies their
     // successor instead.
@@ -562,6 +581,74 @@ export class ProjectsController implements ReactiveController {
   }
 
   /** The local index and databases, the injected ones or the application's. */
+  /**
+   * Makes the account's default project, "My SmartHome", when it has none anywhere (#389;
+   * `default-project.ts` says when): a local project on a plan that does not sync, a
+   * synchronized one — created here and promoted, as the page's Create does — on one that does.
+   * Offline at the last moment, the synchronized one stays local, offered to synchronize later
+   * ({@link CreatedLocallyError}); it exists either way, so it is remembered as given.
+   *
+   * A failure is logged and not remembered: the next fresh read tries again, and meanwhile the
+   * page offers its empty slot, which loses nothing.
+   */
+  private async makeDefaultProject(
+    facts: ProjectFacts,
+    fresh: readonly Project[] | undefined,
+    signedIn: boolean,
+    generation: number,
+  ): Promise<void> {
+    if (this.makingDefault) return
+    const storage = this.host.defaultProjectStorage ?? (() => localStorage)
+    const { account } = facts
+    const target = defaultProjectTarget({
+      plan: facts.plan,
+      account,
+      signedIn,
+      fresh,
+      local: facts.local,
+      given: account !== undefined && defaultProjectGiven(storage, account),
+    })
+    if (target === undefined || account === undefined) return
+    this.makingDefault = true
+    try {
+      const request: NewProject = { name: defaultProjectName() }
+      if (target === 'local') {
+        await createLocalProject(request, this.store())
+      } else {
+        await this.createSynced(request).catch((error: unknown) => {
+          if (!(error instanceof CreatedLocallyError)) throw error
+        })
+      }
+      // Remembered even if the session ended meanwhile: the project exists, made for `account`.
+      rememberDefaultProject(storage, account)
+      if (generation === this.sessionGeneration) await this.refresh(false)
+    } catch (error) {
+      console.error('The default project could not be made.', error)
+    } finally {
+      this.makingDefault = false
+    }
+  }
+
+  /** A synchronized creation through the page's own path, or the one a test injected. */
+  private createSynced(request: NewProject): Promise<void> {
+    if (this.host.createSynced !== undefined) return this.host.createSynced(this.input(), request)
+    const { sync } = this
+    if (sync === undefined) return Promise.reject(new Error('Nothing is being synchronized.'))
+    return projectActions({
+      api: projects(),
+      online: () => this.host.online && navigator.onLine,
+      escrowKey: provisioningEscrowKey(),
+      sync,
+      local: this.store(),
+      currentDatabase: currentProjectDatabaseName,
+      switchTo: (target) => {
+        writeCurrentProjectId(() => localStorage, target.id)
+        useProjectDatabase(target.dbName, target.editable)
+      },
+      refresh: () => this.refresh(false),
+    }).createSynced(this.input(), request)
+  }
+
   private store(): LocalProjectDependencies {
     return this.host.projectStore ?? localProjectDefaults
   }

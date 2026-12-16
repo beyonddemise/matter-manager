@@ -42,8 +42,9 @@ import type { PasskeySignIn, PasskeySignInOutcome } from './passkey-signin.js'
 import { type PlanMatrix, type PlansApi, resolvePlanMatrix } from './plans.js'
 import { cachedProfileOf, type PlanRequest, type Profile } from './profile.js'
 import { beginProjectAction } from './project-busy.js'
-import type { Project } from './projects.js'
+import type { NewProject, Project } from './projects.js'
 import { ProjectsController } from './projects-controller.js'
+import type { ProjectsInput } from './projects-model.js'
 import { matchRoute, type Route, type RouteMatch } from './router/match.js'
 import { NAV_ROUTES, ROUTES } from './router/routes.js'
 import {
@@ -263,6 +264,8 @@ export class AppShell extends LitElement implements ViewHost {
     takeUpdate: { attribute: false },
     projectStore: { attribute: false },
     signOutPushTimeoutMs: { attribute: false },
+    defaultProjectStorage: { attribute: false },
+    createSynced: { attribute: false },
     routes: { attribute: false },
     reloadPage: { attribute: false },
   }
@@ -383,6 +386,10 @@ export class AppShell extends LitElement implements ViewHost {
   declare projectStore?: LocalProjectDependencies
   /** How long signing out waits for each push; injected by tests, the controller's default otherwise. */
   declare signOutPushTimeoutMs?: number
+  /** Where the default project (#389) is remembered as given; injected by tests. */
+  declare defaultProjectStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
+  /** The default project's synchronized creation; injected by tests. */
+  declare createSynced?: (input: ProjectsInput, request: NewProject) => Promise<void>
   declare signIn?: () => void
   declare signOutOf?: (includeLocalCatalogue: boolean) => Promise<readonly string[]>
   /** What the browser last said about the network. See `connectivity.ts` on trusting it. */
