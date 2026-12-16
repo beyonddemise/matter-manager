@@ -32,7 +32,11 @@ Three facts constrain the answer:
 
 ## Decision
 
-**The app always knows its user, and a browser that knows its user is never blocked.**
+**The app always knows its user, and a browser that knows its user is never blocked.** Never
+blocked means never held on the network: offline, or while the API is still answering, such a
+browser opens on its local data at once. Only the API's own refusal at startup puts the sign-in
+screen in front of it, online, where signing in can succeed; its local data stays untouched. Once
+the person is working, a refusal is a prompt and never takes the view away.
 
 The *known user* comes, in this order, from the stored refresh token's claims, the cached profile
 (`sub`, `email`), or the `sub` on a project index entry. The token is decoded without being
@@ -50,9 +54,14 @@ At startup the stored token is in one of three states, decided on the device:
   reachability check, so that call always runs. For an expired token or none,
   `GET /api/auth/methods` with `cache: 'no-store'` and a short timeout: a 2xx with the API's JSON
   is reachable; a network error, timeout, 5xx or a non-JSON 2xx (a captive portal) is not.
-  A **404** means this deployment has no sign-in method: the app opens on local data, ungated,
-  as it did before accounts. A **429** or other 4xx is reachable: a known user opens and retries,
-  an unknown browser gets the sign-in screen with a retry in place of the method buttons.
+  A 4xx counts as the API's answer only when it carries the API's marker:
+  `application/problem+json` with a matching `status` in the body, or for a 429 the rate
+  limiter's `{"error":"too many requests"}`. An unmarked 4xx is unreachable, like a captive
+  portal's page. A marked **404** means this deployment has no sign-in method: the app opens on
+  local data, ungated, as it did before accounts. A marked **429** is temporary: a known user opens
+  with a prompt, an unknown browser gets the sign-in screen with a retry in place of the methods.
+  Any other marked 4xx is persistent: "Sign-in isn't available on this server right now", with no
+  retry loop; a known user still opens on local data with a non-blocking notice.
 - **An undecodable token counts as expired, not as none.** Someone was signed in here. With no
   identity anywhere the browser is *known but anonymous*: it opens on local data, the header says
   "Sign in", and online it goes to the sign-in screen like any expired token.

@@ -48,7 +48,7 @@ Success: no one who used Matter Manager ever has to factory-reset a device becau
   - transfer ownership.
 - **Roles per project:** owner, manage, write, read. Ownership moves only by transfer.
 - **Plans:** free (local only), member, pro (with a client name per project). How many projects each includes is set by the published plan matrix and can change at any time (ADR 0020); today that is free 1, member 3, pro unlimited. An account keeps the limit it was given when the matrix later lowers it (shown as a legacy plan); switching plan applies the new plan's limit. Plan limits count local and server projects together, and shared projects don't count. `member` is the internal tier name; the interface and all marketing say **"Home"** (the mapping lives in `MARKETING_TIERS`, `frontend/src/domain/plan.ts`).
-- **Sign-in:** Google OIDC. Facebook sign-in is planned for later. The app always knows its user (ADR 0024): a browser that has never signed in asks for sign-in before anything else, and one that has signed in before opens straight onto its data, whatever the network.
+- **Sign-in:** Google OIDC. Facebook sign-in is planned for later. The app always knows its user (ADR 0024): a browser with no known user and no local data asks for sign-in before anything else; one with local data from signed-out use opens it and is prompted to sign in; and one that has signed in before opens straight onto its data, whatever the network.
 - **Languages:** English and German. German uses the formal *Sie*. The language follows the browser and can be overridden in the profile.
 
 ## Capabilities and Constraints
