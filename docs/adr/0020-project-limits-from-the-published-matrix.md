@@ -57,8 +57,10 @@ for the limit lazily and only after sync.
 - Lowering a limit never takes projects from anyone. A plan switch can leave an account over its new
   limit. *Updated 2026-12-16:* the surplus projects then go through the read-only grace (#211, #284):
   read-only for 30 days, then archived, then deleted 90 days later. Which projects stay writable is
-  decided in order: first the ones the owner chose in advance (`keepOnDowngrade`), then the most
-  recently changed. When and how a downgrade happens, and how the owner keeps what matters, is
+  decided in order: the owner's chosen projects first (`keepOnDowngrade`), then the most recently
+  changed, so a chosen read-only project wins a slot over an unchosen writable one. Keeping a
+  project active during the grace marks it chosen, and making it read-only clears the choice:
+  the later intent wins. When and how a downgrade happens, and how the owner keeps what matters, is
   [ADR 0025](0025-plan-downgrades.md).
 - The matrix's `projectLimit` key must be in place before a backend that reads it is deployed. Without
   it, every account without a recorded limit gets 503 on `GET /profile`.
