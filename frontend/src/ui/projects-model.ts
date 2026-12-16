@@ -88,6 +88,7 @@ import {
   isLegacyLimit,
   LAYOUTS,
   limitFor,
+  PLAN_FEATURES,
   type Plan,
   planSyncs,
 } from '../domain/plan.js'
@@ -238,6 +239,12 @@ export interface RowActions {
   readonly chooseWritable: Permission
   /** Withdraw that choice (`PATCH keepOnDowngrade: false`), which always frees a place. */
   readonly unchooseWritable: Permission
+  /**
+   * Hand the project over to a new owner (#399, `POST /projects/{id}/transfer`): the
+   * installer's hand-over. Owner only, for an active project on the server. A plan without
+   * transfers (`PLAN_FEATURES`) shows it refused with `plan`, so the reader sees the way to it.
+   */
+  readonly transfer: Permission
 }
 
 /** One project on the page. */
@@ -620,6 +627,11 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
         unchooseWritable: gate<Refusal>(
           [choosing && onServer && owner && !archived && chosen, 'not-applicable'],
           ...needsServer,
+        ),
+        transfer: gate<Refusal>(
+          [onServer && owner && !archived, 'not-applicable'],
+          ...needsServer,
+          [PLAN_FEATURES[plan].transfer, 'plan'],
         ),
       },
     }

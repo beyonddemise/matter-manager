@@ -42,6 +42,8 @@ const MENU_ACTIONS: readonly MenuAction[] = [
   'chooseWritable',
   'unchooseWritable',
   'export',
+  // The installer's hand-over (#399): shown locked below the plan that includes it.
+  'transfer',
   'removeLocal',
   'deleteLocal',
   'removeServer',
@@ -58,6 +60,7 @@ export type ConfirmedAction = Exclude<
   | 'makeReadOnly'
   | 'chooseWritable'
   | 'unchooseWritable'
+  | 'transfer'
 >
 
 /** Whether an action asks before it runs. */

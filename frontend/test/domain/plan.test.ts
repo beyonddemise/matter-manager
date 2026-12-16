@@ -9,6 +9,7 @@ import {
   isWaitlistPlan,
   LAYOUTS,
   limitFor,
+  lowestPlanWith,
   PLAN_FEATURES,
   PLANS as PLANS_IN_ORDER,
   type Plan,
@@ -219,4 +220,11 @@ describe('reading a plan name from outside this build', () => {
       expect(readPlan(key)).toBeUndefined()
     },
   )
+})
+
+describe('lowestPlanWith (#399)', () => {
+  it('names the first plan, in upgrade order, that includes the feature', () => {
+    expect(lowestPlanWith('transfer')).toBe('pro')
+    expect(lowestPlanWith('clientName')).toBe('pro')
+  })
 })

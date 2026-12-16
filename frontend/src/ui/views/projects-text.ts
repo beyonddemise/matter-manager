@@ -9,6 +9,7 @@
  */
 
 import { msg, str } from '@lit/localize'
+import { lowestPlanWith } from '../../domain/plan.js'
 import { getLocale } from '../i18n/localization.js'
 import type { ActionRefusal } from '../project-actions.js'
 import type { UpdateFailure } from '../projects.js'
@@ -57,6 +58,8 @@ export function reasonText(reason: Reason): string {
       return msg('Only the owner or a manager can change this')
     case 'not-the-owner':
       return msg('Only the owner can choose this')
+    case 'plan-no-transfer':
+      return transferUpgradeText()
     case 'read-only':
       return msg('Read-only')
     case 'unreachable':
@@ -100,7 +103,16 @@ export function menuReasonText(action: MenuAction, reason: Refusal): string {
   if (action === 'removeServer' && reason === 'role') {
     return msg('Only the owner can remove this from the server')
   }
+  if (action === 'transfer' && reason === 'plan') return transferUpgradeText()
   return reasonText(reason)
+}
+
+/**
+ * Handing a project over is a feature of a higher plan (#399): the way there, named after the
+ * lowest plan that includes it, so the sentence follows `PLAN_FEATURES` (ADR 0009).
+ */
+export function transferUpgradeText(): string {
+  return msg(str`Upgrade to ${planName(lowestPlanWith('transfer'))} to hand a project over`)
 }
 
 /** The actions the menu offers: every row action except opening and renaming, in menu order. */
@@ -133,6 +145,8 @@ export function actionText(action: MenuAction): string {
       return msg('Keep writable after the plan change')
     case 'unchooseWritable':
       return msg('Don’t keep writable after the plan change')
+    case 'transfer':
+      return msg('Hand over…')
   }
 }
 

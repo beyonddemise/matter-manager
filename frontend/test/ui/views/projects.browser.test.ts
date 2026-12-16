@@ -33,6 +33,7 @@ import {
   type ProjectPatch,
   type ProjectsApi,
   ProjectUpdateError,
+  type TransferOffer,
 } from '../../../src/ui/projects.js'
 import type { ProjectsInput, Row } from '../../../src/ui/projects-model.js'
 import type { SyncableProject } from '../../../src/ui/sync/manager.js'
@@ -72,6 +73,7 @@ const project = (over: Partial<Project> = {}): Project => ({
 interface Recorded {
   readonly created: NewProject[]
   readonly updated: [string, ProjectPatch][]
+  readonly offered: [string, TransferOffer][]
   readonly synced: (readonly SyncableProject[])[]
   readonly localCreated: { name: string; client?: string }[]
   readonly renamed: [string, string][]
@@ -150,6 +152,7 @@ beforeEach(() => {
   recorded = {
     created: [],
     updated: [],
+    offered: [],
     synced: [],
     localCreated: [],
     renamed: [],
@@ -181,6 +184,10 @@ const api: ProjectsApi = {
   create: async (request) => {
     recorded.created.push(request)
     return createAnswer()
+  },
+  offerTransfer: async (projectId, offer) => {
+    recorded.offered.push([projectId, offer])
+    if (updateFails !== undefined) throw updateFails
   },
   update: async (projectId, patch) => {
     recorded.updated.push([projectId, patch])
@@ -931,7 +938,14 @@ describe('the actions menu', () => {
 
     // The safe actions, then the removals: one divider, right before the first removal.
     expect(menu('project_local_a')).toEqual(['promote', 'export', 'divider', 'deleteLocal'])
-    expect(menu('project_p1')).toEqual(['export', 'divider', 'removeLocal', 'removeServer'])
+    // Hand over is shown locked below Pro (#399), among the safe actions.
+    expect(menu('project_p1')).toEqual([
+      'export',
+      'transfer',
+      'divider',
+      'removeLocal',
+      'removeServer',
+    ])
   })
 
   it('starts a removal confirmation on Cancel, and a delete on the name field', async () => {
@@ -1897,5 +1911,84 @@ describe('client names after leaving Pro (#399)', () => {
     await activateLocale('de')
     const view = await page({ plan: 'home', reportedLimit: 3, server: [named] })
     expect(text(find(view, '[data-row="project_p1"] [data-client]')).trim()).toBe('Kunde: Weber')
+  })
+})
+
+describe('handing a project over (#399)', () => {
+  const named = project({ projectId: 'p1', dbName: 'project_p1', name: 'Villa' })
+  const item = (view: ProjectsView, key: string, action: string) =>
+    view.querySelector<HTMLElement & { disabled: boolean }>(
+      `[data-row="${key}"] [data-action="${action}"]`,
+    )
+  const dialog = (view: ProjectsView) => find(view, '[data-transfer-dialog]')
+
+  async function offer(view: ProjectsView, email: string, retain = false): Promise<void> {
+    item(view, 'project_p1', 'transfer')?.click()
+    await view.updateComplete
+    const transfer = view.querySelector('project-transfer-dialog') as HTMLElement & {
+      updateComplete: Promise<boolean>
+    }
+    await transfer.updateComplete
+    const field = find<HTMLElement & { value: string }>(dialog(view), '[data-field="email"]')
+    field.value = email
+    field.dispatchEvent(new Event('input'))
+    if (retain) {
+      const box = find<HTMLElement & { checked: boolean }>(dialog(view), '[data-field="retain"]')
+      box.checked = true
+      box.dispatchEvent(new Event('change'))
+    }
+    await transfer.updateComplete
+    find(dialog(view), '[data-confirm-transfer]').click()
+    await settled(view)
+  }
+
+  it('offers it to the new owner on Pro, and says it went out', async () => {
+    const view = await page({ plan: 'pro', reportedLimit: -1, server: [named] })
+    await offer(view, ' owner@example.org ', true)
+
+    expect(recorded.offered).toEqual([
+      ['p1', { toEmail: 'owner@example.org', retainAccess: 'read' }],
+    ])
+    expect(text(find(view, '[data-transfer-offered]'))).toContain(
+      '“Villa” was offered to owner@example.org. It becomes theirs when they accept.',
+    )
+  })
+
+  it('leaves entirely unless read access is kept', async () => {
+    const view = await page({ plan: 'pro', reportedLimit: -1, server: [named] })
+    await offer(view, 'owner@example.org')
+    expect(recorded.offered).toEqual([['p1', { toEmail: 'owner@example.org' }]])
+  })
+
+  it('cannot send without a plausible address', async () => {
+    const view = await page({ plan: 'pro', reportedLimit: -1, server: [named] })
+    item(view, 'project_p1', 'transfer')?.click()
+    await view.updateComplete
+    const send = find<HTMLElement & { disabled: boolean }>(view, '[data-confirm-transfer]')
+    expect(send.disabled).toBe(true)
+  })
+
+  it('is shown locked on Home, with the way to it', async () => {
+    const view = await page({ plan: 'home', reportedLimit: 3, server: [named] })
+    const locked = item(view, 'project_p1', 'transfer')
+    expect(locked?.disabled).toBe(true)
+    expect(text(locked)).toContain('Upgrade to Pro to hand a project over')
+  })
+
+  it('says the upgrade when the server refuses for the plan (plan-no-transfer)', async () => {
+    updateFails = new ProjectUpdateError('plan-no-transfer')
+    const view = await page({ plan: 'pro', reportedLimit: -1, server: [named] })
+    await offer(view, 'owner@example.org')
+
+    expect(text(find(view, '[data-error]'))).toContain('Upgrade to Pro to hand a project over')
+    expect(view.querySelector('[data-transfer-offered]')).toBeNull()
+  })
+
+  it('says it in German, formally', async () => {
+    await activateLocale('de')
+    const view = await page({ plan: 'home', reportedLimit: 3, server: [named] })
+    expect(text(item(view, 'project_p1', 'transfer'))).toContain(
+      'Wechseln Sie zu Pro, um ein Projekt zu übergeben',
+    )
   })
 })

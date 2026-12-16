@@ -32,11 +32,13 @@ import {
 } from '../project-actions.js'
 import {
   type NewProject,
+  offerTransfer,
   type Project,
   ProjectCreationError,
   type ProjectPatch,
   type ProjectsApi,
   ProjectUpdateError,
+  type TransferOffer,
   updateProject,
 } from '../projects.js'
 import {
@@ -56,6 +58,7 @@ import {
 } from './project-action-menu.js'
 import type { ExportConfirmDetail } from './project-export-dialog.js'
 import './project-export-dialog.js'
+import './project-transfer-dialog.js'
 import { clearFields, fieldValue, type Sort, sortRows } from './projects-helpers.js'
 import {
   freeGraceText,
@@ -247,6 +250,8 @@ export class ProjectsView extends LitElement {
     actions: { attribute: false },
     exportProject: { attribute: false },
     exporting: { state: true },
+    transferring: { state: true },
+    offered: { state: true },
     busy: { state: true },
     confirming: { state: true },
     typed: { state: true },
@@ -284,6 +289,10 @@ export class ProjectsView extends LitElement {
   declare exportProject?: (row: Row, password?: string) => Promise<void>
   /** The row whose export dialog is open, if any. */
   declare exporting: Row | undefined
+  /** The project being handed over (#399), while its dialog is open. */
+  declare transferring: Row | undefined
+  /** The last offer sent, said until the next action, so the reader knows it went out. */
+  declare offered: { readonly name: string; readonly toEmail: string } | undefined
 
   /** Whether an action is running. Every control that starts one is disabled meanwhile. */
   declare busy: boolean
@@ -311,6 +320,8 @@ export class ProjectsView extends LitElement {
     this.confirming = undefined
     this.typed = ''
     this.exporting = undefined
+    this.transferring = undefined
+    this.offered = undefined
   }
 
   /**
@@ -520,6 +531,7 @@ export class ProjectsView extends LitElement {
   private choose(row: Row, action: MenuAction): void {
     if (this.busy || !row.actions[action].allowed) return
     this.error = undefined
+    this.offered = undefined
     if (needsConfirmation(action)) {
       this.typed = ''
       this.confirming = { action, row }
@@ -528,6 +540,11 @@ export class ProjectsView extends LitElement {
     if (action === 'export') {
       // Asks first, but not as a confirmation: whether to protect the file with a password.
       this.exporting = row
+      return
+    }
+    if (action === 'transfer') {
+      // Asks first, but not as a confirmation: to whom, and whether to keep read access.
+      this.transferring = row
       return
     }
     // Neither loses anything: a lock can be lifted the same way, and keeping one active only
@@ -555,6 +572,27 @@ export class ProjectsView extends LitElement {
    * Runs the export the dialog settled on, with its password or none (#307). The dialog closes
    * first, so a failure is read on the page like any other action's.
    */
+  /**
+   * Sends the hand-over offer the dialog asked for (#399). Nothing changes here or in the list
+   * until the recipient accepts, so the list is not read again; the page says the offer went
+   * out. A refusal is said like any other: `plan-no-transfer` names the upgrade, for a page
+   * whose plan was out of date when the menu offered it.
+   */
+  private runTransfer(offer: TransferOffer): void {
+    const row = this.transferring
+    this.transferring = undefined
+    if (row?.projectId === undefined) return
+    const { projectId, name } = row
+    void this.run(async () => {
+      await offerTransfer(
+        { api: this.api ?? projects(), online: () => this.input.online },
+        projectId,
+        offer,
+      )
+      this.offered = { name, toEmail: offer.toEmail }
+    })
+  }
+
   private runExport(detail: ExportConfirmDetail): void {
     const row = this.exporting
     if (row === undefined) return
@@ -644,6 +682,16 @@ export class ProjectsView extends LitElement {
         </p>
         ${this.renderHints(model)}
         ${
+          this.offered === undefined
+            ? nothing
+            : html`<wa-callout variant="success" data-transfer-offered>
+                <wa-icon slot="icon" name="circle-check"></wa-icon>
+                ${msg(
+                  str`“${this.offered.name}” was offered to ${this.offered.toEmail}. It becomes theirs when they accept.`,
+                )}
+              </wa-callout>`
+        }
+        ${
           this.error === undefined
             ? nothing
             : html`<wa-callout variant="danger" data-error>
@@ -692,6 +740,15 @@ export class ProjectsView extends LitElement {
             this.exporting = undefined
           }}
         ></project-export-dialog>
+        <project-transfer-dialog
+          ?open=${this.transferring !== undefined}
+          .projectName=${this.transferring?.name ?? ''}
+          ?busy=${this.busy}
+          @transfer-confirm=${(event: CustomEvent<TransferOffer>) => this.runTransfer(event.detail)}
+          @transfer-cancel=${() => {
+            this.transferring = undefined
+          }}
+        ></project-transfer-dialog>
       </section>
     `
   }
