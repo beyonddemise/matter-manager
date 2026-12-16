@@ -49,7 +49,10 @@ export {
   type KeyStateProvider,
   type LockedDocument,
   ProjectLockedError,
+  ProjectNeedsUpdateError,
   type Repository,
   repository,
+  type SchemaGate,
   StaleLockedDocumentError,
 } from './repository.js'
+export { readsNewerSchema, recordSchema } from './schema-gate.js'
