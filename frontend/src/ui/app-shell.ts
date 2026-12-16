@@ -229,6 +229,7 @@ export class AppShell extends LitElement implements ViewHost {
     waitlistLeft: { state: true },
     waitlist: { attribute: false },
     planMatrix: { state: true },
+    planLimits: { state: true },
     plans: { attribute: false },
     billingOffer: { state: true },
     checkoutReturn: { state: true },
@@ -300,6 +301,11 @@ export class AppShell extends LitElement implements ViewHost {
    * what renders the built-in tables instead.
    */
   declare planMatrix: PlanMatrix | undefined
+  /**
+   * Each plan's project limit, served beside the matrix (backend #101) and loaded with it: the
+   * projects page's locked slots (#388). `undefined` until the cache or the server answers.
+   */
+  declare planLimits: Readonly<Partial<Record<Plan, number>>> | undefined
   /** Fetches the matrix; injected by tests, the real API otherwise. */
   declare plans?: PlansApi
   /**
@@ -819,6 +825,7 @@ export class AppShell extends LitElement implements ViewHost {
     this.upgrading = false
     this.refreshing = false
     this.planMatrix = undefined
+    this.planLimits = undefined
     this.billingOffer = undefined
     this.checkoutReturn = undefined
     this.checkoutRereads = [0, 3000, 10000]
@@ -847,6 +854,9 @@ export class AppShell extends LitElement implements ViewHost {
     this.takeCheckoutReturn()
     // The cache's answer now, for the header; the server is asked once a session is confirmed.
     void this.loadBillingOffer()
+    // The projects page's locked slots need Home's limit before anyone opens the dialog (#388).
+    // Public and cache-first, and the dialog's own open joins this load rather than racing it.
+    this.planMatrixLoad ??= this.loadPlanMatrix()
     window.addEventListener(PROJECT_CHANGED, this.onProjectChanged)
     window.addEventListener(BACKFILL_WANTED, this.onBackfillWanted)
     this.stopWatchingNetwork = watchConnectivity(
@@ -1189,8 +1199,9 @@ export class AppShell extends LitElement implements ViewHost {
     await resolvePlanMatrix(
       this.plans ?? plansClient(),
       (this.projectStore ?? localProjectDefaults).cache(),
-      (matrix) => {
+      (matrix, limits) => {
         this.planMatrix = matrix
+        this.planLimits = limits
         onMatrix(matrix)
       },
     )
@@ -1715,8 +1726,9 @@ export class AppShell extends LitElement implements ViewHost {
       await resolvePlanMatrix(
         this.plans ?? plansClient(),
         (this.projectStore ?? localProjectDefaults).cache(),
-        (matrix) => {
+        (matrix, limits) => {
           this.planMatrix = matrix
+          this.planLimits = limits
         },
       )
     } finally {

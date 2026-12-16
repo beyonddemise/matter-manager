@@ -19,6 +19,7 @@ import {
   plansAbove,
   plansForSale,
   readPlan,
+  readProjectLimits,
   SYNCED_PLANS,
   showsUpgrade,
   UNHEARD_PROJECT_LIMIT,
@@ -256,5 +257,41 @@ describe('the plan name a request carries, until backend #105 is deployed (#384)
     // What is sent must come back as the same plan, or a reread profile would disagree.
     for (const plan of PLANS) expect(readPlan(wirePlan(plan))).toBe(plan)
     expect(Object.keys(WIRE_PLANS)).toEqual(['home'])
+  })
+})
+
+describe("each plan's project limit, as GET /plans serves it (backend #101)", () => {
+  it('reads integers as they are and null as unlimited, the -1 every limit here uses', () => {
+    const limits = {
+      free: { projects: 1, members: 0 },
+      home: { projects: 3, members: 5 },
+      pro: { projects: null, members: null },
+    }
+
+    expect(readProjectLimits(limits)).toEqual({ free: 1, home: 3, pro: -1 })
+  })
+
+  it('leaves out a plan it cannot read, so the page shows no locked slot from a guess', () => {
+    const limits = {
+      free: { members: 0 }, // the backend's "the matrix cannot say": projects absent
+      home: { projects: 2.5 },
+      pro: { projects: -3 },
+      member: { projects: 3 }, // not a plan key: the alias is for plan names, not this map
+    }
+
+    expect(readProjectLimits(limits)).toEqual({})
+  })
+
+  it.each([
+    ['absent, from a server before #101', undefined],
+    ['null', null],
+    ['an array', [{ projects: 1 }]],
+    ['a string', 'three'],
+  ])('reads nothing from limits that are %s', (_name, limits) => {
+    expect(readProjectLimits(limits)).toEqual({})
+  })
+
+  it('reads a plan entry that is not an object as nothing, and keeps the others', () => {
+    expect(readProjectLimits({ free: 1, home: { projects: 3 } })).toEqual({ home: 3 })
   })
 })

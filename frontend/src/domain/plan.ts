@@ -276,6 +276,33 @@ export function plansForSale(plan: Plan, offered: readonly Plan[]): readonly Pla
 }
 
 /**
+ * Each plan's project limit, read from the `limits` that `GET /plans` serves beside its columns
+ * (backend #101): `{ free|home|pro: { projects: int|null, members: int|null } }`.
+ *
+ * `null` is the backend's "unlimited" and becomes the `-1` every limit here uses (ADR 0020), so
+ * {@link withinLimit} and the slot counts need not learn a second spelling. A plan whose entry is
+ * missing, or whose `projects` is not a whole number from 0 up, is left out: the backend omits it
+ * when its matrix cannot say, and a page that does not know a limit shows no locked slot rather
+ * than one drawn from a guess. Only plan keys are read; the `member` alias names plans, it is
+ * not a key this map was ever served under.
+ */
+export function readProjectLimits(limits: unknown): Readonly<Partial<Record<Plan, number>>> {
+  if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) return {}
+  const read: Partial<Record<Plan, number>> = {}
+  for (const plan of PLANS) {
+    const entry: unknown = Object.hasOwn(limits, plan)
+      ? (limits as Record<string, unknown>)[plan]
+      : undefined
+    if (typeof entry !== 'object' || entry === null || !Object.hasOwn(entry, 'projects')) continue
+    const projects: unknown = (entry as { projects: unknown }).projects
+    if (projects === null) read[plan] = -1
+    else if (Number.isInteger(projects) && (projects as number) >= 0)
+      read[plan] = projects as number
+  }
+  return read
+}
+
+/**
  * Whether `value` is a plan an account can wait for: one with a plan below it, so there is
  * something to upgrade from. Derived from {@link PLANS}, never from a plan literal (ADR 0009).
  */
