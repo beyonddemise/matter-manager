@@ -19,10 +19,11 @@ import { fixture, fixtureCleanup, html, waitUntil } from '@open-wc/testing-helpe
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DeviceDocument } from '../../../src/domain/index.js'
 import { PROJECT_CHANGED } from '../../../src/ui/current-project.js'
-import type { ScanSource } from '../../../src/ui/scan/source.js'
 import type { AddDeviceView } from '../../../src/ui/views/add-device.js'
 import '../../../src/ui/views/add-device.js'
 import { browserDatabase, type TestDatabase } from '../support/browser-database.js'
+
+import { noCamera } from '../support/scan-source.js'
 
 const PAYLOAD = 'MT:Y.K9042C00KA0648G00'
 const FORM = '#/devices/new'
@@ -45,21 +46,12 @@ afterEach(async () => {
   await database.destroy()
 })
 
-const neverAvailable = (): ScanSource => ({
-  available: async () => false,
-  open: async () => {
-    throw new Error('never opened')
-  },
-  read: async () => [],
-  close: () => {},
-})
-
 async function form(): Promise<AddDeviceView> {
   await customElements.whenDefined('wa-input')
   const element = (await fixture(
     html`<add-device-view
       .repositories=${database.repositories}
-      .scanSource=${neverAvailable()}
+      .scanSource=${noCamera()}
       .signedIn=${() => false}
     ></add-device-view>`,
   )) as AddDeviceView
