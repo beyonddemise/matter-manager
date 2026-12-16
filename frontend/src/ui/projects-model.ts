@@ -84,13 +84,16 @@
 import { isLocalOnlyDatabase, type LocalProjectEntry } from '../data/index.js'
 import {
   canOwnAnother,
+  emptySlotCount,
   exceedsLimit,
   isLegacyLimit,
   LAYOUTS,
   limitFor,
+  lockedSlotCount,
   PLAN_FEATURES,
   type Plan,
   planSyncs,
+  plansAbove,
 } from '../domain/plan.js'
 import type { PendingChange } from './billing.js'
 import type { Project } from './projects.js'
@@ -321,6 +324,17 @@ export interface ProjectsModel {
   /** Which layout the plan sees. */
   readonly layout: (typeof LAYOUTS)[Plan]
   /**
+   * The slot list's empty slots, where projects are created: one per project the limit still
+   * has room for, one when unlimited, none over the limit. Only the slot layout shows them.
+   */
+  readonly emptySlots: number
+  /**
+   * Slots shown locked behind "Upgrade to unlock" (#388): what the next plan up would add, from
+   * the published matrix. Only for a plan that does not sync, so Free sees what Home gives; zero
+   * when the next plan's limit is unknown, because nothing is guessed (ADR 0020).
+   */
+  readonly lockedSlots: number
+  /**
    * The owned local-only project that has no name yet, if any: the first-run catalogue, adopted
    * before the reader was asked what to call it. The page asks for the name before anything
    * else, since until then there is nothing to "continue with". Never a server project — the
@@ -376,9 +390,9 @@ export interface ProjectsInput {
   /** A plan change scheduled for the end of the paid period (#397), from the cached profile. */
   readonly pendingChange?: PendingChange
   /**
-   * Each plan's project limit as GET /plans `limits` publishes it (backend #109), `-1`
-   * unlimited, a plan absent when unknown: read by `readProjectLimits` (#407). Here it gives
-   * the counts of a {@link pendingChange}; never the published matrix's display copy.
+   * Each plan's project limit as GET /plans `limits` publishes it (ADR 0020, backend #109), for
+   * the plans it states; `-1` is unlimited. Read for the locked slots (#388) and for the counts
+   * of a {@link pendingChange} (#397): never an entitlement, never the matrix's display copy.
    */
   readonly planLimits?: Readonly<Partial<Record<Plan, number>>>
   readonly session: Session
@@ -649,6 +663,7 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     .map(row)
     .sort(byName)
   const createTarget = signedIn && online && syncs ? 'synced' : 'local'
+  const emptySlots = overLimit ? 0 : emptySlotCount(ownedCount, limit)
 
   return {
     owned,
@@ -668,6 +683,8 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     ),
     createTarget,
     layout: LAYOUTS[plan],
+    emptySlots,
+    lockedSlots: lockedSlotsFor(plan, input.planLimits, ownedCount + emptySlots),
     needsName: owned.find((row) => row.projectId === undefined && row.name.trim() === ''),
     pendingChange: changeAhead(input.pendingChange, newLimit, owned),
   }
@@ -703,6 +720,21 @@ function changeAhead(
     chosen: onServer.filter((row) => row.keepOnDowngrade).length,
     ...(readOnlyAfter === undefined ? {} : { readOnlyAfter }),
   }
+}
+
+/**
+ * The locked slots for `plan`: the next plan up's limit beyond the `shown` slots, for a plan
+ * that does not sync. The next plan is found by order (`plansAbove`), never by name (ADR 0009).
+ */
+function lockedSlotsFor(
+  plan: Plan,
+  planLimits: ProjectsInput['planLimits'],
+  shown: number,
+): number {
+  const next = plansAbove(plan)[0]
+  if (planSyncs(plan) || next === undefined) return 0
+  const upgradeLimit = planLimits?.[next]
+  return upgradeLimit === undefined ? 0 : lockedSlotCount(shown, upgradeLimit)
 }
 
 /**

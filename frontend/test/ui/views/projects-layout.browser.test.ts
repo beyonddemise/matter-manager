@@ -348,3 +348,26 @@ describe('a Home row at 360px (#281)', () => {
     expect(Math.abs(rect(row).height - rect(owned).height)).toBeLessThan(1)
   })
 })
+
+describe('a Free locked slot at 360px (#388)', () => {
+  it('is the same one-line shape as a filled row, so the slots still count by looking', async () => {
+    const view = await pageAt(
+      WIDTH,
+      memberInput({
+        plan: 'free',
+        reportedLimit: 2,
+        local: [entry()],
+        server: [],
+        planLimits: { home: 3 },
+        syncStates: () => undefined,
+      }),
+    )
+
+    const filled = find(view, '[data-row="project_local_a"]')
+    const locked = find(view, '[data-slot-locked]')
+    await waitUntil(() => rect(find(locked, '[data-unlock]')).height > 0, 'no unlock button')
+    expectNoHorizontalOverflow(locked)
+    expect(Math.abs(rect(locked).height - rect(filled).height)).toBeLessThan(1)
+    expect(view.querySelectorAll('[data-slot-locked]')).toHaveLength(1)
+  })
+})

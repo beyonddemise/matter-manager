@@ -18,9 +18,11 @@ import {
   localCache,
   type ProjectRepositories,
   projectRepositories,
+  readsNewerSchema,
 } from '../../data/index.js'
 import { PROJECT_KEY_PREFIX } from '../../domain/documents/keys.js'
-import { PROJECT_CHANGED } from '../current-project.js'
+import { SCHEMA_MARKER_PREFIX } from '../../domain/documents/schema.js'
+import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
 import { cachedEscrowKey } from '../escrow-client.js'
 import { coordinateWrites } from './db-lock.js'
 import {
@@ -150,7 +152,59 @@ function openHandle(dbName: string): OpenedProject {
     forgetKeyState: keyState.refresh,
   }
   opened.set(dbName, handle)
+  // Whether the views may offer editing here (#373). The repositories refuse the writes on
+  // their own; this is so the reader is told why, before trying, and offered the update.
+  void checkProjectSchema(dbName)
   return handle
+}
+
+/**
+ * Databases found to hold a newer schema than this build (#373). Read synchronously by
+ * {@link projectIsEditable}, which the views call while rendering.
+ */
+const newerSchemaProjects = new Set<string>()
+
+/**
+ * Finds out whether a project holds a newer schema than this build, and if the answer for the
+ * open project changed, says so with {@link PROJECT_DATA_CHANGED}, so the views re-render
+ * without their editing controls (or with them back) and the shell shows or hides its notice.
+ *
+ * **Never {@link PROJECT_CHANGED}.** The project is the same one, and the forms treat a switch as
+ * a reason to throw their input away: a marker arriving while somebody types a setup code would
+ * lose the code. On the same-project event a form keeps every control as typed, and the save
+ * that follows is refused with its own sentence (#373 review).
+ *
+ * Only the views' half: the repositories ask the database themselves on every write, so a write
+ * racing this check is refused all the same. A failed read leaves the last answer standing.
+ */
+export async function checkProjectSchema(dbName: string): Promise<void> {
+  let newer: boolean
+  try {
+    newer = await readsNewerSchema(rawDatabase(dbName))
+  } catch {
+    return
+  }
+  if (newer === newerSchemaProjects.has(dbName)) return
+  if (newer) newerSchemaProjects.add(dbName)
+  else newerSchemaProjects.delete(dbName)
+  if (dbName === currentName) window.dispatchEvent(new CustomEvent(PROJECT_DATA_CHANGED))
+}
+
+/**
+ * Checks the schema again when an inbound batch delivered a schema marker (#373): how a newer
+ * client's first draft reaches this build. Filtered on the ids, like the key refresh beside it,
+ * so the ordinary pull costs nothing. Wired to both inbound paths in `composition.ts`.
+ */
+export function recheckSchemaOnInboundMarkers(dbName: string, docIds: readonly string[]): void {
+  if (docIds.some((id) => id.startsWith(SCHEMA_MARKER_PREFIX))) void checkProjectSchema(dbName)
+}
+
+/**
+ * Whether the open project holds documents of a newer schema than this build understands, so
+ * the reader must update before editing it (#373).
+ */
+export function projectNeedsUpdate(): boolean {
+  return newerSchemaProjects.has(currentName)
 }
 
 /**
@@ -311,6 +365,7 @@ export function rawDatabase(dbName: string): PouchDB.Database {
 export function forgetProject(dbName: string): void {
   opened.delete(dbName)
   lockedProjects.delete(dbName)
+  newerSchemaProjects.delete(dbName)
 }
 
 /** Which database {@link projectDatabase} will open. Exported so a test can read it back. */
@@ -348,7 +403,8 @@ export function useProjectDatabase(dbName: string, editable = true): void {
  * wrong, and on a project somebody may only read, neither is true (#55).
  */
 export function projectIsEditable(): boolean {
-  return currentEditable
+  // A project of a newer schema is read-only to this build whatever the reader's role (#373).
+  return currentEditable && !projectNeedsUpdate()
 }
 
 /**
@@ -489,6 +545,7 @@ export async function removeLocalDatabases(
   // the handle may point at a database that is now half gone.
   opened.clear()
   lockedProjects.clear()
+  newerSchemaProjects.clear()
   forgetLocalProfileCache()
 
   const outcomes = await Promise.allSettled(names.map((name) => destroy(name)))

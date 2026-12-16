@@ -30,7 +30,18 @@ export type { CatalogLookup } from './catalog/types.js'
 export {
   type BrowseOptions,
   browseDevices,
+  type DeviceFacets,
   type DeviceGroup,
+  type FacetCount,
+  type FacetCounts,
+  facetCounts,
+  MAKER_NOT_LISTED,
+  MAKER_NOT_LOOKED_UP,
+  MAKER_UNKNOWN,
+  makerOf,
+  PAIRING_FACETS,
+  type PairingFacet,
+  pairingOf,
 } from './documents/browse.js'
 export {
   type DeviceFields,
@@ -85,6 +96,15 @@ export {
   type RemarkAuthor,
   remarksNewestFirst,
 } from './documents/remark.js'
+export {
+  newestSchemaOf,
+  SCHEMA_MARKER_PREFIX,
+  SCHEMA_VERSION,
+  type SchemaMarker,
+  schemaMarker,
+  schemaMarkerRange,
+  schemaVersionOf,
+} from './documents/schema.js'
 export type {
   CatalogSource,
   DeviceDiscovery,

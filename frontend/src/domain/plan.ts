@@ -72,16 +72,17 @@ export const SYNCED_PLANS: Readonly<Record<Plan, boolean>> = Object.freeze({
 } satisfies Record<Plan, boolean>)
 
 /**
- * Which projects-page layout each plan sees.
+ * Which projects-page layout each plan sees (#388).
  *
  * A table so the view switches on a looked-up name, not on a tier literal; the value is a layout
- * identifier, not a plan.
+ * identifier, not a plan. Free and Home share the slot list, so Free sees the slots Home would
+ * add; Pro's many projects are a table to look one up in.
  */
-export const LAYOUTS: Readonly<Record<Plan, 'free' | 'home' | 'pro'>> = Object.freeze({
-  free: 'free',
-  home: 'home',
-  pro: 'pro',
-} satisfies Record<Plan, 'free' | 'home' | 'pro'>)
+export const LAYOUTS: Readonly<Record<Plan, 'slots' | 'table'>> = Object.freeze({
+  free: 'slots',
+  home: 'slots',
+  pro: 'table',
+} satisfies Record<Plan, 'slots' | 'table'>)
 
 /** Whether each plan is shown the upgrade offer. The top plan has nothing left to upgrade to. */
 const UPGRADES: Readonly<Record<Plan, boolean>> = Object.freeze({
@@ -189,6 +190,32 @@ export function canOwnAnother(owned: number, reported?: number): boolean {
 }
 
 /**
+ * How many empty slots a slot list shows: one per project the limit still has room for.
+ *
+ * An unlimited limit has no count to show, so it gets one: always room for the next project,
+ * never an unbounded list. None once over the limit, where nothing can be created.
+ *
+ * @param owned owned projects wherever they live, as {@link canOwnAnother} counts them
+ */
+export function emptySlotCount(owned: number, limit: number): number {
+  if (limit < 0) return 1
+  return Math.max(0, limit - owned)
+}
+
+/**
+ * How many locked slots show what the next plan up would add (#388): the slots of `upgradeLimit`
+ * beyond the `shown` ones. One for an unlimited next plan, for the reason {@link emptySlotCount}
+ * gives.
+ *
+ * @param shown the slots the list already shows, filled and empty
+ * @param upgradeLimit the next plan's project limit, from the published matrix (ADR 0020)
+ */
+export function lockedSlotCount(shown: number, upgradeLimit: number): number {
+  if (upgradeLimit < 0) return 1
+  return Math.max(0, upgradeLimit - shown)
+}
+
+/**
  * Whether an account owns more projects than its limit — the state a downgrade leaves behind.
  *
  * Not the same as being at the limit: at it, the page simply has no room left; over it, the
@@ -255,6 +282,33 @@ export function plansAbove(plan: Plan): readonly Plan[] {
  */
 export function plansForSale(plan: Plan, offered: readonly Plan[]): readonly Plan[] {
   return plansAbove(plan).filter((above) => offered.includes(above))
+}
+
+/**
+ * Each plan's project limit, read from the `limits` that `GET /plans` serves beside its columns
+ * (backend #101): `{ free|home|pro: { projects: int|null, members: int|null } }`.
+ *
+ * `null` is the backend's "unlimited" and becomes the `-1` every limit here uses (ADR 0020), so
+ * {@link withinLimit} and the slot counts need not learn a second spelling. A plan whose entry is
+ * missing, or whose `projects` is not a whole number from 0 up, is left out: the backend omits it
+ * when its matrix cannot say, and a page that does not know a limit shows no locked slot rather
+ * than one drawn from a guess. Only plan keys are read; the `member` alias names plans, it is
+ * not a key this map was ever served under.
+ */
+export function readProjectLimits(limits: unknown): Readonly<Partial<Record<Plan, number>>> {
+  if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) return {}
+  const read: Partial<Record<Plan, number>> = {}
+  for (const plan of PLANS) {
+    const entry: unknown = Object.hasOwn(limits, plan)
+      ? (limits as Record<string, unknown>)[plan]
+      : undefined
+    if (typeof entry !== 'object' || entry === null || !Object.hasOwn(entry, 'projects')) continue
+    const projects: unknown = (entry as { projects: unknown }).projects
+    if (projects === null) read[plan] = -1
+    else if (Number.isInteger(projects) && (projects as number) >= 0)
+      read[plan] = projects as number
+  }
+  return read
 }
 
 /**

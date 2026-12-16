@@ -7,12 +7,14 @@ import '@awesome.me/webawesome-pro/dist/components/badge/badge.js'
 import '@awesome.me/webawesome-pro/dist/components/button/button.js'
 import '@awesome.me/webawesome-pro/dist/components/card/card.js'
 import '@awesome.me/webawesome-pro/dist/components/checkbox/checkbox.js'
+import '@awesome.me/webawesome-pro/dist/components/checkbox-group/checkbox-group.js'
 import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
+import '@awesome.me/webawesome-pro/dist/components/popover/popover.js'
 import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import type { DeviceDocument, Unsaved } from '../../../src/domain/index.js'
 import { useBundledIcons } from '../../../src/ui/icons/library.js'
 import '../../../src/ui/styles/app.css'
@@ -105,5 +107,56 @@ describe('the device cards at 320 CSS pixels (#393)', () => {
       expect(width).toBeGreaterThanOrEqual(24)
       expect(height).toBeGreaterThanOrEqual(24)
     }
+  })
+})
+
+describe('the filter popover at 320 CSS pixels (#394)', () => {
+  it('opens inside the viewport, however long the names it offers', async () => {
+    await database.repositories.devices.save(
+      device('device:a', 'A', {
+        vendorPreferredName: 'A manufacturer with a name long enough to wrap twice on a phone',
+        productName: 'And a product name that is no shorter than the manufacturer’s',
+        catalogSource: 'found',
+        catalogCheckedAt: '2026-12-01T09:00:00.000Z',
+        discovery: { softAp: true, ble: true, onNetwork: true },
+        commissioningFlow: 'userActionRequired',
+      }),
+    )
+    const element = await list()
+    const popover = element.querySelector('wa-popover') as HTMLElement & { open: boolean }
+
+    await userEvent.click(element.querySelector('[data-filter-button]') as HTMLElement)
+    await waitUntil(() => popover.open, 'the popover never opened')
+    const body = popover.shadowRoot?.querySelector('[part~="body"]') as HTMLElement
+    await waitUntil(() => body.getBoundingClientRect().width > 0, 'the popover never laid out')
+
+    const { left, right } = body.getBoundingClientRect()
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(right).toBeLessThanOrEqual(320)
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320)
+  })
+  it('scrolls inside itself rather than running off the screen with many values', async () => {
+    for (let index = 0; index < 30; index += 1) {
+      await database.repositories.devices.save(
+        device(`device:${index}`, `Device ${index}`, {
+          vendorPreferredName: `Manufacturer ${index}`,
+          productName: `Product ${index}`,
+          catalogSource: 'found',
+          catalogCheckedAt: '2026-12-01T09:00:00.000Z',
+        }),
+      )
+    }
+    const element = await list()
+    const popover = element.querySelector('wa-popover') as HTMLElement & { open: boolean }
+
+    await userEvent.click(element.querySelector('[data-filter-button]') as HTMLElement)
+    await waitUntil(() => popover.open, 'the popover never opened')
+    const body = popover.shadowRoot?.querySelector('[part~="body"]') as HTMLElement
+    await waitUntil(() => body.getBoundingClientRect().height > 0, 'the popover never laid out')
+
+    const { top, bottom } = body.getBoundingClientRect()
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(bottom).toBeLessThanOrEqual(640)
+    expect(body.scrollHeight).toBeGreaterThan(body.clientHeight)
   })
 })
