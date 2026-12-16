@@ -569,7 +569,7 @@ async function holdsUserContent(database: PouchDB.Database): Promise<boolean> {
  * (ruling C-R7, refined): nothing indexed and no server list remembered. A brand-new device then
  * has one project, which the projects page asks the reader to name, rather than a page with
  * nothing to open and nowhere to record a device. Anywhere else an empty catalogue would be a
- * project nobody made — beside other projects, or for a member who has just removed their last
+ * project nobody made — beside other projects, or for a Home account that has just removed their last
  * local copy, whose projects are on the server and whose plan it would count against.
  *
  * @param name what to call it, used only when it has no name yet; `''` leaves it to be named

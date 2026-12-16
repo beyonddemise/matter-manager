@@ -356,7 +356,7 @@ describe('opening a project', () => {
 
   it('remembers a synchronized project by its id', async () => {
     const view = await page({
-      plan: 'member',
+      plan: 'home',
       local: [entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
       server: [project()],
     })
@@ -383,19 +383,19 @@ describe('opening a project', () => {
   })
 })
 
-describe('the member plan', () => {
-  const member = (input: Partial<ProjectsInput> = {}) =>
-    page({ plan: 'member', reportedLimit: 3, ...input })
+describe('the Home plan', () => {
+  const home = (input: Partial<ProjectsInput> = {}) =>
+    page({ plan: 'home', reportedLimit: 3, ...input })
 
   it('shows exactly as many rows as the limit, filled ones first', async () => {
-    const view = await member({ local: [entry()] })
+    const view = await home({ local: [entry()] })
 
     expect(view.querySelectorAll('[data-row]')).toHaveLength(1)
     expect(view.querySelectorAll('[data-slot-empty]')).toHaveLength(2)
   })
 
   it('shows where each project lives and how its sync is doing', async () => {
-    const view = await member({
+    const view = await home({
       local: [entry(), entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
       server: [project()],
       syncStates: (id) => (id === 'p1' ? 'idle' : undefined),
@@ -411,7 +411,7 @@ describe('the member plan', () => {
   })
 
   it('shows a waiting sync as pending, never as an error', async () => {
-    const view = await member({
+    const view = await home({
       local: [entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
       server: [project()],
       syncStates: () => 'offline',
@@ -423,7 +423,7 @@ describe('the member plan', () => {
   })
 
   it('creates a synchronized project through the actions: born here, then promoted (#326)', async () => {
-    const view = await member({
+    const view = await home({
       local: [entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
       server: [project()],
     })
@@ -451,7 +451,7 @@ describe('the member plan', () => {
         new ProjectCreationError('escrow-unavailable'),
       )
     }
-    const view = await member()
+    const view = await home()
 
     const slot = find(view, '[data-slot-empty]')
     type(slot, '[data-field="name"]', 'Neu')
@@ -469,7 +469,7 @@ describe('the member plan', () => {
     createSyncedAnswer = async () => {
       throw new CreatedLocallyError(entry(), new ProjectActionError('unpushed'))
     }
-    const view = await member()
+    const view = await home()
 
     const slot = find(view, '[data-slot-empty]')
     type(slot, '[data-field="name"]', 'Neu')
@@ -482,7 +482,7 @@ describe('the member plan', () => {
   })
 
   it('says a refused sync plainly; an archived copy is only on this device now', async () => {
-    const view = await member({
+    const view = await home({
       local: [
         entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' }),
         entry({ dbName: 'project_p2', name: 'Gamma', projectId: 'p2' }),
@@ -501,7 +501,7 @@ describe('the member plan', () => {
   })
 
   it('creates on this device when offline', async () => {
-    const view = await member({ online: false, server: [], serverStale: true })
+    const view = await home({ online: false, server: [], serverStale: true })
 
     const slot = find(view, '[data-slot-empty]')
     type(slot, '[data-field="name"]', 'Neu')
@@ -516,7 +516,7 @@ describe('the member plan', () => {
     createSyncedAnswer = async () => {
       throw new ProjectCreationError('offline')
     }
-    const view = await member()
+    const view = await home()
 
     const slot = find(view, '[data-slot-empty]')
     type(slot, '[data-field="name"]', 'Neu')
@@ -530,7 +530,7 @@ describe('the member plan', () => {
   })
 
   it('renames a server project on the server, and updates its listing here', async () => {
-    const view = await member({
+    const view = await home({
       local: [entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
       server: [project()],
     })
@@ -547,7 +547,7 @@ describe('the member plan', () => {
   })
 
   it('does not save a rename the model refuses since the form opened', async () => {
-    const view = await member({
+    const view = await home({
       local: [entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
       server: [project()],
     })
@@ -567,7 +567,7 @@ describe('the member plan', () => {
   })
 
   it('says over the limit why nothing can be created, and keeps everything listed', async () => {
-    const view = await member({
+    const view = await home({
       reportedLimit: 1,
       local: [entry(), entry({ dbName: 'project_local_b', name: 'Bravo' })],
     })
@@ -679,24 +679,24 @@ describe('every plan', () => {
       ...view.querySelectorAll('[data-field="name"], [data-field="client"]'),
     ]
     const free = await page()
-    const member = await page({ plan: 'member', reportedLimit: 3 })
+    const home = await page({ plan: 'home', reportedLimit: 3 })
     const pro = await page({ plan: 'pro', reportedLimit: -1, local: [entry()] })
     await click(pro, '[data-rename]', find(pro, '[data-row="project_local_a"]'))
 
-    const all = [...fields(free), ...fields(member), ...fields(pro)]
+    const all = [...fields(free), ...fields(home), ...fields(pro)]
     expect(all.length).toBeGreaterThanOrEqual(6)
     for (const field of all) expect(field.getAttribute('maxlength')).toBe('200')
   })
 
-  it('gives an unlimited member limit one empty row, not none (ADR 0020)', async () => {
-    const view = await page({ plan: 'member', reportedLimit: -1, local: [entry()] })
+  it('gives an unlimited Home limit one empty row, not none (ADR 0020)', async () => {
+    const view = await page({ plan: 'home', reportedLimit: -1, local: [entry()] })
 
     expect(view.querySelectorAll('[data-slot-empty]')).toHaveLength(1)
   })
 
   it('lists projects shared with the reader separately', async () => {
     const view = await page({
-      plan: 'member',
+      plan: 'home',
       reportedLimit: 5,
       server: [project({ projectId: 'p2', dbName: 'project_p2', name: 'Theirs', role: 'write' })],
     })
@@ -708,7 +708,7 @@ describe('every plan', () => {
 
   it('leaves out the pen, and says nothing, where the role never allows renaming', async () => {
     const view = await page({
-      plan: 'member',
+      plan: 'home',
       local: [entry({ dbName: 'project_p2', name: 'Theirs', projectId: 'p2' })],
       server: [project({ projectId: 'p2', dbName: 'project_p2', name: 'Theirs', role: 'write' })],
     })
@@ -764,7 +764,7 @@ describe('every plan', () => {
   })
 
   it('signed out, says to sign in and disables creation', async () => {
-    const view = await page({ plan: 'member', session: 'signed-out', server: undefined })
+    const view = await page({ plan: 'home', session: 'signed-out', server: undefined })
 
     expect(text(find(view, '[data-hint="signed-out"]'))).toContain('Sign in to sync')
     const create = find(view, '[data-slot-empty] [data-create]') as HTMLElement & {
@@ -775,7 +775,7 @@ describe('every plan', () => {
 
   it('offline, says what needs a connection and what cannot be opened', async () => {
     const view = await page({
-      plan: 'member',
+      plan: 'home',
       online: false,
       serverStale: true,
       local: [entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
@@ -813,7 +813,7 @@ describe('what a project is, and what the plan allows', () => {
   })
 
   it('states the allowance from the limit in force', async () => {
-    const view = await page({ plan: 'member', reportedLimit: 3 })
+    const view = await page({ plan: 'home', reportedLimit: 3 })
 
     expect(text(find(view, '[data-projects-intro]'))).toContain('Projects your plan includes: 3.')
   })
@@ -825,7 +825,7 @@ describe('what a project is, and what the plan allows', () => {
   })
 
   it('states a legacy allowance beside what the plan includes today (ADR 0020)', async () => {
-    const view = await page({ plan: 'member', reportedLimit: 5, reportedPlanLimit: 3 })
+    const view = await page({ plan: 'home', reportedLimit: 5, reportedPlanLimit: 3 })
 
     expect(text(find(view, '[data-projects-intro]'))).toContain(
       'Projects your plan includes: 3. Yours: 5 (legacy plan).',
@@ -849,8 +849,8 @@ describe('what a project is, and what the plan allows', () => {
 })
 
 describe('the actions menu', () => {
-  const member = (input: Partial<ProjectsInput> = {}) =>
-    page({ plan: 'member', reportedLimit: 3, ...input })
+  const home = (input: Partial<ProjectsInput> = {}) =>
+    page({ plan: 'home', reportedLimit: 3, ...input })
   const synced = entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })
 
   /** The menu item for one action on one row. */
@@ -867,7 +867,7 @@ describe('the actions menu', () => {
   const dialog = (view: ProjectsView) => find(view, '[data-confirm-dialog][open]')
 
   it('offers only what applies to each row, and says why a refused one is refused', async () => {
-    const view = await member({ local: [entry(), synced], server: [project()], online: true })
+    const view = await home({ local: [entry(), synced], server: [project()], online: true })
 
     expect(
       view.querySelector('[data-row="project_local_a"] [data-action="promote"]'),
@@ -884,7 +884,7 @@ describe('the actions menu', () => {
     ).not.toBeNull()
     expect(view.querySelector('[data-row="project_p1"] [data-action="promote"]')).toBeNull()
 
-    const offline = await member({
+    const offline = await home({
       local: [entry()],
       server: [project({ projectId: 'p3', dbName: 'project_p3', name: 'Remote' })],
       online: false,
@@ -896,7 +896,7 @@ describe('the actions menu', () => {
   })
 
   it('separates the removals from the safe actions with a divider', async () => {
-    const view = await member({ local: [entry(), synced], server: [project()], online: true })
+    const view = await home({ local: [entry(), synced], server: [project()], online: true })
 
     /** A row's menu, in order, with `divider` where one sits. */
     const menu = (key: string) =>
@@ -912,7 +912,7 @@ describe('the actions menu', () => {
   })
 
   it('starts a removal confirmation on Cancel, and a delete on the name field', async () => {
-    const view = await member({ local: [entry(), synced], server: [project()] })
+    const view = await home({ local: [entry(), synced], server: [project()] })
 
     await choose(view, 'project_p1', 'removeLocal')
     expect(find(view, '[data-cancel-confirm]').hasAttribute('autofocus')).toBe(true)
@@ -925,7 +925,7 @@ describe('the actions menu', () => {
   })
 
   it('promotes and downloads straight from the menu', async () => {
-    const view = await member({
+    const view = await home({
       local: [entry()],
       server: [project({ projectId: 'p3', dbName: 'project_p3', name: 'Remote' })],
     })
@@ -942,7 +942,7 @@ describe('the actions menu', () => {
   })
 
   it('confirms removing a local copy, saying the server keeps it', async () => {
-    const view = await member({ local: [synced], server: [project()] })
+    const view = await home({ local: [synced], server: [project()] })
 
     await choose(view, 'project_p1', 'removeLocal')
     expect(text(dialog(view))).toContain(
@@ -957,7 +957,7 @@ describe('the actions menu', () => {
   })
 
   it('offers Export on every row with a copy here, warning that it holds the setup codes', async () => {
-    const view = await member({
+    const view = await home({
       local: [entry(), synced],
       server: [project(), project({ projectId: 'p3', dbName: 'project_p3', name: 'Remote' })],
     })
@@ -974,7 +974,7 @@ describe('the actions menu', () => {
   })
 
   it('offers Export offline and signed out too, since it reads only this device', async () => {
-    const view = await member({
+    const view = await home({
       local: [synced],
       server: [project()],
       online: false,
@@ -1012,7 +1012,7 @@ describe('the actions menu', () => {
   }
 
   it('asks how to export the row it was chosen on, then exports it plain', async () => {
-    const view = await member({ local: [entry(), synced], server: [project()] })
+    const view = await home({ local: [entry(), synced], server: [project()] })
 
     await choose(view, 'project_p1', 'export')
     expect(view.querySelector('[data-confirm-dialog][open]')).toBeNull()
@@ -1029,7 +1029,7 @@ describe('the actions menu', () => {
   })
 
   it('hands the password to the export when one is chosen (#307)', async () => {
-    const view = await member({ local: [entry()] })
+    const view = await home({ local: [entry()] })
 
     await exportVia(view, 'project_local_a', 'a long enough password')
     await settled(view)
@@ -1039,7 +1039,7 @@ describe('the actions menu', () => {
   })
 
   it('exports nothing when the dialog is cancelled', async () => {
-    const view = await member({ local: [entry()] })
+    const view = await home({ local: [entry()] })
 
     await choose(view, 'project_local_a', 'export')
     find(view, '[data-cancel-export]').click()
@@ -1056,7 +1056,7 @@ describe('the actions menu', () => {
       new Promise<void>((resolve) => {
         finish = resolve
       })
-    const view = await member({ local: [entry()] })
+    const view = await home({ local: [entry()] })
 
     await exportVia(view, 'project_local_a')
     expect(view.busy).toBe(true)
@@ -1068,7 +1068,7 @@ describe('the actions menu', () => {
     actionAnswer = async () => {
       throw new Error('storage refused the read')
     }
-    const view = await member({ local: [entry()] })
+    const view = await home({ local: [entry()] })
 
     await exportVia(view, 'project_local_a')
     await settled(view)
@@ -1080,7 +1080,7 @@ describe('the actions menu', () => {
     actionAnswer = async () => {
       throw new ZipError('tooLarge', 'x')
     }
-    const view = await member({ local: [entry()] })
+    const view = await home({ local: [entry()] })
 
     await exportVia(view, 'project_local_a')
     await settled(view)
@@ -1095,7 +1095,7 @@ describe('the actions menu', () => {
     actionAnswer = async () => {
       throw new ProjectLockedError('exporting')
     }
-    const view = await member({ local: [entry()] })
+    const view = await home({ local: [entry()] })
 
     await exportVia(view, 'project_local_a')
     await settled(view)
@@ -1109,7 +1109,7 @@ describe('the actions menu', () => {
     actionAnswer = async () => {
       throw new ProjectActionError('unpushed')
     }
-    const view = await member({ local: [synced], server: [project()] })
+    const view = await home({ local: [synced], server: [project()] })
 
     await choose(view, 'project_p1', 'removeLocal')
     await click(view, '[data-confirm]', dialog(view))
@@ -1119,7 +1119,7 @@ describe('the actions menu', () => {
   })
 
   it('deletes a local-only project only once its exact name is typed', async () => {
-    const view = await member({ local: [entry()] })
+    const view = await home({ local: [entry()] })
 
     await choose(view, 'project_local_a', 'deleteLocal')
     const confirm = find<HTMLElement & { disabled: boolean }>(dialog(view), '[data-confirm]')
@@ -1142,7 +1142,7 @@ describe('the actions menu', () => {
   })
 
   it('warns harder when an orphan copy may hold changes that never left', async () => {
-    const view = await member({ local: [synced], server: [] })
+    const view = await home({ local: [synced], server: [] })
 
     await choose(view, 'project_p1', 'deleteLocal')
 
@@ -1151,7 +1151,7 @@ describe('the actions menu', () => {
 
   it('says the server project stays when deleting a half-done promotion', async () => {
     const halfway = entry({ projectId: 'p1' })
-    const view = await member({ local: [halfway], server: [project()] })
+    const view = await home({ local: [halfway], server: [project()] })
 
     await choose(view, 'project_local_a', 'deleteLocal')
 
@@ -1162,7 +1162,7 @@ describe('the actions menu', () => {
   it('promises no server project when the list no longer names the recorded one', async () => {
     // Archived, deleted or no longer the caller's: there is nothing on the server that stays.
     const halfway = entry({ projectId: 'p1' })
-    const view = await member({ local: [halfway], server: [] })
+    const view = await home({ local: [halfway], server: [] })
 
     await choose(view, 'project_local_a', 'deleteLocal')
 
@@ -1170,7 +1170,7 @@ describe('the actions menu', () => {
   })
 
   it('warns that an archived project’s copy may hold changes that never left', async () => {
-    const view = await member({ local: [synced], server: [project({ archived: true })] })
+    const view = await home({ local: [synced], server: [project({ archived: true })] })
 
     await choose(view, 'project_p1', 'deleteLocal')
 
@@ -1178,7 +1178,7 @@ describe('the actions menu', () => {
   })
 
   it('confirms removing from the server, saying collaborators lose access', async () => {
-    const view = await member({ local: [synced], server: [project()] })
+    const view = await home({ local: [synced], server: [project()] })
 
     await choose(view, 'project_p1', 'removeServer')
     expect(text(dialog(view))).toContain(
@@ -1191,7 +1191,7 @@ describe('the actions menu', () => {
   })
 
   it('puts a removed project back straight from the menu, above the removals', async () => {
-    const view = await member({ local: [synced], server: [project({ archived: true })] })
+    const view = await home({ local: [synced], server: [project({ archived: true })] })
 
     const menu = find(view, '[data-row="project_p1"] [data-actions]')
     const children = [...menu.children].map((child) =>
@@ -1217,7 +1217,7 @@ describe('the actions menu', () => {
     actionAnswer = async () => {
       throw new ProjectUpdateError('project-limit-reached')
     }
-    const view = await member({ local: [synced], server: [project({ archived: true })] })
+    const view = await home({ local: [synced], server: [project({ archived: true })] })
 
     await choose(view, 'project_p1', 'restore')
     await settled(view)
@@ -1226,7 +1226,7 @@ describe('the actions menu', () => {
   })
 
   it('says why a project cannot be put back while the plan has no room', async () => {
-    const view = await member({
+    const view = await home({
       local: [synced],
       server: [project({ archived: true }), project({ projectId: 'p2', dbName: 'project_p2' })],
       reportedLimit: 1,
@@ -1244,7 +1244,7 @@ describe('the actions menu', () => {
       new Promise<void>((resolve) => {
         finish = resolve
       })
-    const view = await member({ local: [entry(), synced], server: [project()] })
+    const view = await home({ local: [entry(), synced], server: [project()] })
 
     await choose(view, 'project_local_a', 'promote')
 
@@ -1277,7 +1277,7 @@ describe('the actions menu', () => {
   it('says only the owner can remove a shared project from the server', async () => {
     // Ruling C-R13: a manager may rename, but not remove.
     const shared = project({ role: 'manage', owner: { ownerType: 'user', ownerId: 'them' } })
-    const view = await member({ server: [shared] })
+    const view = await home({ server: [shared] })
 
     expect(item(view, 'project_p1', 'removeServer').disabled).toBe(true)
     expect(text(item(view, 'project_p1', 'removeServer'))).toContain(
@@ -1286,7 +1286,7 @@ describe('the actions menu', () => {
   })
 
   it('says the project changed when its row is gone by the time it is confirmed', async () => {
-    const view = await member({ local: [synced], server: [project()] })
+    const view = await home({ local: [synced], server: [project()] })
     await choose(view, 'project_p1', 'removeLocal')
 
     view.input = { ...view.input, local: [], server: [] }
@@ -1300,13 +1300,13 @@ describe('the actions menu', () => {
 
   it('speaks German in its confirmations', async () => {
     await activateLocale('de')
-    const view = await member({ local: [synced], server: [project()] })
+    const view = await home({ local: [synced], server: [project()] })
 
     await choose(view, 'project_p1', 'removeServer')
 
     expect(text(dialog(view))).not.toContain('Collaborators lose access')
 
-    const removed = await member({ local: [synced], server: [project({ archived: true })] })
+    const removed = await home({ local: [synced], server: [project({ archived: true })] })
     expect(text(item(removed, 'project_p1', 'restore'))).toContain('Wieder auf den Server stellen')
   })
 })
@@ -1316,9 +1316,9 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
   const GRACE = 1_793_016_000 // 2026-10-26
   const DELETE = 1_797_768_000 // 2026-12-20
 
-  /** Over a member limit of one: Beta kept writable, Gamma read-only, both downloaded. */
+  /** Over a Home limit of one: Beta kept writable, Gamma read-only, both downloaded. */
   const overInput = (over: Partial<ProjectsInput> = {}): Partial<ProjectsInput> => ({
-    plan: 'member',
+    plan: 'home',
     reportedLimit: 1,
     local: [
       entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' }),
@@ -1423,7 +1423,7 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
 
   it('leaves the owner’s own archive as it was', async () => {
     const view = await page({
-      plan: 'member',
+      plan: 'home',
       reportedLimit: 3,
       local: [entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
       server: [project({ archived: true })],
@@ -1469,7 +1469,7 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
 
     // Within the limit: nothing is read-only, and the server would refuse it (409).
     const within = await page({
-      plan: 'member',
+      plan: 'home',
       reportedLimit: 3,
       local: [entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
       server: [project()],
@@ -1512,7 +1512,7 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
 
   it('offers a manager neither choice, but still says the project is read-only', async () => {
     const view = await page({
-      plan: 'member',
+      plan: 'home',
       reportedLimit: 3,
       local: [entry({ dbName: 'project_p4', name: 'Theirs', projectId: 'p4', role: 'manage' })],
       server: [

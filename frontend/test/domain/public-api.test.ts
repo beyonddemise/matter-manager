@@ -182,7 +182,7 @@ describe('the public entry point', () => {
  */
 describe('the public entry point reaches the implementations', () => {
   it('orders the plans', () => {
-    expect(core.plansAbove('member')).toEqual(['pro'])
+    expect(core.plansAbove('home')).toEqual(['pro'])
   })
 
   it('decides when to ask the catalogue', () => {

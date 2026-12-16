@@ -361,7 +361,7 @@ device-view {
 
 /* ─── Projects ────────────────────────────────────────────────────────────────────────────── */
 
-/* The member plan's slots: one bordered row per project the plan allows, filled or not, so
+/* The Home plan's slots: one bordered row per project the plan allows, filled or not, so
    "how many more can I have" is answered by looking. A row is a `wa-flank:end`: the name and its
    tags take the room, Open and the menu keep their size at the end. Every slot is **one line**,
    phone width included (#281): the counting-by-looking premise holds only while filled and empty

@@ -21,7 +21,7 @@ import '../../../src/ui/views/projects.js'
 
 /**
  * #281: a project row takes **one line** at phone width, and an empty slot is the same height as
- * a filled row — the member layout's premise is counting by looking, which only works while every
+ * a filled row — the Home layout's premise is counting by looking, which only works while every
  * slot, filled or not, is the same shape.
  *
  * Everything here is measured geometry at 360px (the narrow phone the issue's width math uses),
@@ -50,11 +50,11 @@ const project = (over: Partial<Project> = {}): Project => ({
   ...over,
 })
 
-/** A member-plan input with one local row, one synced row and one empty slot. */
+/** A Home-plan input with one local row, one synced row and one empty slot. */
 const memberInput = (over: Partial<ProjectsInput> = {}): ProjectsInput => ({
   local: [entry(), entry({ dbName: 'project_p1', name: 'Beta', projectId: 'p1' })],
   server: [project()],
-  plan: 'member',
+  plan: 'home',
   reportedLimit: 3,
   session: 'signed-in',
   online: true,
@@ -119,7 +119,7 @@ function expectNoHorizontalOverflow(row: HTMLElement): void {
   expect(row.scrollWidth, 'the row overflows sideways').toBeLessThanOrEqual(row.clientWidth)
 }
 
-describe('a member row at 360px (#281)', () => {
+describe('a Home row at 360px (#281)', () => {
   it('keeps a filled row on one line, with no horizontal overflow', async () => {
     const view = await pageAt(WIDTH, memberInput())
 

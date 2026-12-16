@@ -285,11 +285,11 @@ function world(
     },
   }
 
-  /** What the page would compute its model from now: the index, the server, a member online. */
+  /** What the page would compute its model from now: the index, the server, a Home account online. */
   const input = async (over: Partial<ProjectsInput> = {}): Promise<ProjectsInput> => ({
     local: await cache.readLocalProjects(),
     server: [...server],
-    plan: 'member',
+    plan: 'home',
     session: 'signed-in',
     online: state.online,
     syncStates: () => undefined,
