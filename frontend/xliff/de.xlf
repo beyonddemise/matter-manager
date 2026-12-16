@@ -1863,6 +1863,10 @@
   <source>The archived project on the server stays as it is, readable by you until the server deletes it.</source>
   <target>Das archivierte Projekt auf dem Server bleibt, wie es ist, und für Sie lesbar, bis der Server es löscht.</target>
 </trans-unit>
+<trans-unit id="sdbf8f1f6195706e8">
+  <source>Projects on this device: <x id="0" equiv-text="${owned}"/>.</source>
+  <target>Projekte auf diesem Gerät: <x id="0" equiv-text="${owned}"/>.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

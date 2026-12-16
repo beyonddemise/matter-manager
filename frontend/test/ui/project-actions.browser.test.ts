@@ -1470,8 +1470,11 @@ describe('keeping a project on this device (#398)', () => {
     const { model, row } = await w.view(charlie.dbName, FREE)
 
     expect(await refusal(w.actions.keep(model, row))).toBe('not-downloaded')
-    expect(w.log.some((entry) => entry.startsWith('destroy'))).toBe(false)
     expect(w.log).not.toContain(`readable ${charlie.dbName}`)
+    // Nothing detached, and the part download undone: no copy here is left half pulled.
+    expect(await w.cache.readLocalProjects()).toEqual([])
+    expect(w.sets.at(-1)?.some((p) => p.projectId === charlie.projectId)).toBe(false)
+    expect((await w.view(charlie.dbName, FREE)).row.location).toBe('server')
   })
 
   it('is refused on a plan that syncs, before anything is touched', async () => {
@@ -1508,6 +1511,33 @@ describe('downloading a server-only project to export it (#398)', () => {
     ])
     expect(w.log).toEqual(['set', `pull ${project.projectId}`, `readable ${project.dbName}`])
     expect(await w.count(project.dbName)).toBe(1)
+  })
+
+  it('undoes a download whose pull fails, so a retry downloads it again in full', async () => {
+    const w = world()
+    const project: Project = {
+      projectId: `export-${counter}`,
+      dbName: `project_export-${counter}`,
+      name: 'Delta',
+      role: 'owner',
+      owner: { ownerType: 'user', ownerId: 'me' },
+      archived: false,
+    }
+    w.server.push(project)
+    // One batch lands, then the connection drops.
+    w.state.onPull = async () => {
+      await w.database(project.dbName).put(device('device:one'))
+      throw new Error('the connection dropped')
+    }
+    const free = { plan: 'free', reportedLimit: 1 } as const
+    const { model, row } = await w.view(project.dbName, free)
+
+    expect(await refusal(w.actions.downloadForExport(model, row))).toBe('not-downloaded')
+
+    expect(await w.cache.readLocalProjects()).toEqual([])
+    expect(await w.count(project.dbName)).toBe(0)
+    const again = await w.view(project.dbName, free)
+    expect(again.row.location).toBe('server')
   })
 
   it('does nothing for a copy already here: the export reads it as it is', async () => {
@@ -1562,7 +1592,7 @@ describe('a project the grace archived, with no copy here (#421)', () => {
     expect(w.state.refreshed).toBe(1)
   })
 
-  it('stops replicating it when the pull fails too, and says the download did not finish', async () => {
+  it('undoes the download when the pull fails, and says it did not finish', async () => {
     const w = world()
     const golf = archived(w)
     w.state.pullFails = true
@@ -1570,6 +1600,9 @@ describe('a project the grace archived, with no copy here (#421)', () => {
 
     expect(await refusal(w.actions.download(model, row))).toBe('not-downloaded')
     expect(w.sets.at(-1)?.some((p) => p.projectId === golf.projectId)).toBe(false)
+    // Undone, as any download whose pull fails: the row is still the server's, to try again.
+    expect(await w.cache.readLocalProjects()).toEqual([])
+    expect((await w.view(golf.dbName)).row.location).toBe('server')
   })
 
   it('downloads it in full to export it', async () => {
