@@ -224,8 +224,12 @@ export function overLimitText(limit: number, owned: number, syncs = true): strin
     : `${localCountsText(limit, owned)} ${msg('Everything stays usable, but no new project can be created.')}`
 }
 
-/** The limit on a plan that does not sync, which counts this device's projects only (#398). */
+/**
+ * The limit on a plan that does not sync, which counts this device's projects only (#398). An
+ * unlimited one (`-1`) has no number to name, so only the count is said.
+ */
 function localCountsText(limit: number, owned: number): string {
+  if (limit < 0) return msg(str`Projects on this device: ${owned}.`)
   return msg(
     str`Projects your plan includes on this device: ${limit}. Projects on this device: ${owned}.`,
   )

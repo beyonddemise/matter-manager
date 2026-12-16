@@ -447,6 +447,10 @@ export class ProjectsController implements ReactiveController {
     // have changed what it read, and the idle refresh queued behind it brings the facts that
     // count.
     const epoch = projectActionEpoch()
+    // The list these facts are read against, and when it was asked for, taken together: a newer
+    // list stored while this read runs vouches for its own facts, not these (`detachOrphans`).
+    const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
+    const freshEpoch = this.freshEpoch
     const store = this.store()
     // Ruling C-R7: a device that has never known a project adopts its catalogue, even empty, so
     // it has one project to name and open. A no-op anywhere else. A failure leaves the page
@@ -454,7 +458,7 @@ export class ProjectsController implements ReactiveController {
     await adoptLegacyCatalogue('', store).catch(() => undefined)
     const facts = await readProjectFacts(
       store.cache(),
-      this.host.session === 'signed-in' ? this.fresh : undefined,
+      fresh,
       // The stored token, not `host.session`: that is unknown until the refresher answers (and
       // through an offline start), and an early read must not filter by a stale profile. An
       // `expired` session keeps its token: still that person's device, still their view.
@@ -470,7 +474,7 @@ export class ProjectsController implements ReactiveController {
     // A fresh list may have just proved an owner's copy an orphan; detaching it changes the
     // index, so these facts are then already out of date and the idle refresh applies their
     // successor instead.
-    if (await this.detachOrphans(generation)) return
+    if (await this.detachOrphans(generation, freshEpoch)) return
     this.apply()
   }
 
@@ -489,12 +493,14 @@ export class ProjectsController implements ReactiveController {
    * and is recorded in {@link detachFailed}, so it is tried once per fresh list rather than on
    * every idle refresh — which a failed detach itself triggers, by ending like any action.
    *
+   * @param listEpoch when the list the facts were read against was asked for: see `freshEpoch`
    * @returns whether the index changed — here, or in another tab this one yielded to
    */
-  private async detachOrphans(generation: number): Promise<boolean> {
+  private async detachOrphans(generation: number, listEpoch: number): Promise<boolean> {
     // Only a list asked for after the last action began or ended proves anything: see
-    // `freshEpoch`. The action's own refresh fetches the next one.
-    if (this.freshEpoch !== projectActionEpoch()) return false
+    // `freshEpoch`. The action's own refresh fetches the next one. The facts' own list, not the
+    // latest stored: one stored mid-read has its own read queued behind this one.
+    if (listEpoch !== projectActionEpoch()) return false
     const orphans = detachableOrphans(projectsModel(this.input())).filter(
       (row) => !this.detachFailed.has(row.dbName),
     )

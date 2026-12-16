@@ -451,6 +451,12 @@ export async function detachServerCopy(
         throw new Error(`${copied.doc_write_failures} documents could not be copied.`)
       }
       await writeProjectDocument(copy, entry.name, entry.client)
+      // Keyed before it is listed, as every local project is born keyed. A keyless copy (codes
+      // never encrypted) would otherwise refuse every secret write, and since it never
+      // replicates, no wrap can ever arrive to lift that. A copy with wraps keeps them: minting
+      // beside a DEK would strand it. Idempotent, so a second attempt reuses the first's keys.
+      const keys = await ensureProjectKeys(copy, deps.projectKeys ?? mintProjectKeys)
+      if (keys.kind === 'unlocked') await encryptPlaintextDevices(copy, keys)
 
       const detached: LocalProjectEntry = {
         dbName: newDbName,
