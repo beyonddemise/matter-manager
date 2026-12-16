@@ -203,8 +203,8 @@ describe('the page for every plan × session × connection × server list × loc
             )
           })
 
-          it(`${label}: the layout is the plan's`, () => {
-            expect(model.layout).toBe(plan)
+          it(`${label}: Free and Home share the slot layout, Pro keeps its table (#388)`, () => {
+            expect(model.layout).toBe(plan === 'pro' ? 'table' : 'slots')
           })
 
           if (heard) {
@@ -1055,5 +1055,64 @@ describe('keep on this device (#398)', () => {
 
   it('a downloaded copy on Free opens read-only: the server refuses its writes', () => {
     expect(byKey(free(), 'project_bravo').editable).toBe(false)
+  })
+})
+
+describe('the slots a plan shows, and the ones an upgrade would unlock (#388)', () => {
+  /** A free account with `owned` local projects and the published limits, if any. */
+  const free = (owned: number, over: Partial<ProjectsInput> = {}) =>
+    projectsModel(
+      input({
+        plan: 'free',
+        reportedLimit: 1,
+        server: [],
+        local: Array.from({ length: owned }, (_, i) =>
+          local({ dbName: `project_local_${i}`, name: `P${i}` }),
+        ),
+        ...over,
+      }),
+    )
+
+  it('free with Home at 3: one project and two locked slots', () => {
+    const model = free(1, { planLimits: { free: 1, home: 3, pro: -1 } })
+    expect(model.owned).toHaveLength(1)
+    expect(model.emptySlots).toBe(0)
+    expect(model.lockedSlots).toBe(2)
+  })
+
+  it('free with Home at 5: four locked slots, never the literal 3 (ADR 0020)', () => {
+    expect(free(1, { planLimits: { home: 5 } }).lockedSlots).toBe(4)
+  })
+
+  it('free with no project yet: the create slot, then the locked ones', () => {
+    const model = free(0, { planLimits: { home: 3 } })
+    expect(model.emptySlots).toBe(1)
+    expect(model.lockedSlots).toBe(2)
+  })
+
+  it('shows no locked slot when the matrix is unknown: nothing is guessed', () => {
+    expect(free(1).lockedSlots).toBe(0)
+    expect(free(1, { planLimits: { free: 1 } }).lockedSlots).toBe(0)
+  })
+
+  it('shows one locked slot for an unlimited next plan, never an unbounded list', () => {
+    expect(free(1, { planLimits: { home: -1 } }).lockedSlots).toBe(1)
+  })
+
+  it('shows none when the next plan gives no more than the account has', () => {
+    expect(free(1, { reportedLimit: 3, planLimits: { home: 3 } }).lockedSlots).toBe(0)
+    // Over the limit after a downgrade: every owned project is shown, and only the rest lock.
+    expect(free(4, { planLimits: { home: 5 } })).toMatchObject({ emptySlots: 0, lockedSlots: 1 })
+  })
+
+  it('gives Home its empty slots up to its own limit and locks nothing (Pro keeps its table)', () => {
+    const home = projectsModel(
+      input({ plan: 'home', reportedLimit: 3, server: [], local: [], planLimits: { pro: -1 } }),
+    )
+    expect(home).toMatchObject({ emptySlots: 3, lockedSlots: 0 })
+    const unlimited = projectsModel(
+      input({ plan: 'home', reportedLimit: -1, server: [], local: [] }),
+    )
+    expect(unlimited.emptySlots).toBe(1)
   })
 })

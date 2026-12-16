@@ -19,7 +19,7 @@
 
 import type { ReactiveController, ReactiveControllerHost } from 'lit'
 import { isLocalOnlyDatabase } from '../data/index.js'
-import { DEFAULT_PLAN } from '../domain/plan.js'
+import { DEFAULT_PLAN, type Plan } from '../domain/plan.js'
 import { projectSync, projects } from './composition.js'
 import {
   PROJECT_CHANGED,
@@ -61,6 +61,11 @@ export interface ProjectsHost extends ReactiveControllerHost {
   readonly session: SessionState | undefined
   /** What the browser last said about the network. */
   readonly online: boolean
+  /**
+   * Each plan's project limit as `GET /plans` serves it (backend #101), for the locked slots
+   * (#388); `undefined` until the cache or the server has answered.
+   */
+  readonly planLimits?: Readonly<Partial<Record<Plan, number>>> | undefined
   /** `GET /projects`; injected by tests. */
   readonly listProjects?: () => Promise<readonly Project[]>
   /** Builds the replication manager; injected by tests. */
@@ -402,6 +407,7 @@ export class ProjectsController implements ReactiveController {
         : { reportedPlanLimit: facts.reportedPlanLimit }),
       session,
       online: this.host.online,
+      ...(this.host.planLimits === undefined ? {} : { planLimits: this.host.planLimits }),
       syncStates: (projectId) => this.shownState(projectId),
     }
   }

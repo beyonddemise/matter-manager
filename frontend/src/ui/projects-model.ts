@@ -84,12 +84,15 @@
 import { isLocalOnlyDatabase, type LocalProjectEntry } from '../data/index.js'
 import {
   canOwnAnother,
+  emptySlotCount,
   exceedsLimit,
   isLegacyLimit,
   LAYOUTS,
   limitFor,
+  lockedSlotCount,
   type Plan,
   planSyncs,
+  plansAbove,
 } from '../domain/plan.js'
 import type { Project } from './projects.js'
 import type { SyncableProject } from './sync/manager.js'
@@ -301,6 +304,17 @@ export interface ProjectsModel {
   /** Which layout the plan sees. */
   readonly layout: (typeof LAYOUTS)[Plan]
   /**
+   * The slot list's empty slots, where projects are created: one per project the limit still
+   * has room for, one when unlimited, none over the limit. Only the slot layout shows them.
+   */
+  readonly emptySlots: number
+  /**
+   * Slots shown locked behind "Upgrade to unlock" (#388): what the next plan up would add, from
+   * the published matrix. Only for a plan that does not sync, so Free sees what Home gives; zero
+   * when the next plan's limit is unknown, because nothing is guessed (ADR 0020).
+   */
+  readonly lockedSlots: number
+  /**
    * The owned local-only project that has no name yet, if any: the first-run catalogue, adopted
    * before the reader was asked what to call it. The page asks for the name before anything
    * else, since until then there is nothing to "continue with". Never a server project — the
@@ -334,6 +348,11 @@ export interface ProjectsInput {
   readonly reportedLimit?: number
   /** The server's `planProjectLimit`, when heard: what the plan includes today. */
   readonly reportedPlanLimit?: number
+  /**
+   * Each plan's project limit as the published matrix states it (ADR 0020), for the plans it
+   * states; `-1` is unlimited. Only read for the locked slots (#388): never an entitlement.
+   */
+  readonly planLimits?: Readonly<Partial<Record<Plan, number>>>
   readonly session: Session
   readonly online: boolean
   /** `SyncManager.stateOf`. */
@@ -567,6 +586,7 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     .map(row)
     .sort(byName)
   const createTarget = signedIn && online && syncs ? 'synced' : 'local'
+  const emptySlots = overLimit ? 0 : emptySlotCount(ownedCount, limit)
 
   return {
     owned,
@@ -586,8 +606,25 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     ),
     createTarget,
     layout: LAYOUTS[plan],
+    emptySlots,
+    lockedSlots: lockedSlotsFor(plan, input.planLimits, ownedCount + emptySlots),
     needsName: owned.find((row) => row.projectId === undefined && row.name.trim() === ''),
   }
+}
+
+/**
+ * The locked slots for `plan`: the next plan up's limit beyond the `shown` slots, for a plan
+ * that does not sync. The next plan is found by order (`plansAbove`), never by name (ADR 0009).
+ */
+function lockedSlotsFor(
+  plan: Plan,
+  planLimits: ProjectsInput['planLimits'],
+  shown: number,
+): number {
+  const next = plansAbove(plan)[0]
+  if (planSyncs(plan) || next === undefined) return 0
+  const upgradeLimit = planLimits?.[next]
+  return upgradeLimit === undefined ? 0 : lockedSlotCount(shown, upgradeLimit)
 }
 
 /**

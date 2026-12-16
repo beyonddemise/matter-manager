@@ -96,8 +96,13 @@ test('Home → Free: a kept project still reads every code, offline', async ({ p
   const account: Account = { plan: 'home', projects: [] }
   await signedIn(context, account)
 
-  // A Home account creates a synchronized project and opens it.
+  // A Home account creates a synchronized project and opens it, once the page knows the plan:
+  // until the profile is read it is Free, which creates on this device (#403). The first run
+  // names its catalogue first.
   await page.goto('/#/')
+  await expect(page.locator('main')).toContainText('Projects your plan includes: 3.')
+  await page.locator('[data-name-project] [data-field="name"] input').fill('Home')
+  await page.locator('[data-name-project] [data-save]').click()
   const slot = page.locator('[data-slot-empty]').first()
   await slot.locator('[data-field="name"] input').fill('Villa Rosa')
   await slot.locator('[data-create]').click()
@@ -139,7 +144,7 @@ test('Home → Free: a kept project still reads every code, offline', async ({ p
   // The kept copy is a project on this device, editable; the server project is still listed.
   const kept = page.locator('[data-row^="project_local_"]')
   await expect(kept).toHaveCount(1)
-  await expect(kept.locator('[data-open]')).toContainText('Continue with “Villa Rosa”')
+  await expect(kept.locator('[data-name]')).toHaveText('Villa Rosa')
   await expect(page.locator('[data-row="project_p-villa"]')).toHaveCount(1)
 
   // Offline, from a reload: every code of the kept project reads.
