@@ -196,15 +196,44 @@ settings-view {
   max-width: calc(var(--wa-space-5xl) * 8);
 }
 
+/* The cards of one room (#393). `auto-fill` rather than the utility's `auto-fit`, so a room
+   with one device gets one card-sized card rather than one the width of the page: cards line up
+   across rooms. One column at phone width, where most look-ups happen. */
 .app-device-list {
+  --min-column-size: calc(var(--wa-space-5xl) * 3.5);
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--min-column-size), 100%), 1fr));
   padding: 0;
   list-style: none;
 }
 
+/* Dense, because installers have many devices: the card's own spacing token, not a padding. */
 .app-device {
-  padding: var(--wa-space-s) var(--wa-space-m);
-  border-radius: var(--wa-border-radius-m);
-  background-color: var(--wa-color-surface-lowered);
+  --spacing: var(--wa-space-s);
+  block-size: 100%;
+}
+
+/* A heading for navigation by headings, sized as the card's title rather than as a section. */
+.app-device-name {
+  margin: 0;
+  font-size: var(--wa-font-size-m);
+  overflow-wrap: anywhere;
+}
+
+/* WCAG 2.2 2.5.8: a short name ("Fan") is still a 24 by 24 target. In pixels on purpose: the
+   criterion is in CSS pixels, and a theme's space scale must not shrink it below the floor. */
+.app-device-row {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+}
+
+/* The selection checkbox's clickable wrapper (its documented `checkbox` part, a <label>) gets
+   the same floor: the box itself is drawn at 1.25em, under 24 pixels at body size. */
+.app-device [data-select]::part(checkbox) {
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  align-items: center;
 }
 
 .app-room-heading h2 {
@@ -228,28 +257,17 @@ settings-view {
 
 /* Disabled devices stay legible rather than being hidden behind the filter alone: the issue
    asks for "visually distinct", and a device someone can no longer read is one they cannot
-   decide about. Reduced emphasis, not reduced contrast. */
+   decide about. Reduced emphasis, not reduced contrast. The card draws its border on its host
+   (`--wa-panel-border-*`), so the host's border style and colour are what change. */
 [data-disabled] > .app-device {
   background-color: transparent;
-  border: var(--wa-border-width-s) dashed var(--wa-color-neutral-border-quiet);
-}
-
-[data-disabled] > .app-device span:first-child {
-  color: var(--wa-color-text-quiet);
+  box-shadow: none;
+  border-style: dashed;
+  border-color: var(--wa-color-neutral-border-quiet);
 }
 
 device-view {
   display: block;
-}
-
-/* The row is a link, so it needs the link colour removed and the pointer kept. */
-a.app-device {
-  color: inherit;
-  text-decoration: none;
-}
-
-a.app-device:hover {
-  background-color: var(--wa-color-neutral-fill-quiet);
 }
 
 .app-details {
@@ -310,13 +328,6 @@ a.app-device:hover {
   object-fit: cover;
   border-radius: var(--wa-border-radius-m);
   background-color: var(--wa-color-neutral-fill-quiet);
-}
-
-/* The row's link takes the space the checkbox beside it does not, so ticking and opening stay
-   two separate targets on a phone rather than one that does both. */
-.app-device-row {
-  flex: 1;
-  min-width: 0;
 }
 
 .app-remarks {
@@ -774,7 +785,8 @@ wa-page[view="mobile"] .app-projects-table .app-cell-actions {
      border does that work on paper: a printed list where a decommissioned device looks live is
      a list that sends somebody to a wall socket. */
   [data-disabled] > .app-device {
-    border: var(--wa-border-width-s) dashed var(--wa-color-gray-50);
+    border-style: dashed;
+    border-color: var(--wa-color-gray-50);
   }
 
   /* The QR's plate must stay white whatever the surrounding palette does — a code printed as
