@@ -5,7 +5,7 @@
  * with its labelled values in the operator's row order. It is **source copy, not entitlement
  * data**: values arrive as display text (`"Unlimited*"`, `"Free forever"`) and are shown
  * verbatim, while what an account may *do* keeps coming from the tables in `domain/plan.ts`.
- * The marketing keys need not match the `Plan` enum — `tierOf` connects the two vocabularies.
+ * The keys are plan names; `readPlan` reads one as a `Plan`, and a key it does not know still shows.
  *
  * ## The order things are tried, and why
  *

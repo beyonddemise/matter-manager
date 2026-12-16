@@ -15,7 +15,7 @@
  * plan includes (ADR 0020).
  *
  * **No plan literals** (ADR 0009). Built-in columns come from `PLANS` and values from the plan
- * tables; a matrix column's tier is `tierOf`'s lookup. The account's column is found by comparing
+ * tables; a matrix column's plan is `readPlan`'s lookup. The account's column is found by comparing
  * two `Plan` values held in variables; a named tier is never compared against.
  *
  * **One layout per width.** At desktop width the comparison is a table with the plans as
@@ -28,20 +28,16 @@
 
 import { msg, str } from '@lit/localize'
 import { html, type TemplateResult } from 'lit'
-import { PLAN_FEATURES, PLANS, type Plan, planSyncs, plansAbove, tierOf } from '../domain/plan.js'
+import { PLAN_FEATURES, PLANS, type Plan, planSyncs, plansAbove, readPlan } from '../domain/plan.js'
 import { getLocale } from './i18n/localization.js'
 import type { PlanMatrix } from './plans.js'
 import type { PlanRequest } from './profile.js'
 import type { SessionState } from './session.js'
 
-/**
- * Each plan's public name as the dialog shows it. A table, so no plan is named by comparison.
- * The `member` tier is marketed as "Home" (`MARKETING_TIERS` in `domain/plan.ts`); the internal
- * tier name never reaches the reader.
- */
+/** Each plan's public name as the dialog shows it. A table, so no plan is named by comparison. */
 const PLAN_NAMES: Readonly<Record<Plan, () => string>> = {
   free: () => msg('Free'),
-  member: () => msg('Home'),
+  home: () => msg('Home'),
   pro: () => msg('Pro'),
 }
 
@@ -183,8 +179,8 @@ function matrixColumns(matrix: PlanMatrix, current: Plan): readonly MatrixColumn
   return Object.entries(matrix).map(([key, rows]) => ({
     key,
     rows,
-    // Two Plan variables compared, never a tier literal (ADR 0009): `tierOf` is the lookup.
-    current: tierOf(key) === current,
+    // Two Plan variables compared, never a tier literal (ADR 0009): `readPlan` is the lookup.
+    current: readPlan(key) === current,
   }))
 }
 

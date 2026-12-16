@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { matchRoute } from '../../../src/ui/router/match.js'
 import { ROUTES } from '../../../src/ui/router/routes.js'
-import { devicesInRoomHref, roomFromHash } from '../../../src/ui/views/room-filter.js'
+import {
+  devicesHref,
+  devicesInRoomHref,
+  filtersFromHash,
+  roomFromHash,
+} from '../../../src/ui/views/room-filter.js'
 
 /**
  * The address the Rooms page links to and the device list reads: `#/devices?room=…`.
@@ -49,5 +54,48 @@ describe('the room filter in the address', () => {
 
   it('reads the room alongside other parameters', () => {
     expect(roomFromHash('#/devices?sort=name&room=Attic')).toBe('Attic')
+  })
+})
+
+describe('the device filters in the address (#394)', () => {
+  it('round-trips a room with several values of each property', () => {
+    const filters = {
+      room: 'Bed & Bath/Room #2',
+      facets: {
+        makers: ['IKEA', 'Eve & Co', '@not-looked-up'],
+        products: ['TRADFRI bulb'],
+        pairing: ['ble', 'custom'] as const,
+      },
+    }
+    const href = devicesHref(filters)
+
+    expect(href).toContain('maker=IKEA&maker=Eve+%26+Co')
+    expect(filtersFromHash(href)).toEqual({
+      room: 'Bed & Bath/Room #2',
+      facets: {
+        makers: ['IKEA', 'Eve & Co', '@not-looked-up'],
+        products: ['TRADFRI bulb'],
+        pairing: ['ble', 'custom'],
+      },
+    })
+    expect(matchRoute(href, ROUTES)?.route.path).toBe('/devices')
+  })
+
+  it('is the plain list address when nothing is chosen', () => {
+    expect(devicesHref({ facets: {} })).toBe('#/devices')
+    expect(filtersFromHash('#/devices')).toEqual({
+      facets: { makers: [], products: [], pairing: [] },
+    })
+  })
+
+  it('ignores pairing values it does not know, blanks and repeats, rather than failing', () => {
+    expect(
+      filtersFromHash('#/devices?pairing=ble&pairing=telepathy&pairing=ble&maker=&maker=%20IKEA'),
+    ).toEqual({ facets: { makers: ['IKEA'], products: [], pairing: ['ble'] } })
+  })
+
+  it('agrees with the room filter the Rooms page links to', () => {
+    expect(filtersFromHash(devicesInRoomHref('Attic')).room).toBe('Attic')
+    expect(roomFromHash(devicesHref({ room: 'Attic', facets: { makers: ['IKEA'] } }))).toBe('Attic')
   })
 })

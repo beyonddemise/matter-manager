@@ -17,9 +17,7 @@ const CHECKOUT = 'https://checkout.stripe.test/c/pay/cs_test_e2e'
 /** Answers the API for a signed-in free account on a deployment that sells Home and Pro. */
 async function signedInSelling(context: BrowserContext, checkouts: string[]): Promise<void> {
   // The suite's signed-in session (`fixtures.ts`) answers the rest of the API.
-  await context.route('**/api/billing', (route) =>
-    route.fulfill(json({ plans: ['member', 'pro'] })),
-  )
+  await context.route('**/api/billing', (route) => route.fulfill(json({ plans: ['home', 'pro'] })))
   await context.route('**/api/billing/checkout', (route) => {
     checkouts.push(route.request().postData() ?? '')
     return route.fulfill(json({ url: CHECKOUT }))

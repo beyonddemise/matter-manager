@@ -9,7 +9,11 @@
  * and compares it byte for byte against what is committed. The working tree is never touched,
  * so the check is safe to run mid-edit and behaves identically on a laptop and in CI.
  *
- * **2. No unwrapped user-visible string.** That is the story's own "done when", and it is a
+ * **2. Every message is translated (#418).** The drift check cannot see this: `extract` writes
+ * a new message with no `<target>`, and the committed catalogue then matches a fresh one
+ * exactly, so the string ships as English. Every `<trans-unit>` must carry a non-blank target.
+ *
+ * **3. No unwrapped user-visible string.** That is the story's own "done when", and it is a
  * property of code not yet written as much as of code that exists. This scans `html` tagged
  * templates for text content and for user-visible attributes that are plain literals.
  *
@@ -19,8 +23,9 @@
  * proves it catches a planted one rather than trusting that it would.
  *
  * Usage:
- *   node scripts/check-i18n.mjs              both checks, against this repository
- *   node scripts/check-i18n.mjs --scan DIR   only the literal scan, against DIR
+ *   node scripts/check-i18n.mjs               all three checks, against this repository
+ *   node scripts/check-i18n.mjs --scan DIR    only the literal scan, against DIR
+ *   node scripts/check-i18n.mjs --xliff DIR   only the translation check, against DIR
  */
 
 import { execFileSync } from 'node:child_process'
@@ -309,6 +314,40 @@ export function scanForUnwrappedStrings(directory) {
 }
 
 // ---------------------------------------------------------------------------
+// The translation check
+// ---------------------------------------------------------------------------
+
+/**
+ * Every message in the XLIFF files under `directory` that has no translation: no `<target>`,
+ * an empty `<target/>`, or one holding only whitespace.
+ *
+ * Read with regular expressions rather than an XML parser because the input is the exact,
+ * flat shape `lit-localize extract` writes (one `<trans-unit>` per message, never nested),
+ * and the script must keep running without a dependency. A placeholder such as `<x id="0"/>`
+ * counts as content: a target that is only a placeholder is a translation, if a terse one.
+ *
+ * @param directory a directory of `.xlf` files
+ * @returns one human-readable line per untranslated message
+ */
+export function untranslatedMessages(directory) {
+  const problems = []
+  for (const name of readdirSync(directory)
+    .filter((entry) => entry.endsWith('.xlf'))
+    .sort()) {
+    const xliff = readFileSync(join(directory, name), 'utf8')
+    for (const [, id, body] of xliff.matchAll(
+      /<trans-unit\b[^>]*\bid="([^"]*)"[^>]*>([\s\S]*?)<\/trans-unit>/g,
+    )) {
+      const target = /<target\b[^>]*>([\s\S]*?)<\/target>/.exec(body)
+      if (target !== null && target[1].trim() !== '') continue
+      const source = /<source>([\s\S]*?)<\/source>/.exec(body)?.[1].trim() ?? ''
+      problems.push(`${name}  ${id}  ${source}`)
+    }
+  }
+  return problems
+}
+
+// ---------------------------------------------------------------------------
 // The drift check
 // ---------------------------------------------------------------------------
 
@@ -408,7 +447,21 @@ if (scanOnly !== -1) {
   process.exit(problems.length === 0 ? 0 : 1)
 }
 
+const xliffOnly = process.argv.indexOf('--xliff')
+if (xliffOnly !== -1) {
+  const problems = untranslatedMessages(resolve(process.argv[xliffOnly + 1]))
+  for (const problem of problems) console.error(`  ${problem}`)
+  console.error(
+    problems.length === 0
+      ? 'i18n translations: ok'
+      : `i18n translations: ${problems.length} untranslated message(s)`,
+  )
+  process.exit(problems.length === 0 ? 0 : 1)
+}
+
 const drift = checkCatalogueIsCurrent()
+const config = JSON.parse(readFileSync(join(packageRoot, 'lit-localize.json'), 'utf8'))
+const untranslated = untranslatedMessages(join(packageRoot, config.interchange.xliffDir))
 const unwrapped = scanForUnwrappedStrings(join(packageRoot, 'src/ui'))
 
 if (drift.length > 0) {
@@ -419,14 +472,23 @@ if (drift.length > 0) {
   console.error('or the string ships as English.')
 }
 
+if (untranslated.length > 0) {
+  console.error(`${drift.length > 0 ? '\n' : ''}${untranslated.length} untranslated message(s):\n`)
+  for (const problem of untranslated) console.error(`  ${problem}`)
+  console.error('\nWrite a <target> for each in the XLIFF, then run `npm run i18n:build`. A string')
+  console.error('that reads the same in German gets an identical target.')
+}
+
 if (unwrapped.length > 0) {
-  console.error(`${drift.length > 0 ? '\n' : ''}User-visible text is not wrapped in msg():\n`)
+  console.error(
+    `${drift.length + untranslated.length > 0 ? '\n' : ''}User-visible text is not wrapped in msg():\n`,
+  )
   for (const problem of unwrapped) console.error(`  ${problem}`)
   console.error('\nWrap it in msg(). See CONTRIBUTING.md.')
 }
 
-if (drift.length === 0 && unwrapped.length === 0) {
-  console.log('i18n: ok (catalogue current, no unwrapped user-visible strings)')
+if (drift.length === 0 && untranslated.length === 0 && unwrapped.length === 0) {
+  console.log('i18n: ok (catalogue current, every message translated, no unwrapped strings)')
   process.exit(0)
 }
 process.exit(1)

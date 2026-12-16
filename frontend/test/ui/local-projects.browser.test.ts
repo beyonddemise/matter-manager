@@ -806,7 +806,7 @@ describe('adopting on a device with nothing to adopt', () => {
   })
 
   it('creates and indexes nothing on a device that has heard of server projects', async () => {
-    // A signed-in member who removed their last local copy: their projects are on the server,
+    // A signed-in Home account that removed their last local copy: their projects are on the server,
     // and an empty project they never made would count against their plan.
     await localProfileCache().writeProjects(
       [{ projectId: 'p1', dbName: 'project_p1', name: 'Beta', role: 'owner' }],

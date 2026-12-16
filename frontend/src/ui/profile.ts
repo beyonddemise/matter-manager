@@ -21,7 +21,7 @@
  */
 
 import type { CachedProfile, LocalCache } from '../data/index.js'
-import { isPlan, isWaitlistPlan, type Plan, planOf } from '../domain/plan.js'
+import { isWaitlistPlan, type Plan, type PlanName, planOf, readPlan } from '../domain/plan.js'
 import { type Billing, isBilling } from './billing.js'
 import { accessToken } from './tokens.js'
 
@@ -34,8 +34,11 @@ export interface Profile {
   readonly email: string
   readonly displayName: string
   readonly locale: Locale
-  /** The account's plan. */
-  readonly plan: Plan
+  /**
+   * The account's plan, as received: an older server may still send a read alias (`member`,
+   * #384). {@link cachedProfileOf} stores it resolved, and everything reads the plan from there.
+   */
+  readonly plan: PlanName
   /**
    * Projects the account may own: its recorded entitlement (ADR 0020), which can be above what
    * the plan includes today. `-1` is unlimited.
@@ -46,8 +49,11 @@ export interface Profile {
    * the server could not say, or from a server older than ADR 0020.
    */
   readonly planProjectLimit?: number
-  /** The plan the account is waiting for (#224); absent unless it is on the waitlist. */
-  readonly planRequested?: Plan
+  /**
+   * The plan the account is waiting for (#224), as received like {@link Profile.plan}; absent
+   * unless it is on the waitlist.
+   */
+  readonly planRequested?: PlanName
   /** When it joined the waitlist or last changed the plan, ISO-8601. */
   readonly requestedAt?: string
   /**
@@ -131,7 +137,7 @@ export interface PlanRequest {
  */
 function isWaitlistPair(plan: unknown, at: unknown): boolean {
   if (plan === undefined && at === undefined) return true
-  return isWaitlistPlan(plan) && typeof at === 'string'
+  return isWaitlistPlan(readPlan(plan)) && typeof at === 'string'
 }
 
 /**
@@ -146,7 +152,7 @@ export function isProfile(body: unknown): body is Profile {
     typeof value.email === 'string' &&
     typeof value.displayName === 'string' &&
     isLocale(value.locale) &&
-    isPlan(value.plan) &&
+    readPlan(value.plan) !== undefined &&
     typeof value.projectLimit === 'number' &&
     (value.planProjectLimit === undefined || typeof value.planProjectLimit === 'number') &&
     isWaitlistPair(value.planRequested, value.requestedAt) &&
@@ -159,19 +165,21 @@ export function isProfile(body: unknown): body is Profile {
  * pair is stored only when both halves are present.
  */
 export function cachedProfileOf(profile: Profile, fetchedAt: string): CachedProfile {
+  // Stored resolved, so a read alias an older server sent (#384) never reaches the cache.
+  const requested = readPlan(profile.planRequested)
   return {
     sub: profile.sub,
     ...(profile.locale === 'auto' ? {} : { locale: profile.locale }),
     email: profile.email,
     name: profile.displayName,
-    plan: profile.plan,
+    plan: planOf(profile.plan),
     projectLimit: profile.projectLimit,
     ...(profile.planProjectLimit === undefined
       ? {}
       : { planProjectLimit: profile.planProjectLimit }),
-    ...(profile.planRequested === undefined || profile.requestedAt === undefined
+    ...(requested === undefined || profile.requestedAt === undefined
       ? {}
-      : { planRequested: profile.planRequested, requestedAt: profile.requestedAt }),
+      : { planRequested: requested, requestedAt: profile.requestedAt }),
     ...(profile.billing === undefined ? {} : { billing: profile.billing }),
     fetchedAt,
   }
@@ -191,7 +199,7 @@ export function cachedBilling(cached: CachedProfile | undefined): Billing | unde
  * rather than a default: there is nothing safe to wait for in its place.
  */
 export function cachedRequest(cached: CachedProfile | undefined): PlanRequest | undefined {
-  const plan = cached?.planRequested
+  const plan = readPlan(cached?.planRequested)
   const at = cached?.requestedAt
   return isWaitlistPlan(plan) && typeof at === 'string' ? { plan, at } : undefined
 }
