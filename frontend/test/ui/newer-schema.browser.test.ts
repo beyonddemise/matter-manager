@@ -67,7 +67,8 @@ describe('a project written by a newer build (#373)', () => {
     await waitUntil(() => element.querySelector('device-list-view') !== null, 'no device list')
 
     expect(notice(element)?.textContent).toContain('newer version of Matter Manager')
-    expect(addButton(element)).toBeNull()
+    // The list drops Add on its own re-read, which follows the notice by a render.
+    await waitUntil(() => addButton(element) === null, 'Add was still offered')
 
     // Nothing the reader could still try writes: the repositories refuse it themselves.
     const before = (await views().info()).update_seq

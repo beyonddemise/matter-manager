@@ -442,8 +442,12 @@ numbering is the project archive's: 1 is devices as they have always been (no ma
 for it), 2 adds drafts (#358). The project's schema is the highest `n` present; an id under the
 prefix that is not a whole positive number reads as newer than any build.
 
-- **Written before the document that needs it**, by the repository, on the first save of a draft:
-  replication delivers in sequence order, so no replica holds a draft without the marker.
+- **Written before the document that needs it**, by the repository, on the first save of a draft,
+  so the database it is written in never holds the draft without the marker. Replication does not
+  carry that order everywhere: a CouchDB with several shards keeps no global order in its changes
+  feed, so another replica can receive a draft before its marker. Until the marker arrives there,
+  a build there still writes, the conflict resolver included, and what it writes in that window
+  stands. The gate closes the project from the moment the marker is present, not before.
 - **One document per version**, not a counter: two clients raising one counter would conflict,
   and CouchDB's winner could be the lower value. Markers only accumulate, and two clients writing
   the same one write the same content.

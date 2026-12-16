@@ -369,7 +369,8 @@ export function repository<T extends Revision>(
         : await withSecretFields(document, (field, value) =>
             state.cipher.encrypt(document._id, field, value),
           )
-    // The marker first, so no replica ever holds the document without it (#373).
+    // The marker first, so this database never holds the document without it (#373). Other
+    // replicas may still receive them in either order; see `recordSchema`.
     // Asked again here, at the commit point, after every await above (#373 review): a marker
     // that replication delivered while the key state resolved or the secrets were encrypted
     // stops this write too. The first check, before them, is what makes a project that is both

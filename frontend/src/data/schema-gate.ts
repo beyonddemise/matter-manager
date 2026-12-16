@@ -24,9 +24,11 @@ export async function readsNewerSchema(database: PouchDB.Database): Promise<bool
 /**
  * Records that the project now holds documents of `version`, unless it already says so.
  *
- * Written before the document that needs it, so replication, which delivers in sequence order,
- * brings the marker to another replica no later than the document. A conflict means another
- * client wrote the same marker first, which is the same record.
+ * Written before the document that needs it, so no database this client writes ever holds the
+ * document without its marker. That is all it promises: a CouchDB with several shards keeps no
+ * global order in its changes feed, so another replica can receive the draft before the marker,
+ * and until the marker lands there that build still writes (DATA-MODEL, *`schema:<n>`*). A
+ * conflict means another client wrote the same marker first, which is the same record.
  */
 export async function recordSchema(database: PouchDB.Database, version: number): Promise<void> {
   if (version <= 1) return
