@@ -18,11 +18,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ProjectNeedsUpdateError } from '../../../src/data/index.js'
 import type { DraftDeviceDocument, StoredDevice, Unsaved } from '../../../src/domain/index.js'
 import { PROJECT_DATA_CHANGED } from '../../../src/ui/current-project.js'
-import type { ScanSource } from '../../../src/ui/scan/source.js'
 import type { AddDeviceView } from '../../../src/ui/views/add-device.js'
 import '../../../src/ui/views/add-device.js'
 import { browserDatabase, type TestDatabase } from '../support/browser-database.js'
 import { lockedDatabase } from '../support/locked-database.js'
+
+import { noCamera } from '../support/scan-source.js'
 
 const PAYLOAD = 'MT:Y.K9042C00KA0648G00'
 const UUID = 'draft-1'
@@ -42,15 +43,6 @@ afterEach(async () => {
   }
   fixtureCleanup()
   await database.destroy()
-})
-
-const neverAvailable = (): ScanSource => ({
-  available: async () => false,
-  open: async () => {
-    throw new Error('never opened')
-  },
-  read: async () => [],
-  close: () => {},
 })
 
 function stepper(element: HTMLElement): HTMLElement & {
@@ -73,7 +65,7 @@ async function newForm(repositories = database.repositories): Promise<AddDeviceV
   const element = (await fixture(
     html`<add-device-view
       .repositories=${repositories}
-      .scanSource=${neverAvailable()}
+      .scanSource=${noCamera()}
       .signedIn=${() => false}
     ></add-device-view>`,
   )) as AddDeviceView
@@ -92,7 +84,7 @@ async function finishForm(
     html`<finish-device-view
       draft-id=${uuid}
       .repositories=${repositories}
-      .scanSource=${neverAvailable()}
+      .scanSource=${noCamera()}
       .signedIn=${() => false}
     ></finish-device-view>`,
   )) as AddDeviceView
@@ -413,7 +405,7 @@ describe('reopening a draft', () => {
     const fresh = document.createElement('finish-device-view') as AddDeviceView
     fresh.setAttribute('draft-id', UUID)
     fresh.repositories = database.repositories
-    fresh.scanSource = neverAvailable()
+    fresh.scanSource = noCamera()
     fresh.signedIn = () => false
     // Lit asks `getUpdateComplete` for `updateComplete`; holding it once the draft is stored
     // holds exactly the wait between reading the draft and selecting its room.
