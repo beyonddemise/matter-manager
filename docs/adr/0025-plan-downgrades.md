@@ -33,14 +33,17 @@ The full facts and the issue list are in `docs/superpowers/specs/2026-12-16-plan
    at the period end still changes the plan; nothing else does.
 2. **It is known in advance.** `BillingService.sync` records the pending change from Stripe
    (`cancel_at_period_end`, or the next phase of a subscription schedule), and `GET /profile`
-   reports it as `billing.pendingChange {plan, at}`. The app announces it on the account and
-   projects pages with the numbers. Mails (en/de) go out when the change is scheduled, 7 days
-   before it takes effect, and when the grace archives projects.
+   reports it as `billing.pendingChange {plan, at}`. That field is planned, not yet contracted:
+   it comes with backend PR #108, and `openapi.yaml` mirrors the backend's contract once that
+   merges. The app announces it on the account and projects pages with the numbers. Mails
+   (en/de, backend PR #111) go out when the change is scheduled, 7 days before it takes effect,
+   and when the grace archives projects.
 3. **The owner chooses in advance which projects stay writable** (`keepOnDowngrade` on the
-   project pointer). `GraceLifecycle` takes the chosen projects first, then the most recently
-   changed ones; a chosen read-only project wins a slot over an unchosen writable one. The
-   grace swap writes the same choice (`readOnly: false` sets it, `readOnly: true` clears it), so
-   the later intent wins, and the two are never sent in one request (backend PR #111).
+   project pointer; planned like `pendingChange`, with backend PR #111). `GraceLifecycle` takes
+   the chosen projects first, then the most recently changed ones; a chosen read-only project
+   wins a slot over an unchosen writable one. The grace swap writes the same choice
+   (`readOnly: false` sets it, `readOnly: true` clears it), so the later intent wins, and the two
+   are never sent in one request.
 4. **Home → Free means "keep one project on this device".**
    - The owner keeps one server project: it is downloaded and detached into an editable local
      project (the #290 detach). The server project is untouched and goes through the grace
