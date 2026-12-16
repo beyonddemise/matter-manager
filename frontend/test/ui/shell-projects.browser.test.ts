@@ -16,7 +16,7 @@ import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, fixtureCleanup, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
-import type { CachedProfile, LocalProjectEntry } from '../../src/data/index.js'
+import type { CachedProfile, LocalCache, LocalProjectEntry } from '../../src/data/index.js'
 import { PROJECT_DOCUMENT_ID } from '../../src/domain/documents/project.js'
 import type { Plan } from '../../src/domain/plan.js'
 import type { AppShell, StartupGate } from '../../src/ui/app-shell.js'
@@ -1271,14 +1271,29 @@ describe('a project the server deleted for good (#290)', () => {
     localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
     const base = isolatedProjectStore()
     let hold: Promise<void> | undefined
+    // Barriers rather than waits: the held read has captured its list (it reads the profile
+    // after), and the newer list is stored (the controller takes it up in the same task).
+    let held: () => void = () => {}
+    const readIsHeld = new Promise<void>((resolve) => {
+      held = resolve
+    })
+    let stored: () => void = () => {}
+    const newerListStored = new Promise<void>((resolve) => {
+      stored = resolve
+    })
     const store: LocalProjectDependencies = {
       ...base,
       cache: () => ({
         ...base.cache(),
         readProfile: async () => {
           const cached = await base.cache().readProfile()
+          if (hold !== undefined) held()
           await hold
           return cached
+        },
+        writeProjects: async (...args: Parameters<LocalCache['writeProjects']>) => {
+          await base.cache().writeProjects(...args)
+          if (args[0].length > 0) stored()
         },
       }),
     }
@@ -1292,6 +1307,9 @@ describe('a project the server deleted for good (#290)', () => {
       list: async () => listed,
     })
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    // Drain the startup reads: each chains behind the last, so once this is done, the next
+    // read to reach the profile is the one the action's end queues.
+    await projectsView(element)?.refresh?.()
 
     // The action ends; the read it queues starts with that older list, and is held.
     let release: () => void = () => {}
@@ -1300,13 +1318,15 @@ describe('a project the server deleted for good (#290)', () => {
     })
     listed = [project()]
     end()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await readIsHeld
     // A newer list naming the project lands while that read is held.
-    void projectsView(element)?.refresh?.()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    const later = projectsView(element)?.refresh?.()
+    await newerListStored
+    await new Promise((resolve) => setTimeout(resolve, 0))
     release()
     hold = undefined
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    // The page's refresh reads behind the held one: once it is done, so is the detach.
+    await later
 
     const entries = await base.cache().readLocalProjects()
     expect(entries.map((candidate) => candidate.dbName)).toEqual(['project_p1'])
@@ -3034,10 +3054,12 @@ describe('upgrading', () => {
     const status = dialog.querySelector('[data-waitlist-status]') as HTMLElement
 
     ;(dialog.querySelector('[data-leave-waitlist]') as HTMLElement).click()
-    await waitUntil(() => dialog.querySelector('[data-waiting]') === null, 'never left')
-    // The words can land a render after the waiting state goes (a CI flake on #410).
+    // Wait on the outcome, not the request marker. Any read already queued picks up the cached
+    // profile and drops `[data-waiting]` before the leave's own refresh settles and the words are
+    // set, so the words can land a render later (CI flakes on #410 and #425).
     await waitUntil(() => text(status) === 'You left the waitlist.', 'never said it left')
 
+    expect(dialog.querySelector('[data-waiting]')).toBeNull()
     expect(dialog.querySelector('[data-waitlist-status]')).toBe(status)
     // Said once: the shell's region speaks only when the dialog goes away.
     expect(text(element.querySelector('[data-status-announcement]'))).toBe('')
