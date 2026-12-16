@@ -22,6 +22,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { openGate } from './support/startup-gate.js'
 
 mintDeviceKeyUpFront()
 
@@ -33,7 +34,11 @@ const views = () => rawDatabase(currentProjectDatabaseName())
 
 async function shell(reloadPage = () => {}): Promise<HTMLElement> {
   return fixture<HTMLElement>(
-    html`<app-shell .projectStore=${isolatedProjectStore()} .reloadPage=${reloadPage}></app-shell>`,
+    html`<app-shell
+      .gate=${openGate()}
+      .projectStore=${isolatedProjectStore()}
+      .reloadPage=${reloadPage}
+    ></app-shell>`,
   )
 }
 

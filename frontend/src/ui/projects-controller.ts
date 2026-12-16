@@ -161,7 +161,9 @@ export class ProjectsController implements ReactiveController {
     this.stopListeningForIdle = onProjectActionsIdle(() => void this.refresh(false))
     // The index, the remembered list and the cached plan, and the first-run catalogue adopted:
     // none of it waits for the session, so the page is right offline from the first render.
-    void this.refresh(false)
+    // A store that cannot open (IndexedDB unusable) leaves the page with no projects, like any
+    // failed read; it must not surface as an unhandled rejection.
+    void this.refresh(false).catch(() => undefined)
   }
 
   hostDisconnected(): void {

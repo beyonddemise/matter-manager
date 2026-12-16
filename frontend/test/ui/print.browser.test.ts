@@ -26,6 +26,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { openGate } from './support/startup-gate.js'
 
 // See `mintDeviceKeyUpFront`: the cold device keygen must not land in a `waitUntil` budget.
 mintDeviceKeyUpFront()
@@ -193,7 +194,7 @@ describe('printing the shell', () => {
   it('leaves out the navigation and the header', async () => {
     await customElements.whenDefined('wa-page')
     const shell = await fixture(
-      html`<app-shell .projectStore=${isolatedProjectStore()}></app-shell>`,
+      html`<app-shell .gate=${openGate()} .projectStore=${isolatedProjectStore()}></app-shell>`,
     )
 
     expect(hidden(shell.querySelector('[slot="navigation"]'))).toBe(true)
@@ -216,7 +217,7 @@ describe('printing the shell', () => {
     // bug, which is a scrolling-container problem rather than a clipping one.
     await customElements.whenDefined('wa-page')
     const shell = await fixture(
-      html`<app-shell .projectStore=${isolatedProjectStore()}></app-shell>`,
+      html`<app-shell .gate=${openGate()} .projectStore=${isolatedProjectStore()}></app-shell>`,
     )
     const page = shell.querySelector('wa-page') as Element
 

@@ -1707,6 +1707,54 @@
   <source>This was changed somewhere else while you saved. Everything you entered is still here — save again.</source>
   <target>Das wurde anderswo geändert, während Sie gespeichert haben. Alles, was Sie eingegeben haben, ist noch da – speichern Sie erneut.</target>
 </trans-unit>
+<trans-unit id="sd4402771cee07537">
+  <source>The server still cannot be reached.</source>
+  <target>Der Server ist weiterhin nicht erreichbar.</target>
+</trans-unit>
+<trans-unit id="s3902c98c2b936f4c">
+  <source>Sign-in is still busy. Please try again in a moment.</source>
+  <target>Die Anmeldung ist weiterhin ausgelastet. Bitte versuchen Sie es gleich noch einmal.</target>
+</trans-unit>
+<trans-unit id="s4e0c238847b89610">
+  <source>Sign in to keep your projects with your account.</source>
+  <target>Melden Sie sich an, um Ihre Projekte in Ihrem Konto zu sichern.</target>
+</trans-unit>
+<trans-unit id="s9216e1c994355813">
+  <source>Sign-in pending</source>
+  <target>Anmeldung ausstehend</target>
+</trans-unit>
+<trans-unit id="scd1dd6ff53d0d01a">
+  <source>Try again</source>
+  <target>Erneut versuchen</target>
+</trans-unit>
+<trans-unit id="sf24a21839fe24934">
+  <source>Checking sign-in…</source>
+  <target>Anmeldung wird geprüft …</target>
+</trans-unit>
+<trans-unit id="s6dd78a390f7046ee">
+  <source>Sign in to Matter Manager</source>
+  <target>Bei Matter Manager anmelden</target>
+</trans-unit>
+<trans-unit id="sf54f1580da4a0cee">
+  <source>Sign-in is busy. Please try again in a moment.</source>
+  <target>Die Anmeldung ist gerade ausgelastet. Bitte versuchen Sie es gleich noch einmal.</target>
+</trans-unit>
+<trans-unit id="sb99b2a34a90e0753">
+  <source>Your devices are kept with your account and stay on this device for use offline.</source>
+  <target>Ihre Geräte werden in Ihrem Konto gespeichert und bleiben für die Offline-Nutzung auf diesem Gerät.</target>
+</trans-unit>
+<trans-unit id="sf9cd491d8a947311">
+  <source>Sign in once while online to start</source>
+  <target>Melden Sie sich zum Start einmal online an</target>
+</trans-unit>
+<trans-unit id="sd2d74a4e6dad8e4b">
+  <source>Matter Manager could not reach its server. After the first sign-in it works offline on this device; until then it needs a connection.</source>
+  <target>Matter Manager konnte seinen Server nicht erreichen. Nach der ersten Anmeldung funktioniert es auf diesem Gerät offline; bis dahin braucht es eine Verbindung.</target>
+</trans-unit>
+<trans-unit id="sc41d4d6a0b58a445">
+  <source>Sign-in isn't available on this server right now (error <x id="0" equiv-text="${status}"/>).</source>
+  <target>Die Anmeldung ist auf diesem Server derzeit nicht verfügbar (Fehler <x id="0" equiv-text="${status}"/>).</target>
+</trans-unit>
 <trans-unit id="s23e1f4ae62cdc3b8">
   <source>Upgrade to unlock</source>
   <target>Zum Freischalten upgraden</target>

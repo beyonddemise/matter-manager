@@ -59,6 +59,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { openGate } from './support/startup-gate.js'
 
 /**
  * Phase C, task 8: the shell lands on the projects page and hands it everything it needs, and
@@ -268,7 +269,7 @@ async function mount(options: Options = {}) {
       .redirect=${options.redirect ?? (() => {})}
       .checkoutRereads=${[0, 0, 0]}
       .backfill=${backfill}
-      .projectStore=${store}
+      .gate=${openGate()} .projectStore=${store}
       .signOutPushTimeoutMs=${options.signOutPushTimeoutMs}
     ></app-shell>
   `)) as AppShell
@@ -459,7 +460,7 @@ describe('a project the server refuses', () => {
           report = onState
           return sync.manager
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
@@ -501,7 +502,7 @@ describe('a project the server refuses', () => {
             },
           }
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
@@ -1265,7 +1266,7 @@ describe('the status bar', () => {
           report = onState
           return recordingSync().manager
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     if (options.session !== 'signed-out') {

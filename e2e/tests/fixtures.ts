@@ -13,6 +13,16 @@ import { test as base } from '@playwright/test'
  */
 export const test = base.extend({
   context: async ({ context }, use) => {
+    // Startup asks `/auth/methods` whether the API is there (ADR 0024). A 404 is a deployment
+    // with no sign-in method, which opens on local data as before accounts: the flows below are
+    // about devices, not sign-in. Seeding a signed-in session for them is #390's fixture.
+    await context.route('**/auth/methods', (route) =>
+      route.fulfill({
+        status: 404,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({ title: 'Not found', status: 404 }),
+      }),
+    )
     await context.route('**/auth/token', (route) =>
       route.fulfill({
         status: 401,
