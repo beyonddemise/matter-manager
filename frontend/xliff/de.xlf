@@ -1723,6 +1723,14 @@
   <source>This was changed somewhere else while you saved. Everything you entered is still here — save again.</source>
   <target>Das wurde anderswo geändert, während Sie gespeichert haben. Alles, was Sie eingegeben haben, ist noch da – speichern Sie erneut.</target>
 </trans-unit>
+<trans-unit id="s7c8cffac23823437">
+  <source>Not looked up yet</source>
+  <target>Noch nicht nachgeschlagen</target>
+</trans-unit>
+<trans-unit id="sf1d1e2b2444bad18">
+  <source>Not in the CSA ledger</source>
+  <target>Nicht im CSA-Verzeichnis</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

@@ -1268,3 +1268,212 @@ describe('drafts in the list (#358)', () => {
     expect(lines).toContain('Ceiling light')
   })
 })
+
+describe('each device as a card (#393)', () => {
+  /** The card for one device: the list item's `wa-card`. */
+  const card = (element: DeviceListView, id: string) =>
+    element.querySelector(`[data-device-id="${id}"] wa-card`) as HTMLElement
+
+  /** What the card says about the catalogue, as one line of text. */
+  const catalogue = (element: DeviceListView, id: string) =>
+    card(element, id).querySelector('[data-catalog]')?.textContent?.replace(/\s+/g, ' ').trim()
+
+  it('renders each device as a card in a grid, still grouped by room', async () => {
+    await seed()
+    const element = await list()
+
+    const kitchen = element.querySelector('[data-room="Ground Floor/Kitchen"]') as HTMLElement
+    const grid = kitchen.querySelector('ul') as HTMLElement
+    expect(grid.classList.contains('wa-grid')).toBe(true)
+    expect(grid.querySelectorAll(':scope > li > wa-card')).toHaveLength(2)
+  })
+
+  it('names the device in a heading whose link opens it, apart from the checkbox', async () => {
+    await seed()
+    const element = await list()
+
+    const heading = card(element, 'device:ceiling').querySelector('h3') as HTMLElement
+    const link = heading.querySelector('a') as HTMLAnchorElement
+    expect(link.textContent?.trim()).toBe('Ceiling light')
+    expect(link.getAttribute('href')).toBe('#/devices/ceiling')
+    // One target per action: the card is not a giant link, so ticking does not navigate.
+    expect(link.querySelector('[data-select]')).toBeNull()
+    expect(card(element, 'device:ceiling').closest('a')).toBeNull()
+  })
+
+  it('shows the manufacturer and the product from the catalogue', async () => {
+    await database.repositories.devices.save(
+      device('device:bulb', 'Bulb', 'Hall', {
+        vendorName: 'IKEA of Sweden',
+        vendorPreferredName: 'IKEA',
+        productName: 'TRADFRI bulb',
+        catalogSource: 'found',
+        catalogCheckedAt: '2026-12-01T09:00:00.000Z',
+      }),
+    )
+    const element = await list()
+
+    // The preferred name, which is what people call the company.
+    expect(catalogue(element, 'device:bulb')).toBe('IKEA · TRADFRI bulb')
+  })
+
+  it('says when the catalogue has not been asked yet', async () => {
+    await database.repositories.devices.save(device('device:new', 'New', 'Hall'))
+    const element = await list()
+
+    expect(catalogue(element, 'device:new')).toBe('Not looked up yet')
+  })
+
+  it('says when the CSA ledger does not know the product', async () => {
+    await database.repositories.devices.save(
+      device('device:missing', 'Missing', 'Hall', {
+        catalogSource: 'missing',
+        catalogCheckedAt: '2026-12-01T09:00:00.000Z',
+      }),
+    )
+    await database.repositories.devices.save(
+      device('device:unusable', 'Unusable', 'Hall', {
+        catalogSource: 'unusable',
+        catalogCheckedAt: '2026-12-01T09:00:00.000Z',
+      }),
+    )
+    const element = await list()
+
+    expect(catalogue(element, 'device:missing')).toBe('Not in the CSA ledger')
+    expect(catalogue(element, 'device:unusable')).toBe('Not in the CSA ledger')
+  })
+
+  it('names a test vendor in the interface language', async () => {
+    await database.repositories.devices.save(
+      device('device:test', 'Prototype', 'Lab', {
+        vendorName: TEST_VENDOR_NAME,
+        catalogSource: 'test-vendor',
+        catalogCheckedAt: '2026-12-01T09:00:00.000Z',
+      }),
+    )
+    const element = await list()
+    expect(catalogue(element, 'device:test')).toBe('Test vendor')
+
+    await activateLocale('de')
+    await element.updateComplete
+    try {
+      expect(catalogue(element, 'device:test')).toBe('Testhersteller')
+    } finally {
+      await activateLocale('en')
+    }
+  })
+
+  it('shows the spot', async () => {
+    await database.repositories.devices.save(
+      device('device:spot', 'Spot', 'Hall', { spot: 'ceiling, north end' }),
+    )
+    const element = await list()
+
+    expect(card(element, 'device:spot').querySelector('[data-spot]')?.textContent?.trim()).toBe(
+      'ceiling, north end',
+    )
+  })
+
+  it('shows how the device pairs, as tags', async () => {
+    await database.repositories.devices.save(
+      device('device:qr', 'From a QR', 'Hall', {
+        payload: 'MT:Y.K9042C00KA0648G00',
+        discovery: { softAp: false, ble: true, onNetwork: true },
+        commissioningFlow: 'custom',
+      }),
+    )
+    const element = await list()
+
+    const pairing = card(element, 'device:qr').querySelector('[data-pairing]') as HTMLElement
+    expect(
+      [...pairing.querySelectorAll('[data-discovery], [data-flow]')].map(
+        (tag) => tag.getAttribute('data-discovery') ?? tag.getAttribute('data-flow'),
+      ),
+    ).toEqual(['ble', 'on-network', 'custom'])
+  })
+
+  it('gives a device filed from a manual code no pairing tags at all', async () => {
+    // An 11-digit code carries neither the flow nor the transports, and an "unknown" tag on
+    // every such card would be clutter that says nothing.
+    await database.repositories.devices.save(device('device:manual', 'Manual', 'Hall'))
+    const element = await list()
+
+    expect(card(element, 'device:manual').querySelector('[data-pairing]')).toBeNull()
+  })
+
+  it('never puts a pairing code anywhere in the list', async () => {
+    // A screenshot of the list must not capture every code in the house (decided 2026-12-16).
+    const payload = 'MT:Y.K9042C00KA0648G00'
+    await database.repositories.devices.save(
+      device('device:qr', 'From a QR', 'Hall', {
+        payload,
+        manualCode: '34970112332',
+        discovery: { softAp: false, ble: true, onNetwork: false },
+      }),
+    )
+    const element = await list()
+
+    const markup = element.innerHTML
+    expect(markup).not.toContain(payload)
+    expect(markup).not.toContain('34970112332')
+    // Nor grouped the way the device page and the labels print it.
+    expect(markup.replace(/[\s-]/g, '')).not.toContain('34970112332')
+  })
+
+  it('renders catalogue text as text, never as markup', async () => {
+    await database.repositories.devices.save(
+      device('device:hostile', 'Hostile', 'Hall', {
+        vendorName: '<img src=x data-injected>',
+        productName: '<b data-injected>bold</b>',
+        catalogSource: 'found',
+        catalogCheckedAt: '2026-12-01T09:00:00.000Z',
+      }),
+    )
+    const element = await list()
+
+    expect(element.querySelector('[data-injected]')).toBeNull()
+    expect(catalogue(element, 'device:hostile')).toBe(
+      '<img src=x data-injected> · <b data-injected>bold</b>',
+    )
+  })
+
+  it('keeps a draft card marked, with its Finish action', async () => {
+    await database.repositories.devices.save({
+      _id: 'device:draft',
+      type: 'device',
+      status: 'draft',
+      name: 'Fan',
+      room: 'Hall',
+      addedAt: '2026-11-24T09:00:00.000Z',
+      disabled: false,
+      remarks: [],
+    } as Unsaved<StoredDevice>)
+    const element = await list()
+
+    const draftCard = card(element, 'device:draft')
+    expect(draftCard.querySelector('[data-draft-marker]')).not.toBeNull()
+    expect(draftCard.querySelector('[data-finish]')).not.toBeNull()
+  })
+
+  it('keeps a disabled card marked as disabled', async () => {
+    await seed()
+    const element = await list()
+    await showDisabled(element)
+
+    const disabledCard = card(element, 'device:old')
+    expect(disabledCard.querySelector('[data-disabled-tag]')?.textContent?.trim()).toBe('Disabled')
+    expect(card(element, 'device:mirror').querySelector('[data-disabled-tag]')).toBeNull()
+  })
+
+  it('names each selection checkbox after its device, for a screen reader', async () => {
+    // The name was once a `label` attribute, which `wa-checkbox` does not have: its label is
+    // its content, so the box was announced as an unnamed checkbox.
+    await seed()
+    const element = await list()
+
+    const named = page
+      .elementLocator(card(element, 'device:ceiling'))
+      .getByRole('checkbox', { name: 'Select Ceiling light' })
+    await expect.element(named).toBeInTheDocument()
+  })
+})

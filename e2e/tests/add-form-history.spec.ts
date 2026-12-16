@@ -88,7 +88,7 @@ test('Back after saving goes to where the form was opened from, not into it', as
   // The list, not Review, which shows the same name: saving has left the form only once the
   // address is the list's.
   await expect(page).toHaveURL(/#\/devices$/)
-  await expect(page.locator('device-list-view').getByText('Hall light')).toBeVisible()
+  await expect(page.locator('device-list-view').getByRole('link', { name: 'Hall light', exact: true })).toBeVisible()
 
   await page.goBack()
 
