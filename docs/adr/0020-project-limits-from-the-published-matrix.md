@@ -56,8 +56,10 @@ for the limit lazily and only after sync.
   effect at an unpredictable time.
 - Lowering a limit never takes projects from anyone. A plan switch can leave an account over its new
   limit. *Updated 2026-12-16:* the surplus projects then go through the read-only grace (#211, #284):
-  read-only for 30 days, then archived, then deleted 90 days later. When and how a downgrade happens,
-  and how the owner keeps what matters, is [ADR 0025](0025-plan-downgrades.md).
+  read-only for 30 days, then archived, then deleted 90 days later. Which projects stay writable is
+  decided in order: first the ones the owner chose in advance (`keepOnDowngrade`), then the most
+  recently changed. When and how a downgrade happens, and how the owner keeps what matters, is
+  [ADR 0025](0025-plan-downgrades.md).
 - The matrix's `projectLimit` key must be in place before a backend that reads it is deployed. Without
   it, every account without a recorded limit gets 503 on `GET /profile`.
 - New plan *levels* still need a release. The tier is a Java enum carried into JWT roles, the CouchDB

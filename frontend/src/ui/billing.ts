@@ -77,9 +77,10 @@ export interface Billing {
   readonly cancelAtPeriodEnd: boolean
   /**
    * A plan change Stripe has scheduled (#397, backend #98): `{ plan, at }`, `at` an ISO-8601
-   * instant; absent when nothing is scheduled, and `null` is read the same way.
-   * TODO(backend PR #108): the contract mirror lands in openapi.yaml after #108 merges. Left unchecked here, so a malformed one
-   * never costs the rest of the subscription: read it through {@link pendingChangeOf}.
+   * instant; absent when nothing is scheduled, and `null` is read the same way. Left unchecked
+   * here, so a malformed one never costs the rest of the subscription: read it through
+   * {@link pendingChangeOf}. Absent from today's backend, so nothing is announced until it ships.
+   * TODO(backend PR #108): the contract mirror lands in openapi.yaml after #108 merges.
    */
   readonly pendingChange?: unknown
 }

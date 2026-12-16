@@ -455,8 +455,10 @@ describe('reading the read-only grace lifecycle (#211, #284)', () => {
 
   it('reads the owner’s choice to keep a project writable after a downgrade (#397)', async () => {
     expect(await listed({ keepOnDowngrade: true })).toMatchObject({ keepOnDowngrade: true })
-    // Anything but exactly `true` is no choice: the server's default applies.
-    for (const value of [false, 'yes', 1, null]) {
+    expect(await listed({ keepOnDowngrade: false })).toMatchObject({ keepOnDowngrade: false })
+    // Anything but a boolean, or nothing (a backend older than PR #111), stays absent: the page
+    // then knows the choice cannot be saved.
+    for (const value of [undefined, 'yes', 1, null]) {
       const project = await listed({ keepOnDowngrade: value } as never)
       expect(project !== undefined && 'keepOnDowngrade' in project).toBe(false)
     }

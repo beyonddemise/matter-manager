@@ -1761,8 +1761,8 @@ describe('a plan change ahead (#397)', () => {
     reportedLimit: -1,
     server: [
       project({ projectId: 'p1', dbName: 'project_p1', name: 'Alpha', keepOnDowngrade: true }),
-      project({ projectId: 'p2', dbName: 'project_p2', name: 'Beta' }),
-      project({ projectId: 'p3', dbName: 'project_p3', name: 'Gamma' }),
+      project({ projectId: 'p2', dbName: 'project_p2', name: 'Beta', keepOnDowngrade: false }),
+      project({ projectId: 'p3', dbName: 'project_p3', name: 'Gamma', keepOnDowngrade: false }),
     ],
     pendingChange: {
       plan: 'home',
@@ -1846,6 +1846,31 @@ describe('a plan change ahead (#397)', () => {
 
     const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]'))
     expect(said).toContain('stays as it is until your plan changes')
+  })
+
+  it('says why when the server refuses the choice (403 not-the-owner)', async () => {
+    updateFails = new ProjectUpdateError('not-the-owner')
+    const view = await page(ahead(2))
+
+    await choose(view, 'project_p2', 'chooseWritable')
+    await settled(view)
+    expect(text(find(view, '[data-error]'))).toContain('Only the owner can choose this')
+    expect(recorded.refreshed).toBe(1)
+  })
+
+  it('against a backend without keepOnDowngrade, announces the change but offers no choice', async () => {
+    // The frontend deploys before backend PR #111: an older list carries no field at all.
+    const view = await page({
+      ...ahead(2),
+      server: [
+        project({ projectId: 'p1', dbName: 'project_p1', name: 'Alpha' }),
+        project({ projectId: 'p2', dbName: 'project_p2', name: 'Beta' }),
+      ],
+    })
+    expect(view.querySelector('[data-plan-change]')).not.toBeNull()
+    expect(item(view, 'project_p1', 'chooseWritable')).toBeNull()
+    expect(item(view, 'project_p2', 'unchooseWritable')).toBeNull()
+    expect(view.querySelector('[data-keep-writable]')).toBeNull()
   })
 
   it('says nothing while no change is scheduled', async () => {
