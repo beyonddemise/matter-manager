@@ -4,6 +4,7 @@ import {
   expect,
   goOffline,
   json,
+  openSignedIn,
   problem,
   recordDevice,
   refreshToken,
@@ -110,5 +111,39 @@ test.describe('a browser that knows its user', () => {
     await page.goto('/#/devices')
     await page.reload()
     await expect(page.getByRole('link', { name: 'Hall sensor', exact: true })).toBeVisible()
+  })
+})
+
+test.describe('a signed-in Free account', () => {
+  test('sees the slots Home would add, locked, once its project has a name (#388)', async ({
+    page,
+    context,
+  }) => {
+    // `GET /plans` as since backend #101: the columns, and each plan's enforced limits beside
+    // them. Free keeps one project; Home would give three, so two slots show locked.
+    await context.route('**/api/plans', (route) =>
+      route.fulfill(
+        json({
+          free: { Projects: 1 },
+          home: { Projects: 3 },
+          pro: { Projects: 'Unlimited' },
+          limits: {
+            free: { projects: 1, members: 0 },
+            home: { projects: 3, members: 5 },
+            pro: { projects: null, members: null },
+          },
+        }),
+      ),
+    )
+    await openSignedIn(page)
+    await page.locator('[data-name-project] [data-field="name"] input').fill('Musterstraße 12')
+    await page.locator('[data-name-project] [data-save]').click()
+
+    await expect(page.locator('[data-slot-locked]')).toHaveCount(2)
+    // An action, not a disabled control: it can take focus and offers the upgrade.
+    const unlock = page.locator('[data-unlock]').first()
+    await expect(unlock).toBeEnabled()
+    await unlock.click()
+    await expect(page.locator('[data-upgrade-dialog]')).toHaveAttribute('open', '')
   })
 })
