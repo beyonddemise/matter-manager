@@ -1,6 +1,6 @@
 # Device list: cards with catalogue details, and a filter popover
 
-Status: planned 2026-12-16. Issues: listed at the end.
+Status: planned 2026-12-16; built in #405 and #413. Issues: listed at the end.
 
 ## Goal
 
@@ -17,7 +17,7 @@ The device list shows a name, and at most a spot and a draft or disabled marker.
 - **Exports follow the visible list:** `selectForExport(this.groups(), …)`. Anything filtered out isn't exported.
 - Device fields (`domain/documents/types.ts`):
   - **catalogue** (present only after the online ledger lookup): `vendorName`, `vendorPreferredName` (shown by `manufacturerName()`), `productName`, `partNumber`, `catalogSource` (`found | missing | test-vendor | unusable`);
-  - **pairing method:** `commissioningFlow` (standard when absent, `userActionRequired`, `custom`) and `discovery {softAp, ble, onNetwork}`. Both are absent when the device was filed from an 11-digit manual code.
+  - **pairing method:** `commissioningFlow` (`standard`, `userActionRequired`, `custom`) and `discovery {softAp, ble, onNetwork}`. Both are absent when the device was filed from an 11-digit manual code. An absent flow means the method is unknown, not standard, so it gets no tag.
 - Drafts may lack a name or room. A locked project omits the codes.
 - There's no `wa-popover` in the app yet, but it ships with Web Awesome Pro. `wa-card`, `wa-tag`, `wa-dropdown` and `wa-dialog` are already used.
 
@@ -41,7 +41,7 @@ The device list shows a name, and at most a spot and a draft or disabled marker.
 - The existing markers stay: draft (with its "finish" action when editable), Disabled, and the selection checkbox.
 - **Missing catalogue data is stated, not hidden:**
   - not looked up yet shows "Not looked up yet";
-  - `missing` / `unusable` shows "Not in the CSA ledger";
+  - `missing` / `unusable` shows "Not in the CSA ledger". That label is only true for `missing`: `unusable` means the API rejected the stored code (400 or 422), so its wording is #427;
   - `test-vendor` shows the existing "Test vendor" term.
 - A manual-code device has no pairing method, so no tags appear (and no "unknown" placeholder clutter).
 - Density matters: installers have many devices. A card is at most about three short lines plus tags, with no images. Phone width is the main case (WCAG 2.2 AA: reflow at 320 CSS px, 24×24 targets, visible focus).
@@ -57,7 +57,7 @@ The device list shows a name, and at most a spot and a draft or disabled marker.
 - Values come from the project's devices, not a fixed list, and only values with at least one device are offered.
 - **Active filters show as removable `wa-tag`s** under the search box, like today's room tag, with a "Clear all" control. The list says how many devices are shown out of how many.
 - **Domain first:** `browseDevices` gains a `facets` option, and a `facetCounts(devices, options)` function computes the offered values and their counts. Both are pure and unit-tested in `test/domain/documents/browse.test.ts`.
-- **Address:** `#/devices?room=…&maker=…&product=…&pairing=…` (multiple values repeated). Parsing and serialising extend `views/room-filter.ts`. Unknown values are ignored, not errors.
+- **Address:** `#/devices?room=…&maker=…&product=…&pairing=…` (multiple values repeated). Parsing and serialising extend `views/room-filter.ts`. Unknown values are ignored, not errors. "Show disabled devices" is not in the address as built, so a reload can change the list and the export; #428 adds it.
 - **Phone:** the popover is anchored to the button and must fit at 320 px; if it can't, it opens full-width. Keyboard: Escape closes it and focus returns to the button.
 
 ## Out of scope
@@ -75,5 +75,7 @@ The device list shows a name, and at most a spot and a draft or disabled marker.
 
 ## Issues
 
-- [ ] #393 Cards showing manufacturer, product and pairing method
-- [ ] #394 Filter popover by manufacturer, product and pairing method (domain part can start in parallel with #393)
+- [x] #393 Cards showing manufacturer, product and pairing method
+- [x] #394 Filter popover by manufacturer, product and pairing method (domain part can start in parallel with #393)
+- [ ] #427 A truthful label for `unusable` lookups
+- [ ] #428 "Show disabled devices" in the address
