@@ -739,6 +739,20 @@ describe('the third security review of #367', () => {
     ).toBe('use-cycle')
   })
 
+  it('N3. counts a marker through a long <use> chain without overflowing the stack (#404 review)', () => {
+    // 20,000 links, each a use of the one before: within every size limit, and one call deep
+    // per link for a counter that recursed.
+    let chain = '<path id="u0" d="M0 0 h1"/>'
+    for (let i = 1; i <= 20_000; i += 1) chain += `<use id="u${i}" href="#u${i - 1}"/>`
+    const text = plan(
+      `<marker id="m"><circle r="1"/></marker><defs>${chain}</defs><g marker-mid="url(#m)"><use href="#u20000"/></g>`,
+    )
+    // Refused, as the review asked, rather than thrown: every link in <defs> counts its whole
+    // chain, which is over the budget long before twenty thousand.
+    expect(() => sanitise(text)).not.toThrow()
+    expect(problemOf(text)).toBe('too-many-instances')
+  })
+
   it('N4. weights a marker by its vertices, not only its elements (#375)', () => {
     // 2,000 vertices each painting a 50,000-vertex marker: 10^8 vertices, in two elements.
     const heavy = plan(

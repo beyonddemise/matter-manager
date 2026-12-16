@@ -807,34 +807,61 @@ const MARKABLE = 'path, line, polyline, polygon, use'
  *
  * Memoised per element and capped like the instance count, because uses multiply. A `<use>`
  * cycle counts nothing more here: {@link expandedInstances} refuses the plan for it anyway.
+ * Iterative, with an explicit stack, for the reason that walk is: a chain of twenty thousand
+ * uses passes every size limit and would overflow a recursive count before the budget is
+ * checked, failing the import with a `RangeError` instead of a refusal (#404 review).
  */
 function vertexCounter(
   targets: ReadonlyMap<Element, readonly Element[]>,
 ): (element: Element) => number {
   const cap = PLAN_MAX_INSTANCES + 1
   const counted = new Map<Element, number>()
-  const inProgress = new Set<Element>()
-  const count = (element: Element): number => {
-    const known = counted.get(element)
-    if (known !== undefined) return known
-    if (inProgress.has(element)) return 0
-    inProgress.add(element)
-    let total = 0
+
+  /** The vertices of an element's own shapes, and the `<use>` targets inside it. */
+  const ownPart = (element: Element): { own: number; reached: Element[] } => {
+    let own = 0
+    const reached: Element[] = []
     for (const shape of [element, ...element.querySelectorAll(MARKABLE)]) {
       const name = shape.localName
-      if (name === 'line') total += 2
+      if (name === 'line') own += 2
       else if (name === 'path' || name === 'polyline' || name === 'polygon') {
         const text = shape.getAttribute(name === 'path' ? 'd' : 'points') ?? ''
-        total += (text.match(/\d+|[a-z]/gi)?.length ?? 0) + 1
-      } else if (name === 'use')
-        for (const target of targets.get(shape) ?? []) total += count(target)
-      total = Math.min(cap, total)
+        own += (text.match(/\d+|[a-z]/gi)?.length ?? 0) + 1
+      } else if (name === 'use') reached.push(...(targets.get(shape) ?? []))
+      own = Math.min(cap, own)
     }
-    inProgress.delete(element)
-    counted.set(element, total)
-    return total
+    return { own, reached }
   }
-  return count
+
+  return (root: Element): number => {
+    type Frame = { element: Element; own: number; reached: Element[] | undefined }
+    const onPath = new Set<Element>()
+    const stack: Frame[] = [{ element: root, own: 0, reached: undefined }]
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1] as Frame
+      if (frame.reached === undefined) {
+        if (counted.has(frame.element)) {
+          stack.pop()
+          continue
+        }
+        const { own, reached } = ownPart(frame.element)
+        frame.own = own
+        frame.reached = reached
+        onPath.add(frame.element)
+        // A target already on the path is a cycle: it is not entered, and adds nothing below.
+        for (const next of reached)
+          if (!counted.has(next) && !onPath.has(next))
+            stack.push({ element: next, own: 0, reached: undefined })
+        continue
+      }
+      stack.pop()
+      onPath.delete(frame.element)
+      let total = frame.own
+      for (const next of frame.reached) total = Math.min(cap, total + (counted.get(next) ?? 0))
+      counted.set(frame.element, total)
+    }
+    return counted.get(root) ?? 0
+  }
 }
 
 /**
