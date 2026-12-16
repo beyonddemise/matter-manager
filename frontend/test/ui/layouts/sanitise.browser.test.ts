@@ -656,14 +656,18 @@ describe('the third security review of #367', () => {
   /** A path of `n` vertices, three bytes each. */
   const path = (n: number) => `M0 0${' h1'.repeat(n)}`
 
-  /** `levels` markers, each a 300-vertex path whose marker-mid is the level below. */
+  /**
+   * `levels` markers, each a 100-vertex path whose marker-mid is the level below: 100^levels
+   * paints if the nesting survived. 100 rather than 300 since #375 weights a marker by its
+   * vertices: one level of 300 on 300 is over the budget, so it would be refused, not defused.
+   */
   const markerBomb = (levels: number) => {
     let defs = ''
     for (let i = 0; i < levels; i += 1) {
       const nested = i > 0 ? ` marker-mid="url(#m${i - 1})"` : ''
-      defs += `<marker id="m${i}" markerWidth="1" markerHeight="1"><path d="${path(300)}" stroke="black"${nested}/></marker>`
+      defs += `<marker id="m${i}" markerWidth="1" markerHeight="1"><path d="${path(100)}" stroke="black"${nested}/></marker>`
     }
-    return plan(`<defs>${defs}</defs><path d="${path(300)}" marker-mid="url(#m${levels - 1})"/>`)
+    return plan(`<defs>${defs}</defs><path d="${path(100)}" marker-mid="url(#m${levels - 1})"/>`)
   }
 
   it('N1. drops marker-* inside a <marker>, so markers cannot nest', () => {
@@ -712,6 +716,51 @@ describe('the third security review of #367', () => {
     expect(problemOf(viaUse)).toBe('too-many-instances')
   })
 
+  it('N3. counts the referenced shape when the marker is set on a <use> (#375)', () => {
+    // The copy of #p inherits the use's marker-mid, so it is painted once per vertex of #p.
+    const onUse = plan(
+      `<marker id="m"><circle r="1"/></marker><defs><path id="p" d="${path(200_000)}"/></defs><use href="#p" marker-mid="url(#m)"/>`,
+    )
+    expect(problemOf(onUse)).toBe('too-many-instances')
+    // The same through a group: the use inside it inherits the group's marker.
+    const throughGroup = plan(
+      `<marker id="m"><circle r="1"/></marker><defs><path id="p" d="${path(200_000)}"/></defs><g marker-mid="url(#m)"><use href="#p"/></g>`,
+    )
+    expect(problemOf(throughGroup)).toBe('too-many-instances')
+  })
+
+  it('N3. still refuses a <use> cycle that carries a marker, rather than counting forever', () => {
+    expect(
+      problemOf(
+        plan(
+          `<marker id="m"><circle r="1"/></marker><g id="a" marker-mid="url(#m)"><path d="M0 0 h1"/><use href="#a"/></g>`,
+        ),
+      ),
+    ).toBe('use-cycle')
+  })
+
+  it('N3. counts a marker through a long <use> chain without overflowing the stack (#404 review)', () => {
+    // 20,000 links, each a use of the one before: within every size limit, and one call deep
+    // per link for a counter that recursed.
+    let chain = '<path id="u0" d="M0 0 h1"/>'
+    for (let i = 1; i <= 20_000; i += 1) chain += `<use id="u${i}" href="#u${i - 1}"/>`
+    const text = plan(
+      `<marker id="m"><circle r="1"/></marker><defs>${chain}</defs><g marker-mid="url(#m)"><use href="#u20000"/></g>`,
+    )
+    // Refused, as the review asked, rather than thrown: every link in <defs> counts its whole
+    // chain, which is over the budget long before twenty thousand.
+    expect(() => sanitise(text)).not.toThrow()
+    expect(problemOf(text)).toBe('too-many-instances')
+  })
+
+  it('N4. weights a marker by its vertices, not only its elements (#375)', () => {
+    // 2,000 vertices each painting a 50,000-vertex marker: 10^8 vertices, in two elements.
+    const heavy = plan(
+      `<marker id="m"><path d="${path(50_000)}"/></marker><path d="${path(2_000)}" marker-mid="url(#m)"/>`,
+    )
+    expect(problemOf(heavy)).toBe('too-many-instances')
+  })
+
   it('N1. accepts the arrowheads a drawing really has', () => {
     const lines = Array.from(
       { length: 200 },
@@ -735,6 +784,22 @@ describe('the third security review of #367', () => {
     expect(svg.hasAttribute('mask')).toBe(false)
     const css = svg.querySelector('style')?.textContent ?? ''
     expect(css).not.toMatch(/drop-shadow|clip-path|mask/)
+    expect(css).toMatch(/\.wall \{[^}]*filter: blur\(1px\)/)
+  })
+
+  it('N2. treats a rule with a pseudo-class or a sibling combinator as reaching the root (#375)', () => {
+    // None of these match the root when the sanitiser asks, alone in a scratch shadow root: it
+    // is not hovered, focused or targeted, and has no siblings. Each can match it once rendered.
+    const { svg } = clean(
+      plan(
+        `<style>svg:hover { filter: drop-shadow(-250px -250px 0 lime) }
+          svg:focus-within { clip-path: inset(1px) } svg:target { mask: url(#k) }
+          svg:active { filter: url(#o) } div + svg { filter: url(#o) } div ~ svg { mask: url(#k) }
+          .wall { filter: blur(1px); fill: red }</style><mask id="k"/>`,
+      ),
+    )
+    const css = svg.querySelector('style')?.textContent ?? ''
+    expect(css).not.toMatch(/drop-shadow|clip-path|mask|url\(#o\)/)
     expect(css).toMatch(/\.wall \{[^}]*filter: blur\(1px\)/)
   })
 
