@@ -575,7 +575,8 @@ async function holdsUserContent(database: PouchDB.Database): Promise<boolean> {
  * local copy, whose projects are on the server and whose plan it would count against.
  *
  * An entry an earlier build adopted without a name — it asked for one on the projects page,
- * which no longer does (#389) — is given `name`; a named one is never renamed.
+ * which no longer does (#389) — is given `name`, and so is a nameless `project` document such a
+ * build wrote before dying short of the index entry; a named one is never renamed.
  *
  * @param name what to call it, used only when it has no name yet
  * @param options.adoptEmpty whether a catalogue without user content may be adopted (default);
@@ -606,8 +607,11 @@ export async function adoptLegacyCatalogue(
   }
   const keyState = await catalogueKeyState(database, deps)
   refreshProjectKeyState(PROJECT_DATABASE_NAME)
-  const existing = await readProjectDocument(database)
-  if (existing === undefined) await writeProjectDocument(database, name, undefined)
+  const found = await readProjectDocument(database)
+  // A blank name is no name: an earlier build wrote one, then died before the index entry.
+  const nameless = found !== undefined && found.name.trim() === '' && name !== ''
+  if (found === undefined || nameless) await writeProjectDocument(database, name, found?.client)
+  const existing = nameless ? { ...found, name } : found
   // Locked (another device's DEK only) leaves the codes as they are: there is nothing to seal
   // them with, and the repository would refuse the writes anyway.
   if (keyState.kind === 'unlocked') await encryptPlaintextDevices(database, keyState, deps.now)

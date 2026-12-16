@@ -225,7 +225,11 @@ interface Options {
    */
   readonly defaultProjectStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
   /** The default project's synchronized creation; one that records and resolves by default. */
-  readonly createSynced?: (input: ProjectsInput, request: NewProject) => Promise<void>
+  readonly createSynced?: (
+    input: ProjectsInput,
+    request: NewProject,
+    refresh: () => Promise<void>,
+  ) => Promise<void>
 }
 
 /** A `localStorage` stand-in that starts empty and remembers what it is told. */
@@ -675,6 +679,70 @@ describe('the default project, My SmartHome (#389)', () => {
       'the local default was not remembered',
     )
     expect(createSynced).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a Home default synchronized: its refresh asks the server, so it is no orphan', async () => {
+    // The promotion's own refresh, as the page's Create gets it. Read against the list from
+    // before the creation, the new server copy would match nothing in it and be detached.
+    let listed: readonly Project[] = []
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    const created = entry({
+      dbName: 'project_new',
+      name: 'My SmartHome',
+      projectId: 'new',
+      role: 'owner',
+    })
+    const { element } = await firstRun({
+      store,
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      list: async () => listed,
+      createSynced: async (_input, _request, refresh) => {
+        // What a promotion leaves, held busy as the real action is: the server-named copy
+        // indexed, the server listing it, and the action's refresh before it lets go.
+        const end = beginProjectAction()
+        try {
+          await store.cache().addLocalProject({ ...created, account: 'google|1' })
+          listed = [project({ projectId: 'new', dbName: 'project_new', name: 'My SmartHome' })]
+          await refresh()
+        } finally {
+          end()
+        }
+      },
+    })
+
+    await inputSettles(element, (i) => i.server?.length === 1, 'the new project was never listed')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toMatchObject([
+      { dbName: 'project_new', projectId: 'new' },
+    ])
+  })
+
+  it('lets a sign-out end the session only once the default being made exists', async () => {
+    // Otherwise its index entry could land after a sign-out removed this account's projects,
+    // and outlive the choice to remove them.
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const createSynced = vi.fn(() => gate)
+    const { element, signOutOf } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never started')
+
+    await waitUntil(() => element.querySelector('nav [data-sign-out]') !== null, 'not in the menu')
+    ;(element.querySelector('nav [data-sign-out]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-confirm-sign-out]') !== null, 'no dialog')
+    ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(signOutOf).not.toHaveBeenCalled()
+
+    release()
+    await waitUntil(
+      () => (signOutOf as ReturnType<typeof vi.fn>).mock.calls.length > 0,
+      'never signed out',
+    )
   })
 
   it('gives a Home account with a project on another device no second one', async () => {

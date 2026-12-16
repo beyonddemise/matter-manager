@@ -507,6 +507,22 @@ describe('adopting the legacy catalogue under the default name (#389)', () => {
     })
   })
 
+  it('names one an earlier build wrote nameless but never indexed: it crashed in between', async () => {
+    // The project document, then the index entry: a run that died between the two left the
+    // document's blank name behind, and the retry must not carry it into the index.
+    await adoptLegacyCatalogue('')
+    await localProfileCache().removeLocalProject(PROJECT_DATABASE_NAME)
+
+    await adoptLegacyCatalogue('My SmartHome')
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
+    expect(await rawDatabase(PROJECT_DATABASE_NAME).get(PROJECT_DOCUMENT_ID)).toMatchObject({
+      name: 'My SmartHome',
+    })
+  })
+
   it('leaves an empty catalogue alone when told to, for the signed-in default to replace', async () => {
     await adoptLegacyCatalogue('My SmartHome', localProjectDefaults, { adoptEmpty: false })
 

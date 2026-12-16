@@ -389,7 +389,11 @@ export class AppShell extends LitElement implements ViewHost {
   /** Where the default project (#389) is remembered as given; injected by tests. */
   declare defaultProjectStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
   /** The default project's synchronized creation; injected by tests. */
-  declare createSynced?: (input: ProjectsInput, request: NewProject) => Promise<void>
+  declare createSynced?: (
+    input: ProjectsInput,
+    request: NewProject,
+    refresh: () => Promise<void>,
+  ) => Promise<void>
   declare signIn?: () => void
   declare signOutOf?: (includeLocalCatalogue: boolean) => Promise<readonly string[]>
   /** What the browser last said about the network. See `connectivity.ts` on trusting it. */
@@ -1647,6 +1651,9 @@ export class AppShell extends LitElement implements ViewHost {
     this.tokenRefresher = undefined
 
     try {
+      // A default project being made (#389) is waited for, so it exists before what this
+      // account put here is removed, and goes with it if asked.
+      await this.projects.defaultProjectSettled()
       await (this.signOutOf ?? endSession)(this.removeLocalProjects)
       this.session = 'signed-out'
     } finally {

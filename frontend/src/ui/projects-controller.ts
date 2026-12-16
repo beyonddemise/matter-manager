@@ -87,8 +87,13 @@ export interface ProjectsHost extends ReactiveControllerHost {
   readonly signOutPushTimeoutMs?: number | undefined
   /** Where the default project (#389) is remembered as given; `localStorage` otherwise. */
   readonly defaultProjectStorage?: (() => Pick<Storage, 'getItem' | 'setItem'>) | undefined
-  /** Creates a synchronized project; the real project actions otherwise. Injected by tests. */
-  readonly createSynced?: ((input: ProjectsInput, request: NewProject) => Promise<void>) | undefined
+  /**
+   * Creates a synchronized project; the real project actions otherwise. Injected by tests, which
+   * are handed the refresh the actions would call.
+   */
+  readonly createSynced?:
+    | ((input: ProjectsInput, request: NewProject, refresh: () => Promise<void>) => Promise<void>)
+    | undefined
 }
 
 /** What signing out found before destroying anything; see {@link ProjectsController.unpushedCopies}. */
@@ -142,6 +147,13 @@ export class ProjectsController implements ReactiveController {
   private fresh: readonly Project[] | undefined
 
   /**
+   * The project-action epoch when {@link fresh} was asked for. A list asked for before an action
+   * cannot name what the action put on the server — a project just created, whose copy is now
+   * indexed — so it proves no copy an orphan once an action has run since ({@link detachOrphans}).
+   */
+  private freshEpoch = -1
+
+  /**
    * Copies whose detach failed under the current fresh list ({@link detachOrphans}). Skipped
    * until that list is replaced or dropped — a detach ends like any action, and the idle refresh
    * that follows re-reads the index, where a failed orphan still sits: retrying it there would
@@ -149,8 +161,11 @@ export class ProjectsController implements ReactiveController {
    */
   private readonly detachFailed = new Set<string>()
 
-  /** Whether the default project (#389) is being made, so a re-read does not make a second. */
-  private makingDefault = false
+  /**
+   * The default project (#389) being made, if one is: a re-read does not start a second, and a
+   * sign-out waits for it ({@link defaultProjectSettled}).
+   */
+  private makingDefault: Promise<void> | undefined
 
   /** The tail of the read queue. */
   private reading: Promise<void> = Promise.resolve()
@@ -433,6 +448,7 @@ export class ProjectsController implements ReactiveController {
   async refresh(fetchList: boolean): Promise<void> {
     const generation = this.sessionGeneration
     if (fetchList && this.host.session === 'signed-in' && this.host.online) {
+      const asked = projectActionEpoch()
       const listed = await fetchProjectList(
         this.host.listProjects ?? (() => projects().list()),
         this.store().cache(),
@@ -441,6 +457,7 @@ export class ProjectsController implements ReactiveController {
       if (generation !== this.sessionGeneration) return
       // A failed fetch drops the fresh list: the remembered one stands in, stale (C-R5).
       this.fresh = listed
+      this.freshEpoch = asked
       // A new list — or none — is a new verdict on every orphan: failed detaches may try again.
       this.detachFailed.clear()
     }
@@ -505,6 +522,9 @@ export class ProjectsController implements ReactiveController {
    * @returns whether the index changed — here, or in another tab this one yielded to
    */
   private async detachOrphans(generation: number): Promise<boolean> {
+    // Only a list asked for after the last action began or ended proves anything: see
+    // `freshEpoch`. The action's own refresh fetches the next one.
+    if (this.freshEpoch !== projectActionEpoch()) return false
     const orphans = detachableOrphans(projectsModel(this.input())).filter(
       (row) => !this.detachFailed.has(row.dbName),
     )
@@ -597,7 +617,7 @@ export class ProjectsController implements ReactiveController {
     signedIn: boolean,
     generation: number,
   ): Promise<void> {
-    if (this.makingDefault) return
+    if (this.makingDefault !== undefined) return
     const storage = this.host.defaultProjectStorage ?? (() => localStorage)
     const { account } = facts
     const target = defaultProjectTarget({
@@ -609,7 +629,31 @@ export class ProjectsController implements ReactiveController {
       given: account !== undefined && defaultProjectGiven(storage, account),
     })
     if (target === undefined || account === undefined) return
-    this.makingDefault = true
+    const making = this.makeDefault(target, account, storage, generation)
+    this.makingDefault = making
+    try {
+      await making
+    } finally {
+      this.makingDefault = undefined
+    }
+  }
+
+  /**
+   * Settles once no default project is being made. Signing out awaits it before ending the
+   * session: a creation still running could otherwise index its project after the sign-out
+   * removed this account's, and the project would outlive the choice to remove them.
+   */
+  defaultProjectSettled(): Promise<void> {
+    return this.makingDefault ?? Promise.resolve()
+  }
+
+  /** The making itself, for {@link makeDefaultProject}. Never throws. */
+  private async makeDefault(
+    target: 'local' | 'synced',
+    account: string,
+    storage: () => Pick<Storage, 'getItem' | 'setItem'>,
+    generation: number,
+  ): Promise<void> {
     try {
       const request: NewProject = { name: defaultProjectName() }
       if (target === 'local') {
@@ -624,14 +668,21 @@ export class ProjectsController implements ReactiveController {
       if (generation === this.sessionGeneration) await this.refresh(false)
     } catch (error) {
       console.error('The default project could not be made.', error)
-    } finally {
-      this.makingDefault = false
     }
   }
 
-  /** A synchronized creation through the page's own path, or the one a test injected. */
+  /**
+   * A synchronized creation through the page's own path, or the one a test injected.
+   *
+   * Its refresh fetches the list, as the page's Create gets it (the shell's `refresh(true)`):
+   * read against the list from before the creation, the new server copy matches nothing in it,
+   * reads as an orphan and is detached — a Home default that stops synchronizing at once.
+   */
   private createSynced(request: NewProject): Promise<void> {
-    if (this.host.createSynced !== undefined) return this.host.createSynced(this.input(), request)
+    const refresh = () => this.refresh(true)
+    if (this.host.createSynced !== undefined) {
+      return this.host.createSynced(this.input(), request, refresh)
+    }
     const { sync } = this
     if (sync === undefined) return Promise.reject(new Error('Nothing is being synchronized.'))
     return projectActions({
@@ -645,7 +696,7 @@ export class ProjectsController implements ReactiveController {
         writeCurrentProjectId(() => localStorage, target.id)
         useProjectDatabase(target.dbName, target.editable)
       },
-      refresh: () => this.refresh(false),
+      refresh,
     }).createSynced(this.input(), request)
   }
 
