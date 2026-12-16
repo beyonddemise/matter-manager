@@ -1318,10 +1318,31 @@ describe('each device as a card (#393)', () => {
   })
 
   it('says when the catalogue has not been asked yet', async () => {
-    await database.repositories.devices.save(device('device:new', 'New', 'Hall'))
+    // A code that names its product (here a payload, with its vendor id decoded) that nobody
+    // has looked up yet.
+    await database.repositories.devices.save(
+      device('device:new', 'New', 'Hall', { payload: 'MT:Y.K9042C00KA0648G00', vendorId: 0x1234 }),
+    )
     const element = await list()
 
     expect(catalogue(element, 'device:new')).toBe('Not looked up yet')
+  })
+
+  it('says the manufacturer is unknown for a code that cannot be looked up', async () => {
+    // An 11-digit manual code carries no vendor or product id, so no lookup will ever happen;
+    // "Not looked up yet" would promise one.
+    await database.repositories.devices.save(device('device:manual', 'Manual', 'Hall'))
+    const element = await list()
+
+    expect(catalogue(element, 'device:manual')).toBe('Manufacturer unknown')
+
+    await activateLocale('de')
+    await element.updateComplete
+    try {
+      expect(catalogue(element, 'device:manual')).toBe('Hersteller unbekannt')
+    } finally {
+      await activateLocale('en')
+    }
   })
 
   it('says when the CSA ledger does not know the product', async () => {

@@ -130,6 +130,7 @@
 's4582cce03681a427': `Das sieht nach einem Matter-Code aus, enthält aber Zeichen, die darin nicht vorkommen können. Vergleichen Sie ihn mit dem Aufdruck.`,
 's458eb63d1798dde7': `Ein Matter-Code beginnt mit „MT:“. Dieser nicht.`,
 's45bd381222907687': str`Der Server löscht es am ${0}.`,
+'s4627e9cb3b348a4a': `Hersteller unbekannt`,
 's4919311c389bae6d': `Entwurf löschen`,
 's4996af027c6c381b': `Diese ZIP-Datei verwendet ein Format, das der Import nicht lesen kann. Es wurde nichts importiert.`,
 's49973ce2831b25f1': `Bogen erstellen`,

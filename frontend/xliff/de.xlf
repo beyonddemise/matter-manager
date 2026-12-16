@@ -1731,6 +1731,10 @@
   <source>Not in the CSA ledger</source>
   <target>Nicht im CSA-Verzeichnis</target>
 </trans-unit>
+<trans-unit id="s4627e9cb3b348a4a">
+  <source>Manufacturer unknown</source>
+  <target>Hersteller unbekannt</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

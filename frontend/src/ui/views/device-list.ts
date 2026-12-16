@@ -444,8 +444,8 @@ export class DeviceListView extends LitElement {
    * What the catalogue says the device is: `IKEA · TRADFRI bulb` (#393).
    *
    * Missing data is stated rather than hidden, because a blank line reads as a rendering fault
-   * and says nothing about whether asking again could help: never asked, asked and not listed,
-   * or a test vendor the ledger never lists. Catalogue text is untrusted (it comes from the
+   * and says nothing about whether asking again could help: a code that names no product, never
+   * asked, asked and not listed, or a test vendor the ledger never lists. Catalogue text is untrusted (it comes from the
    * ledger, or by sync from any client), so it is bound as text and Lit escapes it.
    *
    * @returns the line, or `nothing` for a product found with no names (nothing true to say)
@@ -462,7 +462,11 @@ export class DeviceListView extends LitElement {
     }
     switch (device.catalogSource) {
       case undefined:
-        return html`<small class="app-empty" data-catalog="not-looked-up">${msg('Not looked up yet')}</small>`
+        // No vendor id means a code that names no product (an 11-digit manual code, or a draft
+        // with no code yet): no lookup will ever happen, so "not yet" would promise one.
+        return device.vendorId === undefined
+          ? html`<small class="app-empty" data-catalog="unknown">${msg('Manufacturer unknown')}</small>`
+          : html`<small class="app-empty" data-catalog="not-looked-up">${msg('Not looked up yet')}</small>`
       case 'missing':
       case 'unusable':
         return html`<small class="app-empty" data-catalog="not-listed">${msg('Not in the CSA ledger')}</small>`
