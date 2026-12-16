@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { CachedPlanMatrix, LocalCache } from '../../src/data/index.js'
 import {
   isPlanMatrix,
+  isPublishedPlans,
+  matrixOf,
   type PlanMatrix,
   type PlansApi,
+  type PublishedPlans,
   plansApi,
+  projectLimitsOf,
   resolvePlanMatrix,
 } from '../../src/ui/plans.js'
 
@@ -88,7 +92,56 @@ describe('whether a body is a plan matrix', () => {
   })
 })
 
+/** The body since backend #101: the same columns, with the enforced limits beside them. */
+const WITH_LIMITS: PublishedPlans = {
+  ...MATRIX,
+  limits: {
+    free: { projects: 1, members: 0 },
+    home: { projects: 3, members: 5 },
+    pro: { projects: null, members: null },
+  },
+}
+
+describe('the limits beside the plans (backend #101)', () => {
+  it('accepts a body carrying them, which the column check alone would refuse', () => {
+    // `limits.free` is an object, not a display value: read as a column, it fails the shape.
+    expect(isPlanMatrix(WITH_LIMITS)).toBe(false)
+    expect(isPublishedPlans(WITH_LIMITS)).toBe(true)
+  })
+
+  it('keeps them out of the comparison, so no "limits" column is drawn', () => {
+    expect(matrixOf(WITH_LIMITS)).toEqual(MATRIX)
+  })
+
+  it("reads each plan's project limit from them, null as unlimited", () => {
+    expect(projectLimitsOf(WITH_LIMITS)).toEqual({ free: 1, home: 3, pro: -1 })
+  })
+
+  it('reads none from a server that does not serve them yet', () => {
+    expect(isPublishedPlans(MATRIX)).toBe(true)
+    expect(projectLimitsOf(MATRIX)).toEqual({})
+  })
+
+  it('still refuses a body whose columns are wrong, whatever its limits say', () => {
+    expect(isPublishedPlans({ free: 'cheap', limits: WITH_LIMITS.limits })).toBe(false)
+    expect(isPublishedPlans({ limits: WITH_LIMITS.limits })).toBe(false)
+  })
+
+  it('keeps the comparison when the limits are malformed: they only cost the locked slots', () => {
+    const body = { ...MATRIX, limits: 'soon' }
+
+    expect(isPublishedPlans(body)).toBe(true)
+    expect(projectLimitsOf(body)).toEqual({})
+  })
+})
+
 describe('plansApi', () => {
+  it('passes the limits on with the columns', async () => {
+    const { fetchImpl } = answering(json(200, WITH_LIMITS))
+
+    expect(await plansApi('/api', fetchImpl).read()).toEqual(WITH_LIMITS)
+  })
+
   it('reads the matrix from GET /plans, without a token', async () => {
     const { calls, fetchImpl } = answering(json(200, MATRIX))
 
@@ -117,7 +170,22 @@ describe('plansApi', () => {
 })
 
 describe('resolving the matrix, cache first', () => {
-  const api = (answer: PlanMatrix | undefined): PlansApi => ({ read: async () => answer })
+  const api = (answer: PublishedPlans | undefined): PlansApi => ({ read: async () => answer })
+
+  it('hands on the limits with the columns, from the cache and from the server', async () => {
+    const { cache, writes } = fakeCache({ matrix: WITH_LIMITS, fetchedAt: 'then' })
+    const corrected = { ...WITH_LIMITS, limits: { home: { projects: 5, members: 5 } } }
+    const shown: Array<[PlanMatrix, unknown]> = []
+
+    await resolvePlanMatrix(api(corrected), cache, (matrix, limits) => shown.push([matrix, limits]))
+
+    expect(shown).toEqual([
+      [MATRIX, { free: 1, home: 3, pro: -1 }],
+      [MATRIX, { home: 5 }],
+    ])
+    // Cached as served, limits included, so an offline start has them too.
+    expect(writes.map((write) => write.matrix)).toEqual([corrected])
+  })
 
   it('shows the cached matrix first, then the correction, and its promise spans both', async () => {
     const { cache, writes } = fakeCache({ matrix: MATRIX, fetchedAt: '2026-10-11T00:00:00.000Z' })

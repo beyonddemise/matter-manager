@@ -15,6 +15,7 @@ import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import '@awesome.me/webawesome-pro/dist/components/option/option.js'
 import { fixture, fixtureCleanup, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { ProjectNeedsUpdateError } from '../../../src/data/index.js'
 import type { DraftDeviceDocument, StoredDevice, Unsaved } from '../../../src/domain/index.js'
 import { PROJECT_DATA_CHANGED } from '../../../src/ui/current-project.js'
 import type { ScanSource } from '../../../src/ui/scan/source.js'
@@ -955,5 +956,37 @@ describe('overlapping re-reads of a locked draft (CodeRabbit on #369)', () => {
       fixtureCleanup()
       await locked.destroy()
     }
+  })
+})
+
+describe('a save refused because a newer build wrote to the project (#373)', () => {
+  it('says to update, even when the rooms could not be read', async () => {
+    const { devices } = database.repositories
+    let lists = 0
+    const element = await newForm({
+      ...database.repositories,
+      devices: {
+        ...devices,
+        // The first read, for the suggestions, fails; the save's own read succeeds.
+        list: async () => {
+          lists += 1
+          if (lists === 1) throw new Error('unreadable')
+          return devices.list()
+        },
+        save: async () => {
+          throw new ProjectNeedsUpdateError('saving')
+        },
+      },
+    })
+    await waitUntil(() => element.querySelector('[data-rooms-failed]') !== null, 'rooms read')
+    fill(element, 'name', 'Hall sensor')
+
+    await press(element, '[data-save-draft]')
+    await saved(element)
+
+    expect(element.querySelector('[data-save-needs-update]')).not.toBeNull()
+    expect((element.querySelector('[data-field="name"]') as { value?: string }).value).toBe(
+      'Hall sensor',
+    )
   })
 })

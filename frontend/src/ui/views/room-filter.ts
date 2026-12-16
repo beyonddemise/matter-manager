@@ -1,11 +1,83 @@
 /**
- * The device list filtered to one room, as an address: `#/devices?room=Ground%20Floor%2FKitchen`.
+ * The device list's filters, as an address: `#/devices?room=Ground%20Floor%2FKitchen`, and since
+ * #394 `&maker=IKEA&maker=Eve&product=…&pairing=ble`, each value repeated per choice.
  *
- * The Rooms page writes it and the device list reads it. Kept apart from both, so neither view
- * imports the other.
+ * In the address rather than in the view's state, so Back undoes a filter, a reload keeps it and
+ * a shared link shows the same list. The Rooms page writes the room; the device list reads and
+ * writes the rest. Kept apart from both, so neither view imports the other.
  *
  * @module
  */
+
+import { type DeviceFacets, PAIRING_FACETS, type PairingFacet } from '../../domain/index.js'
+
+/** Every facet property present, possibly empty: what the view reads back. */
+export interface ListFacets {
+  readonly makers: readonly string[]
+  readonly products: readonly string[]
+  readonly pairing: readonly PairingFacet[]
+}
+
+/** What the address says about the list: a room, and the facet choices. */
+export interface ListFilters {
+  readonly room?: string
+  readonly facets: ListFacets
+}
+
+/** The query after `?` in a hash route, or an empty one. */
+function queryOf(hash: string): URLSearchParams {
+  const at = hash.indexOf('?')
+  return new URLSearchParams(at === -1 ? '' : hash.slice(at + 1))
+}
+
+/** The trimmed, non-blank, first-seen values of one parameter. */
+function valuesOf(query: URLSearchParams, name: string): string[] {
+  const values = query.getAll(name).map((value) => value.trim())
+  return [...new Set(values.filter((value) => value !== ''))]
+}
+
+const KNOWN_PAIRING: ReadonlySet<string> = new Set(PAIRING_FACETS)
+
+/**
+ * Everything the address filters the device list by.
+ *
+ * Unknown pairing values, blanks and repeats are dropped rather than reported: an address is
+ * typed, pasted and kept in bookmarks, and an old or mangled one should still open the list.
+ * Manufacturer and product names are kept as given; one nothing matches shows as a removable
+ * tag, so the reason for an empty list is on screen.
+ *
+ * @param hash `location.hash`
+ */
+export function filtersFromHash(hash: string): ListFilters {
+  const query = queryOf(hash)
+  const room = roomFromHash(hash)
+  const facets: ListFacets = {
+    makers: valuesOf(query, 'maker'),
+    products: valuesOf(query, 'product'),
+    pairing: valuesOf(query, 'pairing').filter((value): value is PairingFacet =>
+      KNOWN_PAIRING.has(value),
+    ),
+  }
+  return room === undefined ? { facets } : { room, facets }
+}
+
+/**
+ * The address of the device list with these filters; `#/devices` when there are none.
+ *
+ * @param filters the room, if any, and the facet choices; an absent property is no choice
+ */
+export function devicesHref(filters: {
+  readonly room?: string
+  readonly facets: DeviceFacets
+}): string {
+  const query = new URLSearchParams()
+  if (filters.room !== undefined) query.append('room', filters.room)
+  for (const maker of filters.facets.makers ?? []) query.append('maker', maker)
+  for (const product of filters.facets.products ?? []) query.append('product', product)
+  for (const method of filters.facets.pairing ?? []) query.append('pairing', method)
+  const text = query.toString()
+  return text === '' ? '#/devices' : `#/devices?${text}`
+}
 
 /**
  * The room the address filters the list to: `#/devices?room=Ground%20Floor%2FKitchen`.
