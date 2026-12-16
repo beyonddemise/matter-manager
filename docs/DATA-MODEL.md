@@ -447,7 +447,8 @@ prefix that is not a whole positive number reads as newer than any build.
   carry that order everywhere: a CouchDB with several shards keeps no global order in its changes
   feed, so another replica can receive a draft before its marker. Until the marker arrives there,
   a build there still writes, the conflict resolver included, and what it writes in that window
-  stands. The gate closes the project from the moment the marker is present, not before.
+  stands. Once the marker is present, the gate refuses every write that has not yet reached its
+  commit point; only a write already committing as it lands can still complete (see below).
 - **One document per version**, not a counter: two clients raising one counter would conflict,
   and CouchDB's winner could be the lower value. Markers only accumulate, and two clients writing
   the same one write the same content.
