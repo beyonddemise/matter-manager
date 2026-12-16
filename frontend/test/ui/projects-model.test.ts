@@ -1095,6 +1095,31 @@ describe('a plan change ahead (#397)', () => {
     expect(byKey(model, 'project_p2').keepOnDowngrade).toBe(false)
   })
 
+  it('counts a project an unfinished promotion matched once, and no orphan or remnant', () => {
+    // p5's promotion created the server project but has not moved this device's copy yet: its
+    // row is the local one, and the server project has no row of its own. "gone" is an orphan,
+    // "delta" a remnant: neither is an active project on the server.
+    const model = home({
+      pendingChange: { plan: 'home', at: AT },
+      planLimits: { home: 3 },
+      server: [
+        server('p1', { name: 'One', keepOnDowngrade: true }),
+        server('p2', { name: 'Two', keepOnDowngrade: false }),
+        server('p3', { name: 'Three', keepOnDowngrade: true }),
+        server('p4', { name: 'Four', keepOnDowngrade: false }),
+        server('p5', { name: 'Five', keepOnDowngrade: true }),
+        server('delta', { archived: true }),
+      ],
+      local: [
+        local({ dbName: 'project_local_five', projectId: 'p5', name: 'Five' }),
+        local({ dbName: 'project_gone', projectId: 'gone', name: 'Gone' }),
+        local({ dbName: 'project_delta', projectId: 'delta', name: 'Delta' }),
+      ],
+    })
+    expect(byKey(model, 'project_local_five').location).toBe('local')
+    expect(model.pendingChange).toMatchObject({ owned: 5, chosen: 3, readOnlyAfter: 2 })
+  })
+
   it('cannot say how many become read-only when /plans named no limit for the new plan', () => {
     const change = home({ pendingChange: { plan: 'home', at: AT } }).pendingChange
     expect(change?.limit).toBeUndefined()
