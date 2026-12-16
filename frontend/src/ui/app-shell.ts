@@ -1643,8 +1643,12 @@ export class AppShell extends LitElement implements ViewHost {
    * `follow`, so it is an ordinary navigation: the leave guard still asks if a view holds input.
    */
   private async afterSignOut(): Promise<void> {
+    // Taken before the refresh: a navigation the person makes while it runs (a link, Back)
+    // is theirs to keep, so the redirect applies only to the page sign-out finished on.
+    const signedOutOn = window.location.hash
     await this.projects.refresh(false)
-    if (!samePage(window.location.hash, '#/')) window.location.hash = '#/'
+    const stayed = samePage(window.location.hash, signedOutOn)
+    if (stayed && !samePage(signedOutOn, '#/')) window.location.hash = '#/'
   }
 
   /**
