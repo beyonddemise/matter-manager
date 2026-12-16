@@ -174,6 +174,20 @@ describe('a browser that has never signed in', () => {
     expect(probes).toHaveBeenCalledTimes(3)
   })
 
+  it('is still unknown once the first run has adopted the empty catalogue', async () => {
+    // C-R7 adopts `project_local` on a fresh device and writes its `project` document. That is
+    // the application's doing, not data anybody made, so it must not open the browser.
+    const store = isolatedProjectStore()
+    await store.database('project_local').put({ _id: 'project', type: 'project', name: '' })
+    await store.cache().addLocalProject({
+      dbName: 'project_local',
+      name: '',
+      createdAt: '2026-10-01T00:00:00.000Z',
+    })
+    const { element } = await mount({ store, probe: { kind: 'unreachable' }, online: false })
+    await waitFor(element, 'sign-in-once')
+  })
+
   it('asks again by itself when the network comes back', async () => {
     const { element, answers, net } = await mount({
       probe: { kind: 'unreachable' },

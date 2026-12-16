@@ -2,6 +2,8 @@ import { msg, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, type PropertyValues, type TemplateResult } from 'lit'
 import { keyed } from 'lit/directives/keyed.js'
 import { isLocalOnlyDatabase } from '../data/local-cache.js'
+import { PROJECT_KEY_PREFIX } from '../domain/documents/keys.js'
+import { PROJECT_DOCUMENT_ID } from '../domain/documents/project.js'
 import { DEFAULT_PLAN, type Plan, plansForSale } from '../domain/plan.js'
 import type { AuthMethods, AuthMethodsApi } from './auth-methods.js'
 import {
@@ -39,11 +41,7 @@ import type { EmailSignIn, StartOutcome, VerifyOutcome } from './email-signin.js
 import { negotiateLocale } from './i18n/locale.js'
 import { activateLocale, getLocale } from './i18n/localization.js'
 import { followedAddress, type LeaveGuard, leaveGuardIn, samePage } from './leave-guard.js'
-import {
-  holdsUserContent,
-  type LocalProjectDependencies,
-  localProjectDefaults,
-} from './local-projects.js'
+import { type LocalProjectDependencies, localProjectDefaults } from './local-projects.js'
 import type { PasskeySignIn, PasskeySignInOutcome } from './passkey-signin.js'
 import { type PlanMatrix, type PlansApi, resolvePlanMatrix } from './plans.js'
 import { cachedProfileOf, type PlanRequest, type Profile } from './profile.js'
@@ -216,6 +214,20 @@ export interface StartupGate {
   probe(): Promise<Probe>
   /** The clock in seconds, for the token's `exp`. */
   now?(): number
+}
+
+/**
+ * Whether a project database holds anything a person made: a document other than its keys, its
+ * design documents and its `project` document, all of which the application writes itself.
+ */
+async function holdsSomethingMade(database: PouchDB.Database): Promise<boolean> {
+  const { rows } = await database.allDocs()
+  return rows.some(
+    (row) =>
+      row.id !== PROJECT_DOCUMENT_ID &&
+      !row.id.startsWith(PROJECT_KEY_PREFIX) &&
+      !row.id.startsWith('_design/'),
+  )
 }
 
 /**
@@ -988,14 +1000,15 @@ export class AppShell extends LitElement implements ViewHost {
     ])
     const now = this.gate?.now ?? (() => Math.floor(Date.now() / 1000))
     // Local-only projects nobody's account put here were made signed out. The old catalogue
-    // counts by its content: since C-R7 a fresh device adopts it empty, and that is nobody's data.
+    // counts by what a person put in it: since C-R7 a fresh device adopts it empty, keyed and
+    // with a `project` document, and that is the application's doing, nobody's data.
     const legacyData =
       entries.some(
         (entry) =>
           entry.account === undefined &&
           isLocalOnlyDatabase(entry.dbName) &&
           entry.dbName !== 'project_local',
-      ) || (await holdsUserContent(store.database('project_local')).catch(() => false))
+      ) || (await holdsSomethingMade(store.database('project_local')).catch(() => false))
     return {
       token: tokenStateOf(token, now()),
       user: knownUserOf({
