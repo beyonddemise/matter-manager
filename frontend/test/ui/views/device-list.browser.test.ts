@@ -1,6 +1,8 @@
 import '@awesome.me/webawesome-pro/dist/components/badge/badge.js'
 import '@awesome.me/webawesome-pro/dist/components/button/button.js'
 import '@awesome.me/webawesome-pro/dist/components/checkbox/checkbox.js'
+import '@awesome.me/webawesome-pro/dist/components/checkbox-group/checkbox-group.js'
+import '@awesome.me/webawesome-pro/dist/components/popover/popover.js'
 import '@awesome.me/webawesome-pro/dist/components/callout/callout.js'
 import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/dialog/dialog.js'
@@ -10,7 +12,7 @@ import '@awesome.me/webawesome-pro/dist/components/option/option.js'
 import '@awesome.me/webawesome-pro/dist/components/select/select.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
-import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
+import { fixture, fixtureCleanup, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import {
@@ -533,7 +535,7 @@ describe('disabled devices', () => {
     // message is worded — including when it says nothing useful at all. Verified with the
     // mutation probe, which reported the unscoped version as SURVIVED against a message
     // rewritten to "Nothing to show."
-    expect(element.querySelector('.app-empty')?.textContent).toContain('Show disabled devices')
+    expect(element.querySelector('p.app-empty')?.textContent).toContain('Show disabled devices')
 
     await showDisabled(element)
     expect(shown(element)).toEqual(['device:old'])
@@ -1496,5 +1498,222 @@ describe('each device as a card (#393)', () => {
       .elementLocator(card(element, 'device:ceiling'))
       .getByRole('checkbox', { name: 'Select Ceiling light' })
     await expect.element(named).toBeInTheDocument()
+  })
+})
+
+/**
+ * #394: narrowing by manufacturer, product and pairing method, from a popover beside the search.
+ * OR within a property, AND across them; the choices live in the address.
+ */
+describe('the filter popover (#394)', () => {
+  /** Puts `hash` in the address without a `hashchange`, as arriving by a link does. */
+  const at = (hash: string) => history.replaceState(null, '', hash)
+
+  beforeEach(() => {
+    // Earlier tests leave their lists in the page, one with its label dialog open; a modal
+    // dialog makes everything else inert, and a real click on the Filter button would wait
+    // on it forever.
+    fixtureCleanup()
+  })
+
+  afterEach(() => {
+    at(window.location.pathname + window.location.search)
+  })
+
+  async function seedCatalogue(): Promise<void> {
+    const { devices } = database.repositories
+    const found = { catalogSource: 'found' as const, catalogCheckedAt: '2026-12-01T09:00:00.000Z' }
+    await devices.save(
+      device('device:bulb', 'Bulb', 'Kitchen', {
+        ...found,
+        vendorPreferredName: 'IKEA',
+        productName: 'TRADFRI bulb',
+        commissioningFlow: 'standard',
+        discovery: { softAp: false, ble: true, onNetwork: false },
+      }),
+    )
+    await devices.save(
+      device('device:plug', 'Plug', 'Hall', {
+        ...found,
+        vendorPreferredName: 'IKEA',
+        productName: 'TRADFRI plug',
+        commissioningFlow: 'custom',
+        discovery: { softAp: false, ble: false, onNetwork: true },
+      }),
+    )
+    await devices.save(
+      device('device:motion', 'Motion', 'Hall', {
+        ...found,
+        vendorName: 'Eve Systems',
+        productName: 'Eve Motion',
+        discovery: { softAp: false, ble: true, onNetwork: false },
+      }),
+    )
+    await devices.save(device('device:manual', 'Manual', 'Hall'))
+  }
+
+  /** The checkbox for one value of one property, inside the popover. */
+  const option = (element: DeviceListView, facet: string, value: string) =>
+    element.querySelector(
+      `wa-popover [data-facet="${facet}"] wa-checkbox[value="${CSS.escape(value)}"]`,
+    ) as (HTMLElement & { checked: boolean }) | null
+
+  /** Ticks or unticks a value the way a user does, then waits for the address to apply. */
+  async function toggle(element: DeviceListView, facet: string, value: string): Promise<void> {
+    const box = option(element, facet, value) as HTMLElement & { checked: boolean }
+    const before = window.location.hash
+    box.checked = !box.checked
+    box.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitUntil(() => window.location.hash !== before, 'the choice never reached the address')
+    await waitUntil(async () => {
+      await element.updateComplete
+      return true
+    })
+  }
+
+  it('offers each property as a labelled group of the values present, with counts', async () => {
+    await seedCatalogue()
+    const element = await list()
+
+    const makers = element.querySelector('wa-popover [data-facet="maker"]') as HTMLElement
+    expect(makers.tagName).toBe('WA-CHECKBOX-GROUP')
+    expect(makers.getAttribute('label')).toBe('Manufacturer')
+    const labels = [...makers.querySelectorAll('wa-checkbox')].map((box) =>
+      box.textContent?.replace(/\s+/g, ' ').trim(),
+    )
+    expect(labels).toEqual(['Eve Systems (1)', 'IKEA (2)', 'Not looked up yet (1)'])
+
+    const pairing = [...element.querySelectorAll('[data-facet="pairing"] wa-checkbox')].map((box) =>
+      box.getAttribute('value'),
+    )
+    // Only methods some device has: nobody here needs a step on the device first.
+    expect(pairing).toEqual(['standard', 'custom', 'ble', 'on-network'])
+    expect(element.querySelector('wa-popover [data-include-disabled]')).not.toBeNull()
+  })
+
+  it('narrows the list, writes the choice into the address, and shows it as a tag', async () => {
+    await seedCatalogue()
+    const element = await list()
+
+    await toggle(element, 'maker', 'IKEA')
+
+    expect(window.location.hash).toBe('#/devices?maker=IKEA')
+    expect(new Set(shown(element))).toEqual(new Set(['device:bulb', 'device:plug']))
+    const tag = element.querySelector('[data-active-filter]') as HTMLElement
+    expect(tag.textContent?.replace(/\s+/g, ' ').trim()).toBe('Manufacturer: IKEA')
+    expect(element.querySelector('[data-shown-count]')?.textContent?.trim()).toBe(
+      '2 of 4 devices shown',
+    )
+  })
+
+  it('keeps a device matching any value of a property, and only those matching every property', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=IKEA&maker=Eve%20Systems&pairing=ble')
+    const element = await list()
+
+    expect(new Set(shown(element))).toEqual(new Set(['device:bulb', 'device:motion']))
+    expect(option(element, 'maker', 'IKEA')?.checked).toBe(true)
+    expect(option(element, 'pairing', 'ble')?.checked).toBe(true)
+  })
+
+  it('narrows the products offered to the chosen manufacturers', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=IKEA')
+    const element = await list()
+
+    const products = [...element.querySelectorAll('[data-facet="product"] wa-checkbox')].map(
+      (box) => box.getAttribute('value'),
+    )
+    expect(products).toEqual(['TRADFRI bulb', 'TRADFRI plug'])
+  })
+
+  it('removes one choice from its tag, and every choice with Clear all', async () => {
+    await seedCatalogue()
+    at('#/devices?room=Hall&maker=IKEA&pairing=custom')
+    const element = await list()
+    expect(shown(element)).toEqual(['device:plug'])
+
+    const makerTag = element.querySelector('[data-active-filter="maker"]') as HTMLElement
+    makerTag.dispatchEvent(new CustomEvent('wa-remove', { bubbles: true, composed: true }))
+    expect(window.location.hash).toBe('#/devices?room=Hall&pairing=custom')
+
+    ;(element.querySelector('[data-clear-filters]') as HTMLElement).click()
+    expect(window.location.hash).toBe('#/devices')
+    await waitUntil(() => shown(element).length === 4, 'the filters were never lifted')
+  })
+
+  it('counts the active choices on the Filter button', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=IKEA&pairing=ble')
+    const element = await list()
+
+    const button = element.querySelector('[data-filter-button]') as HTMLElement
+    expect(button.querySelector('wa-badge')?.textContent?.trim()).toBe('2')
+    expect(button.textContent?.replace(/\s+/g, ' ')).toContain('active filters: 2')
+  })
+
+  it('announces how many devices are shown', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=IKEA')
+    const element = await list()
+
+    const count = element.querySelector('[data-shown-count]') as HTMLElement
+    expect(count.getAttribute('role')).toBe('status')
+  })
+
+  it('exports only the filtered devices, and says so on the buttons', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=Eve%20Systems')
+    const element = await list()
+    const saved: Uint8Array[] = []
+    ;(element as DeviceListView & { download?: unknown }).download = (bytes: Uint8Array) =>
+      saved.push(bytes)
+
+    const pdf = element.querySelector('[data-export]') as HTMLElement
+    expect(pdf.textContent?.replace(/\s+/g, ' ').trim()).toBe('Export 1 shown as PDF')
+    expect(
+      element.querySelector('[data-export-xlsx]')?.textContent?.replace(/\s+/g, ' ').trim(),
+    ).toBe('Export 1 shown as Excel')
+
+    pdf.click()
+    await waitUntil(() => saved.length === 1, 'the export never finished', { timeout: 10000 })
+    const lines = (await extractText(saved[0] as Uint8Array)).join('\n')
+    expect(lines).toContain('Motion')
+    expect(lines).not.toContain('Bulb')
+    expect(lines).not.toContain('Plug')
+  })
+
+  it('keeps the plain export labels when nothing narrows the list', async () => {
+    await seedCatalogue()
+    const element = await list()
+
+    expect(element.querySelector('[data-export]')?.textContent?.trim()).toBe('Export PDF')
+  })
+
+  it('names the not-looked-up value in the interface language', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=%40not-looked-up')
+    const element = await list()
+
+    expect(shown(element)).toEqual(['device:manual'])
+    expect(
+      element.querySelector('[data-active-filter]')?.textContent?.replace(/\s+/g, ' ').trim(),
+    ).toBe('Manufacturer: Not looked up yet')
+  })
+
+  it('closes on Escape and gives focus back to the Filter button', async () => {
+    await seedCatalogue()
+    const element = await list()
+    const button = element.querySelector('[data-filter-button]') as HTMLElement
+    const popover = element.querySelector('wa-popover') as HTMLElement & { open: boolean }
+
+    await userEvent.click(button)
+    await waitUntil(() => popover.open, 'the popover never opened')
+    await userEvent.keyboard('{Escape}')
+    await waitUntil(() => !popover.open, 'Escape did not close the popover')
+    await waitUntil(
+      () => document.activeElement === button || button.matches(':focus-within'),
+      'focus did not return to the Filter button',
+    )
   })
 })

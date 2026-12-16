@@ -30,7 +30,17 @@ export type { CatalogLookup } from './catalog/types.js'
 export {
   type BrowseOptions,
   browseDevices,
+  type DeviceFacets,
   type DeviceGroup,
+  type FacetCount,
+  type FacetCounts,
+  facetCounts,
+  MAKER_NOT_LISTED,
+  MAKER_NOT_LOOKED_UP,
+  makerOf,
+  PAIRING_FACETS,
+  type PairingFacet,
+  pairingOf,
 } from './documents/browse.js'
 export {
   type DeviceFields,

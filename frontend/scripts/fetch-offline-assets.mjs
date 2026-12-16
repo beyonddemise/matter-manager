@@ -86,6 +86,8 @@ const ICONS = [
   'expand',
   'file-excel',
   'file-pdf',
+  // The device list's filter button (#394), in `views/device-list.ts`.
+  'filter',
   // The Account page's import button, in `views/project-import.ts`.
   'file-import',
   'pen',

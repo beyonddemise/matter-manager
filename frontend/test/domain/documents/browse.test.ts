@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { browseDevices } from '../../../src/domain/documents/browse.js'
+import {
+  browseDevices,
+  facetCounts,
+  MAKER_NOT_LISTED,
+  MAKER_NOT_LOOKED_UP,
+  makerOf,
+  pairingOf,
+} from '../../../src/domain/documents/browse.js'
 import type { DeviceDocument, DraftDeviceDocument } from '../../../src/domain/documents/types.js'
 
 const device = (
@@ -515,5 +522,146 @@ describe('drafts (#358)', () => {
       ['Fan'],
     ])
     expect(browseDevices(devices, { query: 'entwurf' })).toEqual([])
+  })
+})
+
+describe('facets (#394)', () => {
+  const ikeaBulb = device('Bulb', KITCHEN, {
+    vendorName: 'IKEA of Sweden',
+    vendorPreferredName: 'IKEA',
+    productName: 'TRADFRI bulb',
+    catalogSource: 'found',
+    payload: 'MT:A',
+    commissioningFlow: 'standard',
+    discovery: { softAp: false, ble: true, onNetwork: false },
+  })
+  const ikeaPlug = device('Plug', BATH, {
+    vendorName: 'IKEA of Sweden',
+    vendorPreferredName: 'IKEA',
+    productName: 'TRADFRI plug',
+    catalogSource: 'found',
+    payload: 'MT:B',
+    commissioningFlow: 'custom',
+    discovery: { softAp: false, ble: false, onNetwork: true },
+  })
+  const eveSensor = device('Sensor', KITCHEN, {
+    vendorName: 'Eve Systems',
+    productName: 'Eve Motion',
+    catalogSource: 'found',
+    payload: 'MT:C',
+    commissioningFlow: 'userActionRequired',
+    discovery: { softAp: true, ble: true, onNetwork: false },
+  })
+  const unknown = device('Mystery', KITCHEN)
+  const unlisted = device('Unlisted', KITCHEN, { catalogSource: 'missing' })
+  const all = [ikeaBulb, ikeaPlug, eveSensor, unknown, unlisted]
+
+  const shownNames = (groups: ReturnType<typeof browseDevices>) =>
+    groups.flatMap((group) => group.devices.map((d) => d.name)).sort()
+
+  describe('what a device offers', () => {
+    it('is its manufacturer, or what the catalogue said when it named none', () => {
+      expect(makerOf(ikeaBulb)).toBe('IKEA')
+      expect(makerOf(unknown)).toBe(MAKER_NOT_LOOKED_UP)
+      expect(makerOf(unlisted)).toBe(MAKER_NOT_LISTED)
+      expect(makerOf(device('Odd', KITCHEN, { catalogSource: 'unusable' }))).toBe(MAKER_NOT_LISTED)
+      expect(makerOf(device('Proto', KITCHEN, { catalogSource: 'test-vendor' }))).toBe(
+        'Test vendor',
+      )
+    })
+
+    it('is its flow and its transports, and nothing for a manual code', () => {
+      expect(pairingOf(eveSensor)).toEqual(['user-action', 'ble', 'soft-ap'])
+      expect(pairingOf(ikeaPlug)).toEqual(['custom', 'on-network'])
+      expect(pairingOf(unknown)).toEqual([])
+    })
+  })
+
+  describe('browsing with facets', () => {
+    it('keeps a device matching any chosen value of one property', () => {
+      const groups = browseDevices(all, {
+        facets: { makers: ['Eve Systems', MAKER_NOT_LOOKED_UP] },
+      })
+      expect(shownNames(groups)).toEqual(['Mystery', 'Sensor'])
+    })
+
+    it('keeps only devices matching every property that has a choice', () => {
+      const groups = browseDevices(all, { facets: { makers: ['IKEA'], pairing: ['ble'] } })
+      expect(shownNames(groups)).toEqual(['Bulb'])
+    })
+
+    it('matches any of the chosen pairing methods', () => {
+      const groups = browseDevices(all, { facets: { pairing: ['custom', 'soft-ap'] } })
+      expect(shownNames(groups)).toEqual(['Plug', 'Sensor'])
+    })
+
+    it('combines with the search text and the room', () => {
+      expect(
+        shownNames(browseDevices(all, { query: 'tradfri', facets: { pairing: ['on-network'] } })),
+      ).toEqual(['Plug'])
+      expect(
+        shownNames(browseDevices(all, { room: KITCHEN, facets: { makers: ['IKEA'] } })),
+      ).toEqual(['Bulb'])
+    })
+
+    it('treats an empty choice as no filter on that property', () => {
+      expect(
+        shownNames(browseDevices(all, { facets: { makers: [], products: [], pairing: [] } })),
+      ).toHaveLength(5)
+    })
+  })
+
+  describe('facetCounts', () => {
+    it('offers the values present, with how many devices each would show', () => {
+      const counts = facetCounts(all)
+
+      expect(counts.makers).toEqual([
+        { value: 'Eve Systems', count: 1 },
+        { value: 'IKEA', count: 2 },
+        { value: MAKER_NOT_LOOKED_UP, count: 1 },
+        { value: MAKER_NOT_LISTED, count: 1 },
+      ])
+      expect(counts.products).toEqual([
+        { value: 'Eve Motion', count: 1 },
+        { value: 'TRADFRI bulb', count: 1 },
+        { value: 'TRADFRI plug', count: 1 },
+      ])
+      expect(counts.pairing).toEqual([
+        { value: 'standard', count: 1 },
+        { value: 'user-action', count: 1 },
+        { value: 'custom', count: 1 },
+        { value: 'ble', count: 2 },
+        { value: 'soft-ap', count: 1 },
+        { value: 'on-network', count: 1 },
+      ])
+    })
+
+    it('narrows the products by the chosen manufacturers, but not the manufacturers themselves', () => {
+      const counts = facetCounts(all, { facets: { makers: ['IKEA'] } })
+
+      expect(counts.products.map((entry) => entry.value)).toEqual(['TRADFRI bulb', 'TRADFRI plug'])
+      // Every manufacturer is still offered: the choice within a property is OR, so the others
+      // would add to the list rather than empty it.
+      expect(counts.makers.map((entry) => entry.value)).toEqual([
+        'Eve Systems',
+        'IKEA',
+        MAKER_NOT_LOOKED_UP,
+        MAKER_NOT_LISTED,
+      ])
+    })
+
+    it('counts within the search, the room and the disabled filter', () => {
+      const off = device('Off', KITCHEN, { vendorName: 'Old Co', disabled: true })
+      expect(facetCounts([...all, off]).makers.map((entry) => entry.value)).not.toContain('Old Co')
+      expect(
+        facetCounts([...all, off], { includeDisabled: true }).makers.map((entry) => entry.value),
+      ).toContain('Old Co')
+      expect(facetCounts(all, { room: BATH }).makers).toEqual([{ value: 'IKEA', count: 1 }])
+    })
+
+    it('keeps a chosen value on offer when nothing matches it any more, so it can be unticked', () => {
+      const counts = facetCounts(all, { facets: { makers: ['Gone Ltd'] } })
+      expect(counts.makers).toContainEqual({ value: 'Gone Ltd', count: 0 })
+    })
   })
 })
