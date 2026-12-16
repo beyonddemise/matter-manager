@@ -32,6 +32,7 @@ import {
   setLocalClient,
 } from '../../src/ui/local-projects.js'
 import type { Profile } from '../../src/ui/profile.js'
+import { projectActionRunning } from '../../src/ui/project-busy.js'
 import { ProjectCreationError } from '../../src/ui/projects.js'
 import { pouchRefreshTokenStore } from '../../src/ui/tokens.js'
 
@@ -125,6 +126,34 @@ describe('local projects', () => {
     expect(await documentCount(dbName)).toBe(0)
     // A fresh handle, not a destroyed one.
     await expect(rawDatabase(dbName).info()).resolves.toMatchObject({ doc_count: 0 })
+  })
+})
+
+describe('creating a local project holds the busy registry (#389)', () => {
+  it('from the first step to the index entry, so nothing reads the gap as an empty index', async () => {
+    // The account's default project is made only while no project action runs: a creation in
+    // flight, its entry not yet indexed, must not look like a device with no project.
+    const creating = createLocalProject({ name: 'Mine' })
+    expect(projectActionRunning()).toBe(true)
+
+    await creating
+
+    expect(projectActionRunning()).toBe(false)
+  })
+
+  it('lets go when the creation fails', async () => {
+    const failing = createLocalProject(
+      { name: 'Mine' },
+      {
+        ...localProjectDefaults,
+        account: async () => {
+          throw new ProjectCreationError('unreachable')
+        },
+      },
+    )
+    expect(projectActionRunning()).toBe(true)
+    await expect(failing).rejects.toThrow()
+    expect(projectActionRunning()).toBe(false)
   })
 })
 
@@ -489,6 +518,54 @@ describe('adopting the legacy catalogue', () => {
     expect(await rawDatabase(PROJECT_DATABASE_NAME).get(PROJECT_DOCUMENT_ID)).toMatchObject({
       name: 'First',
     })
+  })
+})
+
+describe('adopting the legacy catalogue under the default name (#389)', () => {
+  it('names a catalogue an earlier build adopted without a name, now that nothing asks', async () => {
+    await adoptLegacyCatalogue('')
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([{ name: '' }])
+
+    await adoptLegacyCatalogue('My SmartHome')
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
+    expect(await rawDatabase(PROJECT_DATABASE_NAME).get(PROJECT_DOCUMENT_ID)).toMatchObject({
+      name: 'My SmartHome',
+    })
+  })
+
+  it('names one an earlier build wrote nameless but never indexed: it crashed in between', async () => {
+    // The project document, then the index entry: a run that died between the two left the
+    // document's blank name behind, and the retry must not carry it into the index.
+    await adoptLegacyCatalogue('')
+    await localProfileCache().removeLocalProject(PROJECT_DATABASE_NAME)
+
+    await adoptLegacyCatalogue('My SmartHome')
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
+    expect(await rawDatabase(PROJECT_DATABASE_NAME).get(PROJECT_DOCUMENT_ID)).toMatchObject({
+      name: 'My SmartHome',
+    })
+  })
+
+  it('leaves an empty catalogue alone when told to, for the signed-in default to replace', async () => {
+    await adoptLegacyCatalogue('My SmartHome', localProjectDefaults, { adoptEmpty: false })
+
+    expect(await localProfileCache().readLocalProjects()).toEqual([])
+  })
+
+  it('still adopts one holding devices when told to leave an empty one: data is never left out', async () => {
+    await projectDatabase().devices.save(device('device:lamp'))
+
+    await adoptLegacyCatalogue('My SmartHome', localProjectDefaults, { adoptEmpty: false })
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
   })
 })
 

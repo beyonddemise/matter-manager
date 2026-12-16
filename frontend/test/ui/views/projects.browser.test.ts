@@ -367,19 +367,6 @@ describe('the free plan', () => {
     expect(create.disabled).toBe(true)
   })
 
-  it('asks for a name on first run, when the adopted catalogue has none', async () => {
-    const view = await page({ local: [entry({ dbName: PROJECT_DATABASE_NAME, name: '' })] })
-
-    expect(text(find(view, '[data-name-project]'))).toContain('Name your project')
-    expect(view.querySelector('[data-open]')).toBeNull()
-    type(view, '[data-name-project] [data-field="name"]', 'Zuhause')
-    await click(view, '[data-name-project] [data-save]')
-    await settled(view)
-
-    expect(recorded.renamed).toEqual([[PROJECT_DATABASE_NAME, 'Zuhause']])
-    expect(recorded.refreshed).toBe(1)
-  })
-
   it('renames a local project through the pen', async () => {
     const view = await page({ local: [entry()] })
 

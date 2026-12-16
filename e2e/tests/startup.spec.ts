@@ -115,7 +115,7 @@ test.describe('a browser that knows its user', () => {
 })
 
 test.describe('a signed-in Free account', () => {
-  test('sees the slots Home would add, locked, once its project has a name (#388)', async ({
+  test('sees the slots Home would add, locked, beside My SmartHome (#388, #389)', async ({
     page,
     context,
   }) => {
@@ -136,8 +136,8 @@ test.describe('a signed-in Free account', () => {
       ),
     )
     await openSignedIn(page)
-    await page.locator('[data-name-project] [data-field="name"] input').fill('Musterstraße 12')
-    await page.locator('[data-name-project] [data-save]').click()
+    // No naming step since #389: the account's default project is simply there.
+    await expect(page.locator('[data-row] [data-name]')).toHaveText('My SmartHome')
 
     await expect(page.locator('[data-slot-locked]')).toHaveCount(2)
     // An action, not a disabled control: it can take focus and offers the upgrade.

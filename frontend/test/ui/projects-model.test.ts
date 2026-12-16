@@ -310,6 +310,14 @@ describe('the limit', () => {
     expect(only(four, { reportedLimit: 5, reportedPlanLimit: 3 }).overLimit).toBe(false)
   })
 
+  it('creates nothing while the account is pending: the plan, and so the kind, is not known', () => {
+    // Signed in, the profile not yet heard: the plan reads as Free, the default, and a Home
+    // account's project would be made local-only by mistake.
+    const pending = only([], { plan: 'free', accountPending: true })
+
+    expect(pending.canCreate).toEqual(no('account-pending'))
+  })
+
   it('free may create its one project, then no more', () => {
     expect(only([], { plan: 'free' }).canCreate).toEqual(ok)
     expect(only(one, { plan: 'free' }).canCreate).toEqual(no('limit'))
@@ -607,29 +615,6 @@ describe('detaching the copies a fresh list proved orphans (#290)', () => {
     expect(row.actions.restore).toEqual(na)
     expect(row.actions.removeLocal).toEqual(na)
     expect(row.actions.deleteLocal).toEqual({ allowed: true, warn: 'unpushed-may-be-lost' })
-  })
-})
-
-describe('the first-run name', () => {
-  it('asks for one when an owned local-only project has none', () => {
-    const model = projectsModel(
-      input({ local: [local({ dbName: 'project_local', name: '  ' })], server: [] }),
-    )
-    expect(model.needsName?.dbName).toBe('project_local')
-  })
-
-  it('does not ask when every project is named', () => {
-    expect(projectsModel(input()).needsName).toBeUndefined()
-  })
-
-  it('does not ask about a server project, whose name the service owns', () => {
-    const model = projectsModel(
-      input({
-        local: [local({ dbName: 'project_bravo', name: '', projectId: 'bravo' })],
-        server: undefined,
-      }),
-    )
-    expect(model.needsName).toBeUndefined()
   })
 })
 
