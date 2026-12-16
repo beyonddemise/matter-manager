@@ -506,10 +506,15 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
   const choosing = input.pendingChange !== undefined && planSyncs(input.pendingChange.plan)
   const newLimit =
     input.pendingChange === undefined ? undefined : input.planLimits?.[input.pendingChange.plan]
-  const chosenCount = sources.filter(
-    (source) =>
-      mine(source) && source.project?.keepOnDowngrade === true && !source.project.archived,
-  ).length
+  // The owner's active projects on the server, each once: by the listed project, not the row's
+  // location, so a half-done promotion (a `local` row already matched to its server project)
+  // counts, and an orphan (not listed) or a remnant (archived) does not.
+  const activeOnServer = sources.flatMap((source) =>
+    mine(source) && source.project !== undefined && !source.project.archived
+      ? [source.project]
+      : [],
+  )
+  const chosenCount = activeOnServer.filter((project) => project.keepOnDowngrade === true).length
 
   // Every action that needs the server asks these, in this order. Only a fresh list lets one
   // through: a stale one (offline, or the request failed) is good enough to count against, never
@@ -687,23 +692,22 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     layout: LAYOUTS[plan],
     emptySlots,
     lockedSlots: lockedSlotsFor(plan, input.planLimits, ownedCount + emptySlots),
-    pendingChange: changeAhead(input.pendingChange, newLimit, owned),
+    pendingChange: changeAhead(input.pendingChange, newLimit, activeOnServer),
   }
 }
 
 /**
  * What a scheduled plan change does to the caller's own active server projects (#397). The
  * owner's choices decide *which* become read-only, never how many: that is the new limit's.
+ *
+ * @param onServer the owner's active server projects, each once (see `activeOnServer`)
  */
 function changeAhead(
   change: PendingChange | undefined,
   limit: number | undefined,
-  owned: readonly Row[],
+  onServer: readonly ListedProject[],
 ): PlanChangeAhead | undefined {
   if (change === undefined) return undefined
-  const onServer = owned.filter(
-    (row) => (row.location === 'server' || row.location === 'synced') && !row.archived,
-  )
   const syncs = planSyncs(change.plan)
   const readOnlyAfter = !syncs
     ? onServer.length
@@ -718,7 +722,7 @@ function changeAhead(
     syncs,
     ...(limit === undefined ? {} : { limit }),
     owned: onServer.length,
-    chosen: onServer.filter((row) => row.keepOnDowngrade).length,
+    chosen: onServer.filter((project) => project.keepOnDowngrade === true).length,
     ...(readOnlyAfter === undefined ? {} : { readOnlyAfter }),
   }
 }
