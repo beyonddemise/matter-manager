@@ -180,7 +180,9 @@ not a lower-case v4 uuid.
 `client` is who the project is for, in the owner's words: trimmed, bounded like a name, absent
 rather than empty. It is accepted by `POST /projects` and `PATCH /projects/:id`, and a `null` on
 PATCH removes it. `archivedAt` is stamped once by the `archived: true` event (a repeat does not
-move it), removed by `archived: false`, and is what the 90-day hard delete (#208) will read.
+move it), removed by `archived: false`, and is what the 90-day hard delete reads
+(`ArchiveReaper`, matter-manager-backend #26). An archived summary carries the date as
+`deleteAfter`.
 `ProjectSummary` carries `client` when present and `archivedAt` when archived, and always
 carries `archived`. Archived projects do not count toward the plan limit.
 
