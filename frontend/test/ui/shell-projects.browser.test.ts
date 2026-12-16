@@ -1307,6 +1307,9 @@ describe('a project the server deleted for good (#290)', () => {
       list: async () => listed,
     })
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    // Drain the startup reads: each chains behind the last, so once this is done, the next
+    // read to reach the profile is the one the action's end queues.
+    await projectsView(element)?.refresh?.()
 
     // The action ends; the read it queues starts with that older list, and is held.
     let release: () => void = () => {}
