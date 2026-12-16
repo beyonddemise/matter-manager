@@ -139,6 +139,14 @@ const actions: ProjectActions = {
     recorded.acted.push(['restore', row.dbName])
     await actionAnswer()
   },
+  keep: async (_model, row: Row) => {
+    recorded.acted.push(['keep', row.dbName])
+    await actionAnswer()
+  },
+  downloadForExport: async (_model, row: Row) => {
+    recorded.acted.push(['downloadForExport', row.dbName])
+    await actionAnswer()
+  },
 }
 
 beforeEach(() => {
@@ -211,6 +219,7 @@ async function page(input: Partial<ProjectsInput> = {}): Promise<ProjectsView> {
           recorded.sequence.push(`push:${projectId}`)
           if (pushFails !== undefined) throw pushFails
         },
+        pullNow: async () => {},
         suspend: () => {},
         resume: () => {},
       }}
@@ -998,8 +1007,37 @@ describe('the actions menu', () => {
         text(find(view, `[data-row="${key}"] [data-action="export"] [data-export-warning]`)),
       ).toContain('Contains the setup codes. Keep it safe.')
     }
-    // Only on the server: nothing here to export.
-    expect(view.querySelector('[data-row="project_p3"] [data-action="export"]')).toBeNull()
+    // Only on the server: offered too, since it is downloaded first (#398).
+    expect(item(view, 'project_p3', 'export').disabled).toBe(false)
+  })
+
+  it('downloads a project only on the server before exporting it (#398)', async () => {
+    const view = await home({
+      server: [project({ projectId: 'p3', dbName: 'project_p3', name: 'Remote' })],
+    })
+
+    await exportVia(view, 'project_p3')
+    await settled(view)
+
+    expect(recorded.acted).toEqual([
+      ['downloadForExport', 'project_p3'],
+      ['export', 'project_p3'],
+    ])
+  })
+
+  it('does not export what could not be downloaded, and says why (#398)', async () => {
+    const view = await home({
+      server: [project({ projectId: 'p3', dbName: 'project_p3', name: 'Remote' })],
+    })
+    actionAnswer = async () => {
+      throw new ProjectActionError('not-downloaded')
+    }
+
+    await exportVia(view, 'project_p3')
+    await settled(view)
+
+    expect(recorded.acted).toEqual([['downloadForExport', 'project_p3']])
+    expect(text(find(view, '[data-error]'))).toContain('could not be downloaded completely')
   })
 
   it('offers Export offline and signed out too, since it reads only this device', async () => {
@@ -1403,13 +1441,15 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     expect(view.querySelector('[data-over-limit]')).toBeNull()
   })
 
-  it('points to the menu only where the menu offers the swap: not on the free card', async () => {
+  it('points to the swap only where the menu offers it: not on the free card', async () => {
     // The free card hides "Keep this one active" and "Make read-only" (C-R14), and on a plan
-    // with no synchronized projects archiving frees no writable slot: upgrading is the way back.
+    // with no synchronized projects archiving frees no writable slot: upgrading is the way back,
+    // or keeping the codes on this device (#398).
     const freeView = await page(overInput({ plan: 'free' }))
     const free = text(find(freeView, '[data-grace]'))
     expect(free).toContain('Upgrade')
-    expect(free).not.toContain('menu')
+    expect(free).not.toContain('Keep this one active')
+    expect(free).toContain('Keep on this device')
     // The row's own explanation names no hidden action either.
     const freeTip = text(find(freeView, '[data-row="project_p2"] [data-lifecycle-tip]'))
     expect(freeTip).toContain('Upgrade')
@@ -1591,5 +1631,123 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
 
     expect(text(find(view, '[data-row="project_p2"] [data-lifecycle-tip]'))).toContain('26.10.2026')
     expect(text(item(view, 'project_p2', 'keepActive'))).toContain('Dieses Projekt aktiv halten')
+  })
+})
+
+describe('Home → Free: keeping a project on this device (#398)', () => {
+  const GRACE = 1_793_016_000 // 2026-10-26, noon UTC
+  /** A Home account downgraded to Free: three server projects, all read-only, nothing here. */
+  const downgraded = (over: Partial<ProjectsInput> = {}): Partial<ProjectsInput> => ({
+    plan: 'free',
+    reportedLimit: 1,
+    local: [],
+    server: ['p1', 'p2', 'p3'].map((id, index) =>
+      project({
+        projectId: id,
+        dbName: `project_${id}`,
+        name: ['Beta', 'Gamma', 'Delta'][index] as string,
+        readOnly: true,
+        graceUntil: GRACE,
+      }),
+    ),
+    ...over,
+  })
+
+  const item = (view: ProjectsView, key: string, action: string) =>
+    view.querySelector<HTMLElement & { disabled: boolean }>(
+      `[data-row="${key}"] [data-action="${action}"]`,
+    )
+
+  async function choose(view: ProjectsView, key: string, action: string): Promise<void> {
+    const found = item(view, key, action)
+    if (found === null) throw new Error(`no ${action} on ${key}`)
+    found.click()
+    await view.updateComplete
+  }
+
+  const dialog = (view: ProjectsView) => find(view, '[data-confirm-dialog][open]')
+
+  it('offers Keep, Download and Export on every owned server project', async () => {
+    const view = await page(downgraded())
+
+    for (const key of ['project_p1', 'project_p2', 'project_p3']) {
+      for (const action of ['keep', 'download', 'export']) {
+        expect(item(view, key, action)?.disabled, `${action} on ${key}`).toBe(false)
+      }
+    }
+    expect(text(item(view, 'project_p1', 'keep'))).toContain('Keep on this device')
+  })
+
+  it('does not offer Keep on a plan that syncs', async () => {
+    const view = await page(downgraded({ plan: 'home' }))
+    expect(item(view, 'project_p1', 'keep')).toBeNull()
+  })
+
+  it('confirms Keep with its consequences, then keeps that project', async () => {
+    const view = await page(downgraded())
+
+    await choose(view, 'project_p2', 'keep')
+    const words = text(dialog(view))
+    expect(dialog(view).getAttribute('label')).toBe('Keep “Gamma” on this device?')
+    expect(words).toContain('It no longer synchronizes.')
+    expect(words).toContain('The project on the server stays as it is')
+    expect(dialog(view).querySelector('[data-warn="over-limit"]')).toBeNull()
+    // Nothing is removed, so the button is not a danger.
+    expect(find(dialog(view), '[data-confirm]').getAttribute('variant')).toBe('brand')
+    expect(recorded.acted).toEqual([])
+
+    await click(view, '[data-confirm]', dialog(view))
+    await settled(view)
+
+    expect(recorded.acted).toEqual([['keep', 'project_p2']])
+    expect(view.querySelector('[data-confirm-dialog][open]')).toBeNull()
+  })
+
+  it('says, before keeping, that a project already on this device puts the account over the limit', async () => {
+    const view = await page(downgraded({ local: [entry()] }))
+
+    await choose(view, 'project_p1', 'keep')
+
+    expect(text(find(dialog(view), '[data-warn="over-limit"]'))).toContain(
+      'no new project can be created',
+    )
+  })
+
+  it('says why a keep was refused', async () => {
+    const view = await page(downgraded())
+    actionAnswer = async () => {
+      throw new ProjectActionError('locked')
+    }
+
+    await choose(view, 'project_p1', 'keep')
+    await click(view, '[data-confirm]', dialog(view))
+    await settled(view)
+
+    expect(text(find(view, '[data-error]'))).toContain('cannot read the project’s setup codes')
+  })
+
+  it('states the real numbers: server projects read-only, the limit counting this device', async () => {
+    const view = await page(downgraded())
+
+    const callout = text(find(view, '[data-grace]'))
+    expect(callout).not.toContain('Projects your plan allows')
+    expect(callout).toContain('Projects your plan includes on this device: 1.')
+    expect(callout).toContain('Projects on this device: 0.')
+    expect(callout).toContain('Projects on the server, read-only on your plan: 3.')
+    expect(callout).toContain('archived on Oct 26, 2026')
+    // The new project the plan includes can still be created, in its empty slot (#388).
+    expect(view.querySelector('[data-slot-empty] [data-create]')).not.toBeNull()
+  })
+
+  it('says over the limit, once two projects are on this device, that none can be created', async () => {
+    const view = await page(
+      downgraded({
+        local: [entry(), entry({ dbName: 'project_local_b', name: 'Kept' })],
+      }),
+    )
+
+    const callout = text(find(view, '[data-grace]'))
+    expect(callout).toContain('Projects on this device: 2.')
+    expect(callout).toContain('no new project can be created')
   })
 })

@@ -24,7 +24,7 @@ import {
   adoptLegacyCatalogue,
   createLocalProject,
   destroyLocalProject,
-  detachOrphanedProject,
+  detachServerCopy,
   indexServerProject,
   localProjectDefaults,
   renameLocalProject,
@@ -225,7 +225,7 @@ describe('detaching an orphaned copy (#290)', () => {
   it('moves the data into a new local-only database and lists it as a local project', async () => {
     await orphan()
 
-    const entry = await detachOrphanedProject('project_p1')
+    const entry = await detachServerCopy('project_p1')
 
     if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
     expect(entry).toMatchObject({ name: 'Beta', client: 'Acme' })
@@ -241,6 +241,35 @@ describe('detaching an orphaned copy (#290)', () => {
     expect('serverDb' in document).toBe(false)
     // Only once everything was provably in the copy was the source destroyed.
     expect(await documentCount('project_p1')).toBe(0)
+  })
+
+  it('keys a copy that had no keys, sealing its codes, so the kept project takes secret writes', async () => {
+    await orphan()
+
+    const entry = await detachServerCopy('project_p1')
+
+    if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
+    const copy = rawDatabase(entry.dbName)
+    const dek = await unlockProject(copy)
+    if (dek === null) throw new Error('the kept copy has no key for this device')
+    const raw = (await copy.get('device:one')) as unknown as { manualCode?: string }
+    expect(raw.manualCode).not.toBe('34970112332')
+    expect(await decryptField(dek, 'device:one', 'manualCode', raw.manualCode ?? '')).toBe(
+      '34970112332',
+    )
+  })
+
+  it('keeps the keys a copy already has, minting none beside them', async () => {
+    const source = await orphan()
+    await createProjectKeys(source, null)
+    const keyIds = async (database: PouchDB.Database) =>
+      (await database.allDocs(projectKeyRange())).rows.map((row) => row.id)
+    const before = await keyIds(source)
+
+    const entry = await detachServerCopy('project_p1')
+
+    if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
+    expect(await keyIds(rawDatabase(entry.dbName))).toEqual(before)
   })
 
   it('copies again what lands while the copy runs, so nothing is destroyed unsent', async () => {
@@ -262,7 +291,7 @@ describe('detaching an orphaned copy (#290)', () => {
       },
     })
 
-    const entry = await detachOrphanedProject('project_p1', {
+    const entry = await detachServerCopy('project_p1', {
       ...localProjectDefaults,
       database: (dbName) => (dbName === 'project_p1' ? racing : rawDatabase(dbName)),
     })
@@ -288,7 +317,7 @@ describe('detaching an orphaned copy (#290)', () => {
       },
     })
 
-    const entry = await detachOrphanedProject('project_p1', {
+    const entry = await detachServerCopy('project_p1', {
       ...localProjectDefaults,
       database: (dbName) => (dbName === 'project_p1' ? racing : rawDatabase(dbName)),
       uuid: () => 'fixed',

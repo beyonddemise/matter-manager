@@ -70,6 +70,12 @@
  *   (`autoArchived`), a copy here is a remnant like any other, and with no copy the owner still
  *   sees it listed, inert, until an upgrade restores it or the server deletes it.
  *
+ * - **A plan that does not sync** (Free, and an owner downgraded to it, #398) has every one of its
+ *   server projects read-only, so its limit counts only the projects on this device. Each owned
+ *   server project may still be downloaded — the copy opens read-only — exported, or **kept**:
+ *   detached into an editable local project, which then counts like any other. Keeping past the
+ *   limit is allowed, and said beforehand: everything stays usable, only creating is refused.
+ *
  * **No tier literal** (ADR 0009): every plan question goes through `domain/plan.ts`.
  *
  * @module
@@ -172,8 +178,10 @@ export interface Permission<R extends string = Refusal> {
   /**
    * Allowed, but the confirmation must say more. `unpushed-may-be-lost`: the copy's project is
    * gone from the server's list, or archived, so changes made here and never pushed go with it.
+   * `over-limit`: keeping a project on this device (#398) puts the account over its limit, which
+   * leaves everything usable but refuses creating.
    */
-  readonly warn?: 'unpushed-may-be-lost'
+  readonly warn?: 'unpushed-may-be-lost' | 'over-limit'
 }
 
 /** Every action a row can offer. */
@@ -184,7 +192,11 @@ export interface RowActions {
   readonly rename: Permission
   /** Put a local-only project on the server. Already counted here, but refused over the limit. */
   readonly promote: Permission
-  /** Start keeping a local copy of a server-only project. */
+  /**
+   * Start keeping a local copy of a server-only project. On a plan that does not sync too (#398):
+   * the copy opens read-only ({@link Row.editable}), since the server refuses its writes, but the
+   * codes are on this device.
+   */
   readonly download: Permission
   /** Drop the local copy of a synchronized project, after a push that leaves nothing behind. */
   readonly removeLocal: Permission
@@ -196,7 +208,7 @@ export interface RowActions {
   readonly restore: Permission
   /**
    * Save this device's copy as a zip of JSON documents. Any role, offline too: it reads only
-   * what is here. Not for a server-only row, which has nothing here to read.
+   * what is here. A server-only row is downloaded first (#398), so it needs the server.
    */
   readonly export: Permission
   /**
@@ -212,6 +224,13 @@ export interface RowActions {
    * that the owner is over the limit, and within it the server refuses (409).
    */
   readonly makeReadOnly: Permission
+  /**
+   * Keep on this device (#398): download the project, then detach the copy into an editable
+   * local project, the plan's own. For the owner of a server project on a plan that does not sync,
+   * whose server projects are all read-only and on their way to deletion. The server project is
+   * untouched. `warn: 'over-limit'` when the local projects already fill the limit.
+   */
+  readonly keep: Permission
 }
 
 /** One project on the page. */
@@ -415,14 +434,14 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
   const sources = join(input.local, input.server, fresh)
   const mine = (source: Source): boolean => source.role === undefined || source.role === 'owner'
   // Remnants and orphans are listed but not counted: the service does not count what it has put
-  // away, and what it no longer lists it does not count at all.
+  // away, and what it no longer lists it does not count at all. On a plan that does not sync the
+  // limit is about this device's projects alone (#398): the server's are read-only there, every
+  // one of them, so they hold no slot that a local project could be refused for.
+  const counted: readonly Kind[] = syncs
+    ? ['synced', 'server', 'local-only', 'promoting']
+    : ['local-only', 'promoting']
   const ownedCount = sources.filter(
-    (source) =>
-      mine(source) &&
-      (source.kind === 'synced' ||
-        source.kind === 'server' ||
-        source.kind === 'local-only' ||
-        source.kind === 'promoting'),
+    (source) => mine(source) && counted.includes(source.kind),
   ).length
   const limit = limitFor(input.reportedLimit)
   const overLimit = exceedsLimit(ownedCount, limit)
@@ -451,6 +470,12 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     [online, 'offline'],
     [fresh, 'stale'],
   ] as const
+
+  /** Keeping adds a local project: said beforehand when that goes past the limit. */
+  const keep = (permission: Permission): Permission =>
+    permission.allowed && !canOwnAnother(ownedCount, input.reportedLimit)
+      ? { allowed: true, warn: 'over-limit' }
+      : permission
 
   function row({ entry, project, kind, role }: Source): Row {
     const owner = role === undefined || role === 'owner'
@@ -508,11 +533,9 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           [syncs, 'plan'],
           [kind === 'promoting' || !overLimit, 'limit'],
         ),
-        // A shared project's owner pays for it, so the caller's own plan does not matter.
-        download: gate<Refusal>([kind === 'server', 'not-applicable'], ...needsServer, [
-          syncs || !owner,
-          'plan',
-        ]),
+        // Any plan (#398): on one that does not sync the copy opens read-only, and that is the
+        // point — the codes are then on this device, whatever happens to the server project.
+        download: gate<Refusal>([kind === 'server', 'not-applicable'], ...needsServer),
         // Online only: the push that proves nothing is pending needs the server (`pushNow`).
         removeLocal: gate<Refusal>([kind === 'synced', 'not-applicable'], ...needsServer),
         // A remnant warns too: archiving pushes first, but only as best it can, and once the
@@ -538,7 +561,11 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           [syncs, 'plan'],
           [canOwnAnother(ownedCount, input.reportedLimit), 'limit'],
         ),
-        export: gate<Refusal>([kind !== 'server' && !inert, 'not-applicable']),
+        // A server-only row is downloaded first (#398), which needs the server.
+        export:
+          kind === 'server'
+            ? gate<Refusal>(...needsServer)
+            : gate<Refusal>([!inert, 'not-applicable']),
         // Owner only, though the service answers a manager too (403 `not-the-owner`): which
         // projects keep the plan's writable slots is the owner's to decide. `not-applicable`
         // rather than `role`, as for putting a project back: a manager has nothing to ask for.
@@ -551,6 +578,7 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           [onServer && !readOnly && owner && lockedOwn.length > 0, 'not-applicable'],
           ...needsServer,
         ),
+        keep: keep(gate<Refusal>([onServer && owner && !syncs, 'not-applicable'], ...needsServer)),
       },
     }
   }

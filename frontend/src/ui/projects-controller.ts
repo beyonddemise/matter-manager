@@ -28,7 +28,11 @@ import {
   resolveCurrentProject,
   writeCurrentProjectId,
 } from './current-project.js'
-import { currentProjectDatabaseName, useProjectDatabase } from './db/project-database.js'
+import {
+  currentProjectDatabaseName,
+  projectReadable,
+  useProjectDatabase,
+} from './db/project-database.js'
 import {
   defaultProjectGiven,
   defaultProjectName,
@@ -38,7 +42,7 @@ import {
 import {
   adoptLegacyCatalogue,
   createLocalProject,
-  detachOrphanedProject,
+  detachServerCopy,
   type LocalProjectDependencies,
   localProjectDefaults,
 } from './local-projects.js'
@@ -539,7 +543,7 @@ export class ProjectsController implements ReactiveController {
    * the server already decided — and until it runs the owner's own data sits read-only.
    *
    * The work (copy before destroy, verified, under the exclusive Web Lock) is
-   * {@link detachOrphanedProject}'s; here it is held like any project action, with the copy's
+   * {@link detachServerCopy}'s; here it is held like any project action, with the copy's
    * replication suspended, so a refresh in the middle can neither reopen the database being
    * emptied nor hand replication a list of its own. When the orphan is the open project, the
    * views move onto the finished copy just before the source is destroyed — same data, and
@@ -571,7 +575,7 @@ export class ProjectsController implements ReactiveController {
         const { projectId } = row
         if (projectId !== undefined) this.sync?.suspend(projectId)
         try {
-          await detachOrphanedProject(row.dbName, store, {
+          await detachServerCopy(row.dbName, store, {
             beforeDestroy: (newDbName) => {
               if (currentProjectDatabaseName() !== row.dbName) return
               writeCurrentProjectId(() => localStorage, newDbName)
@@ -761,6 +765,8 @@ export class ProjectsController implements ReactiveController {
         useProjectDatabase(target.dbName, target.editable)
       },
       refresh,
+      // Unused by a creation, which reads nothing back; the page's own check, for the type.
+      readable: projectReadable,
     }).createSynced(this.input(), request)
   }
 

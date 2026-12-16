@@ -67,6 +67,12 @@ export function reasonText(reason: Reason): string {
       return msg('Not everything could be uploaded, so the local copy was kept. Please try again.')
     case 'name-mismatch':
       return msg('Type the project name exactly to delete it')
+    case 'not-downloaded':
+      return msg('The project could not be downloaded completely. Please try again.')
+    case 'locked':
+      return msg(
+        'This device cannot read the project’s setup codes yet, so nothing was changed. Please try again while online.',
+      )
   }
 }
 
@@ -115,6 +121,8 @@ export function actionText(action: MenuAction): string {
       return msg('Keep this one active')
     case 'makeReadOnly':
       return msg('Make read-only')
+    case 'keep':
+      return msg('Keep on this device')
   }
 }
 
@@ -184,10 +192,51 @@ export function legacyText(limit: number, syncs: boolean, planLimit: number): st
  * The over-limit sentence. Worded as two counts rather than "allows N projects", which would
  * read "allows 1 projects" for a plan of one, and `@lit/localize` has no plural forms.
  */
-export function overLimitText(limit: number, owned: number): string {
+export function overLimitText(limit: number, owned: number, syncs = true): string {
+  return syncs
+    ? msg(
+        str`Projects your plan allows: ${limit}. Projects you own: ${owned}. Everything stays usable, but no new project can be created.`,
+      )
+    : `${localCountsText(limit, owned)} ${msg('Everything stays usable, but no new project can be created.')}`
+}
+
+/**
+ * The limit on a plan that does not sync, which counts this device's projects only (#398). An
+ * unlimited one (`-1`) has no number to name, so only the count is said.
+ */
+function localCountsText(limit: number, owned: number): string {
+  if (limit < 0) return msg(str`Projects on this device: ${owned}.`)
   return msg(
-    str`Projects your plan allows: ${limit}. Projects you own: ${owned}. Everything stays usable, but no new project can be created.`,
+    str`Projects your plan includes on this device: ${limit}. Projects on this device: ${owned}.`,
   )
+}
+
+/**
+ * The read-only grace on a plan that does not sync (#398): every server project is read-only
+ * there, so the plan's limit says nothing about them — it counts this device's projects. Says
+ * both counts, when the server projects go, and the three ways to keep their codes.
+ *
+ * @param readOnly how many of the reader's server projects are read-only
+ */
+export function freeGraceText(
+  limit: number,
+  owned: number,
+  readOnly: number,
+  until: number | undefined,
+): string {
+  const server = msg(str`Projects on the server, read-only on your plan: ${readOnly}.`)
+  const when =
+    until === undefined
+      ? msg('They are archived, and deleted 90 days later.')
+      : msg(str`They are archived on ${dateText(until)}, and deleted 90 days later.`)
+  const ways = msg(
+    str`To keep one, choose “${actionText('keep')}”, “${actionText('download')}” or “${actionText('export')}” in its menu. Upgrade to keep them all in sync.`,
+  )
+  const over =
+    limit >= 0 && owned > limit
+      ? ` ${msg('Everything stays usable, but no new project can be created.')}`
+      : ''
+  return `${localCountsText(limit, owned)}${over} ${server} ${when} ${ways}`
 }
 
 /**
