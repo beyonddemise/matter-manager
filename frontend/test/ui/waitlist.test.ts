@@ -34,6 +34,12 @@ beforeEach(() => rememberAccessToken({ accessToken: 'tok', expiresIn: 3600 }))
 afterEach(() => forgetTokens())
 
 describe('waitlistApi', () => {
+  it('names Home as member on the wire, until backend #105 is deployed (#384)', async () => {
+    const { calls, fetchImpl } = answering(json(200, WAITING))
+    await waitlistApi('/api', fetchImpl).join('home')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ plan: 'member' })
+  })
+
   it('joins with a PUT carrying the plan as JSON, with the bearer token', async () => {
     const { calls, fetchImpl } = answering(json(200, WAITING))
 

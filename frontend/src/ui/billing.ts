@@ -22,7 +22,7 @@
 
 import { msg } from '@lit/localize'
 import type { LocalCache } from '../data/index.js'
-import { isWaitlistPlan, type Plan, readPlan } from '../domain/plan.js'
+import { isWaitlistPlan, type Plan, readPlan, wirePlan } from '../domain/plan.js'
 import { accessToken } from './tokens.js'
 
 /** Stripe's subscription status, as the contract's `Billing.status` enumerates it. */
@@ -272,7 +272,11 @@ export function billingApi(baseUrl: string, fetchImpl: typeof fetch = fetch): Bi
       return plans === undefined ? { kind: 'unknown' } : { kind: 'offer', plans }
     },
     checkout: (plan) =>
-      start('/billing/checkout', { kind: 'already-subscribed' }, JSON.stringify({ plan })),
+      start(
+        '/billing/checkout',
+        { kind: 'already-subscribed' },
+        JSON.stringify({ plan: wirePlan(plan) }),
+      ),
     portal: () => start('/billing/portal', { kind: 'no-billing-account' }),
   }
 }

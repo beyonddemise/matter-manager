@@ -23,12 +23,36 @@ export type Plan = 'free' | 'home' | 'pro'
  *
  * The first paid plan was called `member` until it took its public name, `home`. Profiles cached
  * on devices, and a server not yet deployed, may still say `member`; read strictly, those
- * accounts would show as Free until the next profile fetch. Read only: nothing here ever writes
- * or sends an alias. Remove an entry once no server or cache can hold it.
+ * accounts would show as Free until the next profile fetch. Nothing here writes an alias back;
+ * the one sent is {@link WIRE_PLANS}, for requests, until backend #105 is deployed. Remove an
+ * entry once no server or cache can hold it.
  */
 const PLAN_ALIASES = Object.freeze({
   member: 'home',
 } as const satisfies Record<string, Plan>)
+
+/**
+ * TRANSITIONAL: the name a request body sends for a plan, where it differs from the plan's own.
+ * Remove together with the read alias ({@link PLAN_ALIASES}) once backend #105 is deployed
+ * (issue #384's last checkbox).
+ *
+ * Why: a push to main deploys this frontend at once, while production's backend may still be
+ * the one before #105, which knows only `member`. #105 accepts `member` as a request alias, so
+ * sending it works against both, and the rename can ship before the backend does. Every value
+ * here must read back as its own plan through {@link readPlan}, or a profile reread after the
+ * request would disagree with what was asked for.
+ */
+export const WIRE_PLANS = Object.freeze({
+  home: 'member',
+} as const satisfies Partial<Record<Plan, keyof typeof PLAN_ALIASES>>)
+
+/**
+ * The plan name to put in a request body: {@link WIRE_PLANS} for a plan that has one, the plan
+ * itself otherwise. For request bodies only; nothing read is ever written back through it.
+ */
+export function wirePlan(plan: Plan): string {
+  return Object.hasOwn(WIRE_PLANS, plan) ? WIRE_PLANS[plan as keyof typeof WIRE_PLANS] : plan
+}
 
 /** A plan name as it may arrive from a server or a cache: a {@link Plan}, or a read alias of one. */
 export type PlanName = Plan | keyof typeof PLAN_ALIASES
