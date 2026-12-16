@@ -37,6 +37,7 @@ export {
   facetCounts,
   MAKER_NOT_LISTED,
   MAKER_NOT_LOOKED_UP,
+  MAKER_UNKNOWN,
   makerOf,
   PAIRING_FACETS,
   type PairingFacet,

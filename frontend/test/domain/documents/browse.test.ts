@@ -4,6 +4,7 @@ import {
   facetCounts,
   MAKER_NOT_LISTED,
   MAKER_NOT_LOOKED_UP,
+  MAKER_UNKNOWN,
   makerOf,
   pairingOf,
 } from '../../../src/domain/documents/browse.js'
@@ -552,9 +553,12 @@ describe('facets (#394)', () => {
     commissioningFlow: 'userActionRequired',
     discovery: { softAp: true, ble: true, onNetwork: false },
   })
+  // An 11-digit manual code: no vendor id, so nothing to look up, ever.
   const unknown = device('Mystery', KITCHEN)
+  // A code that names its product, not looked up yet.
+  const pending = device('Pending', KITCHEN, { payload: 'MT:D', vendorId: 0x1234, productId: 1 })
   const unlisted = device('Unlisted', KITCHEN, { catalogSource: 'missing' })
-  const all = [ikeaBulb, ikeaPlug, eveSensor, unknown, unlisted]
+  const all = [ikeaBulb, ikeaPlug, eveSensor, unknown, pending, unlisted]
 
   const shownNames = (groups: ReturnType<typeof browseDevices>) =>
     groups.flatMap((group) => group.devices.map((d) => d.name)).sort()
@@ -562,7 +566,8 @@ describe('facets (#394)', () => {
   describe('what a device offers', () => {
     it('is its manufacturer, or what the catalogue said when it named none', () => {
       expect(makerOf(ikeaBulb)).toBe('IKEA')
-      expect(makerOf(unknown)).toBe(MAKER_NOT_LOOKED_UP)
+      expect(makerOf(unknown)).toBe(MAKER_UNKNOWN)
+      expect(makerOf(pending)).toBe(MAKER_NOT_LOOKED_UP)
       expect(makerOf(unlisted)).toBe(MAKER_NOT_LISTED)
       expect(makerOf(device('Odd', KITCHEN, { catalogSource: 'unusable' }))).toBe(MAKER_NOT_LISTED)
       expect(makerOf(device('Proto', KITCHEN, { catalogSource: 'test-vendor' }))).toBe(
@@ -580,7 +585,7 @@ describe('facets (#394)', () => {
   describe('browsing with facets', () => {
     it('keeps a device matching any chosen value of one property', () => {
       const groups = browseDevices(all, {
-        facets: { makers: ['Eve Systems', MAKER_NOT_LOOKED_UP] },
+        facets: { makers: ['Eve Systems', MAKER_UNKNOWN] },
       })
       expect(shownNames(groups)).toEqual(['Mystery', 'Sensor'])
     })
@@ -607,7 +612,7 @@ describe('facets (#394)', () => {
     it('treats an empty choice as no filter on that property', () => {
       expect(
         shownNames(browseDevices(all, { facets: { makers: [], products: [], pairing: [] } })),
-      ).toHaveLength(5)
+      ).toHaveLength(6)
     })
   })
 
@@ -620,6 +625,7 @@ describe('facets (#394)', () => {
         { value: 'IKEA', count: 2 },
         { value: MAKER_NOT_LOOKED_UP, count: 1 },
         { value: MAKER_NOT_LISTED, count: 1 },
+        { value: MAKER_UNKNOWN, count: 1 },
       ])
       expect(counts.products).toEqual([
         { value: 'Eve Motion', count: 1 },
@@ -647,6 +653,7 @@ describe('facets (#394)', () => {
         'IKEA',
         MAKER_NOT_LOOKED_UP,
         MAKER_NOT_LISTED,
+        MAKER_UNKNOWN,
       ])
     })
 

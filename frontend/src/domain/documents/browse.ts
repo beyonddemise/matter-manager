@@ -62,6 +62,13 @@ export const MAKER_NOT_LOOKED_UP = '@not-looked-up'
 export const MAKER_NOT_LISTED = '@not-listed'
 
 /**
+ * The manufacturer value of a device whose code names no product: an 11-digit manual code, or
+ * a draft with no code yet. No lookup will ever happen, so it is not "not looked up yet".
+ * See {@link MAKER_NOT_LOOKED_UP}.
+ */
+export const MAKER_UNKNOWN = '@unknown'
+
+/**
  * The properties the list can be narrowed by (#394).
  *
  * OR within a property, AND across them: `{ makers: ['IKEA', 'Eve'], pairing: ['ble'] }` keeps
@@ -128,7 +135,8 @@ export function makerOf(device: StoredDevice): string {
   if (name !== undefined) return name
   switch (device.catalogSource) {
     case undefined:
-      return MAKER_NOT_LOOKED_UP
+      // No vendor id: the code names no product, so there is nothing to look up.
+      return device.vendorId === undefined ? MAKER_UNKNOWN : MAKER_NOT_LOOKED_UP
     case 'test-vendor':
       return TEST_VENDOR_NAME
     default:
@@ -325,7 +333,10 @@ export interface FacetCount<T extends string = string> {
 
 /** What the filter offers for each property. See {@link facetCounts}. */
 export interface FacetCounts {
-  /** Names in display order, then {@link MAKER_NOT_LOOKED_UP}, then {@link MAKER_NOT_LISTED}. */
+  /**
+   * Names in display order, then {@link MAKER_NOT_LOOKED_UP}, {@link MAKER_NOT_LISTED} and
+   * {@link MAKER_UNKNOWN}.
+   */
   readonly makers: readonly FacetCount[]
   /** In display order. */
   readonly products: readonly FacetCount[]
@@ -371,7 +382,7 @@ export function facetCounts(
   }
 
   const makers = tally('makers', (device) => [makerOf(device)])
-  const sentinels = [MAKER_NOT_LOOKED_UP, MAKER_NOT_LISTED]
+  const sentinels = [MAKER_NOT_LOOKED_UP, MAKER_NOT_LISTED, MAKER_UNKNOWN]
   const named = [...makers.keys()].filter((value) => !sentinels.includes(value)).sort(compare)
   const products = tally('products', (device) =>
     device.productName === undefined || device.productName === '' ? [] : [device.productName],

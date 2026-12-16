@@ -1580,7 +1580,7 @@ describe('the filter popover (#394)', () => {
     const labels = [...makers.querySelectorAll('wa-checkbox')].map((box) =>
       box.textContent?.replace(/\s+/g, ' ').trim(),
     )
-    expect(labels).toEqual(['Eve Systems (1)', 'IKEA (2)', 'Not looked up yet (1)'])
+    expect(labels).toEqual(['Eve Systems (1)', 'IKEA (2)', 'Manufacturer unknown (1)'])
 
     const pairing = [...element.querySelectorAll('[data-facet="pairing"] wa-checkbox')].map((box) =>
       box.getAttribute('value'),
@@ -1688,15 +1688,25 @@ describe('the filter popover (#394)', () => {
     expect(element.querySelector('[data-export]')?.textContent?.trim()).toBe('Export PDF')
   })
 
-  it('names the not-looked-up value in the interface language', async () => {
+  it('offers the devices whose code names no product as a value of their own', async () => {
     await seedCatalogue()
-    at('#/devices?maker=%40not-looked-up')
+    at('#/devices?maker=%40unknown')
     const element = await list()
 
     expect(shown(element)).toEqual(['device:manual'])
     expect(
       element.querySelector('[data-active-filter]')?.textContent?.replace(/\s+/g, ' ').trim(),
-    ).toBe('Manufacturer: Not looked up yet')
+    ).toBe('Manufacturer unknown')
+
+    await activateLocale('de')
+    await element.updateComplete
+    try {
+      expect(
+        element.querySelector('[data-active-filter]')?.textContent?.replace(/\s+/g, ' ').trim(),
+      ).toBe('Hersteller unbekannt')
+    } finally {
+      await activateLocale('en')
+    }
   })
 
   it('lets a keyboard remove one choice, the room included', async () => {

@@ -24,6 +24,7 @@ import {
   type LabelStock,
   MAKER_NOT_LISTED,
   MAKER_NOT_LOOKED_UP,
+  MAKER_UNKNOWN,
   manufacturerName,
   type PairingFacet,
   ROOM_PATH_SEPARATOR,
@@ -653,6 +654,7 @@ export class DeviceListView extends LitElement {
   private makerLabel(value: string): string {
     if (value === MAKER_NOT_LOOKED_UP) return msg('Not looked up yet')
     if (value === MAKER_NOT_LISTED) return msg('Not in the CSA ledger')
+    if (value === MAKER_UNKNOWN) return msg('Manufacturer unknown')
     if (value === TEST_VENDOR_NAME) return msg('Test vendor')
     return value
   }
@@ -778,7 +780,10 @@ export class DeviceListView extends LitElement {
         ${makers.map((value) =>
           tag(
             'maker',
-            msg(str`Manufacturer: ${this.makerLabel(value)}`),
+            // "Manufacturer: Manufacturer unknown" would say it twice.
+            value === MAKER_UNKNOWN
+              ? msg('Manufacturer unknown')
+              : msg(str`Manufacturer: ${this.makerLabel(value)}`),
             remove({ ...this.facets, makers: makers.filter((other) => other !== value) }),
           ),
         )}
