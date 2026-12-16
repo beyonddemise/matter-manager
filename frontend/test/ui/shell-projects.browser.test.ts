@@ -745,6 +745,27 @@ describe('the default project, My SmartHome (#389)', () => {
     )
   })
 
+  it('makes none while the local index cannot be read: it may hold their project', async () => {
+    const base = isolatedProjectStore()
+    const cache = base.cache()
+    const store = {
+      ...base,
+      signedIn: async () => true,
+      cache: () => ({
+        ...cache,
+        readLocalProjects: async (): Promise<LocalProjectEntry[]> => {
+          throw new Error('storage refused the read')
+        },
+      }),
+    }
+    const { element, storage } = await firstRun({ store })
+
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(storage().getItem('mm-default-project')).toBeNull()
+    expect(await cache.readLocalProjects()).toEqual([])
+  })
+
   it('gives a Home account with a project on another device no second one', async () => {
     const { element, store, createSynced } = await firstRun({
       cachedProfile: profile({ plan: 'home', projectLimit: 3 }),

@@ -37,8 +37,11 @@ export interface DefaultProjectFacts {
   readonly signedIn: boolean
   /** This session's server list, archived included; `undefined` when none was heard. */
   readonly fresh: readonly unknown[] | undefined
-  /** The local index, as this account sees it. */
-  readonly local: readonly LocalProjectEntry[]
+  /**
+   * The local index, as this account sees it; `undefined` when it could not be read, which is
+   * not the same as empty: it may hold the account's project.
+   */
+  readonly local: readonly LocalProjectEntry[] | undefined
   /** Whether this browser already gave the account its default ({@link defaultProjectGiven}). */
   readonly given: boolean
 }
@@ -50,8 +53,8 @@ export interface DefaultProjectFacts {
 export function defaultProjectTarget(facts: DefaultProjectFacts): 'local' | 'synced' | undefined {
   if (!getsDefaultProject(facts.plan) || facts.given) return undefined
   if (!facts.signedIn || facts.account === undefined) return undefined
-  if (facts.fresh === undefined || facts.fresh.length > 0 || facts.local.length > 0)
-    return undefined
+  if (facts.fresh === undefined || facts.fresh.length > 0) return undefined
+  if (facts.local === undefined || facts.local.length > 0) return undefined
   return planSyncs(facts.plan) ? 'synced' : 'local'
 }
 

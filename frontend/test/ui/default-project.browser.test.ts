@@ -68,6 +68,8 @@ describe('where an account’s default project goes', () => {
     // A new token forgets the profile: until it is read, whose browser this is is unknown.
     ['no known account', { account: undefined }],
     ['a default already given here', { given: true }],
+    // An index that could not be read is not an empty one: it may hold their project.
+    ['an unreadable local index', { local: undefined }],
   ] satisfies [string, Partial<DefaultProjectFacts>][])('none with %s', (_case, over) => {
     expect(defaultProjectTarget(facts(over))).toBeUndefined()
   })

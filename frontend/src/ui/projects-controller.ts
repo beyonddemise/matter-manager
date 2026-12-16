@@ -625,7 +625,7 @@ export class ProjectsController implements ReactiveController {
       account,
       signedIn,
       fresh,
-      local: facts.local,
+      local: facts.localUnreadable ? undefined : facts.local,
       given: account !== undefined && defaultProjectGiven(storage, account),
     })
     if (target === undefined || account === undefined) return
