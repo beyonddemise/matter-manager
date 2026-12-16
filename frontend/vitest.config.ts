@@ -8,6 +8,12 @@ const WEST_OF_UTC = 'America/Los_Angeles'
 const WEST_OF_UTC_TESTS = 'test/ui/**/*.west.browser.test.ts'
 
 /**
+ * Run first in every browser test file: gives the file IndexedDB of its own, so what one file
+ * writes is invisible to the next (#372). The file says why it is a PouchDB prefix.
+ */
+const ISOLATE_DATABASES = './test/ui/support/isolate-databases.ts'
+
+/**
  * The frontend's own test configuration.
  *
  * Standalone rather than a project inside a repository-wide config, for the reason
@@ -60,6 +66,7 @@ export default defineConfig({
         resolve: { conditions: ['module', 'browser', 'production'] },
         test: {
           name: 'ui',
+          setupFiles: [ISOLATE_DATABASES],
           include: ['test/ui/**/*.browser.test.ts'],
           exclude: [WEST_OF_UTC_TESTS],
           browser: {
@@ -86,6 +93,7 @@ export default defineConfig({
         resolve: { conditions: ['module', 'browser', 'production'] },
         test: {
           name: 'ui-west',
+          setupFiles: [ISOLATE_DATABASES],
           include: [WEST_OF_UTC_TESTS],
           browser: {
             enabled: true,
