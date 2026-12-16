@@ -2,11 +2,16 @@
 
 Status: planned 2026-12-16. Issues: listed at the end. Spans this repo and `matter-manager-backend`.
 
+Update 2026-12-17: #398 shipped (PR #410). A Free owner can now download a server-only project
+read-only, export it (downloaded first), and keep one on this device. "What happens today" below
+records the state before that work, as the reason for it; ADR 0025 describes the decision as
+built.
+
 ## Goal
 
 A downgrade never costs anyone a pairing code they didn't choose to give up (product principle 1). It is announced before it happens, takes effect when the paid period ends, and offers a way to keep what matters.
 
-## What happens today (facts)
+## What happens today (facts, as of 2026-12-16)
 
 **Triggers.** Every plan change goes through `ProfileService.applyPlan` / `applyCustomerPlan`, which fires `PlanChanged`. `GraceLifecycle.onPlanChanged` handles it in the same request. The changes come from:
 - the Stripe webhook (`BillingService.sync`: `active`, `trialing` and `past_due` keep the plan; everything else becomes Free);
@@ -92,7 +97,7 @@ A downgrade never costs anyone a pairing code they didn't choose to give up (pro
 
 Priority order: the data-loss fix first.
 
-- [ ] beyonddemise/matter-manager#398 Home → Free: Keep on this device, read-only download and export (**first: data loss**)
+- [x] beyonddemise/matter-manager#398 Home → Free: Keep on this device, read-only download and export (**first: data loss**)
 - [ ] beyonddemise/matter-manager-backend#98 Pending plan change from Stripe, on `/profile` (with the Portal set to schedule downgrades at period end)
 - [ ] beyonddemise/matter-manager-backend#99 Pre-choice `keepOnDowngrade`; mails for a scheduled change and for archiving
 - [ ] beyonddemise/matter-manager#397 "Plan change ahead" notice and choose-which-stay-writable (needs backend #98, #99)
