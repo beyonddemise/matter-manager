@@ -8,7 +8,7 @@
  * @module
  */
 
-import type { Plan } from '../domain/plan.js'
+import { type Plan, wirePlan } from '../domain/plan.js'
 import { isProfile, type Profile } from './profile.js'
 import { accessToken } from './tokens.js'
 
@@ -77,7 +77,7 @@ export function waitlistApi(baseUrl: string, fetchImpl: typeof fetch = fetch): W
   }
 
   return {
-    join: (plan) => send('PUT', JSON.stringify({ plan })),
+    join: (plan) => send('PUT', JSON.stringify({ plan: wirePlan(plan) })),
     leave: () => send('DELETE'),
   }
 }

@@ -17,6 +17,7 @@ import {
   isWithinRoom,
   LABEL_STOCKS,
   type LabelStock,
+  manufacturerName,
   ROOM_PATH_SEPARATOR,
   roomPathBreadcrumb,
   type StoredDevice,
@@ -27,6 +28,7 @@ import {
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
 import { projectDatabase, projectIsEditable } from '../db/project-database.js'
 import { displayOrder } from '../i18n/localization.js'
+import { shownManufacturer } from '../i18n/manufacturer.js'
 import { lockedProjectMessage } from '../i18n/problems.js'
 import {
   draftWords,
@@ -38,6 +40,7 @@ import {
 import { ExportCancelled, type InventoryProgress } from '../pdf/progress.js'
 import { fieldValue } from './device-form.js'
 import { draftTag, draftWord, finishButton, shownName } from './draft-marker.js'
+import { pairingTags } from './pairing-tags.js'
 import { projectLine } from './project-line.js'
 import { roomBreadcrumb, roomSpellings } from './room-breadcrumb.js'
 import { roomFromHash } from './room-filter.js'
@@ -437,30 +440,88 @@ export class DeviceListView extends LitElement {
     this.selected = next
   }
 
+  /**
+   * What the catalogue says the device is: `IKEA · TRADFRI bulb` (#393).
+   *
+   * Missing data is stated rather than hidden, because a blank line reads as a rendering fault
+   * and says nothing about whether asking again could help: a code that names no product, never
+   * asked, asked and not listed, or a test vendor the ledger never lists. Catalogue text is untrusted (it comes from the
+   * ledger, or by sync from any client), so it is bound as text and Lit escapes it.
+   *
+   * @returns the line, or `nothing` for a product found with no names (nothing true to say)
+   */
+  private renderCatalog(device: StoredDevice) {
+    const names = [
+      shownManufacturer(manufacturerName(device), msg('Test vendor')),
+      device.productName,
+    ].filter((name): name is string => name !== undefined && name !== '')
+    // Names first, whatever the source says: a device from before `catalogSource` existed can
+    // carry names with no source, and what it carries is still true.
+    if (names.length > 0) {
+      return html`<small class="app-empty" data-catalog="named">${names.join(' · ')}</small>`
+    }
+    switch (device.catalogSource) {
+      case undefined:
+        // No vendor id means a code that names no product (an 11-digit manual code, or a draft
+        // with no code yet): no lookup will ever happen, so "not yet" would promise one.
+        return device.vendorId === undefined
+          ? html`<small class="app-empty" data-catalog="unknown">${msg('Manufacturer unknown')}</small>`
+          : html`<small class="app-empty" data-catalog="not-looked-up">${msg('Not looked up yet')}</small>`
+      case 'missing':
+      case 'unusable':
+        return html`<small class="app-empty" data-catalog="not-listed">${msg('Not in the CSA ledger')}</small>`
+      case 'test-vendor':
+        return html`<small class="app-empty" data-catalog="test-vendor">${msg('Test vendor')}</small>`
+      default:
+        return nothing
+    }
+  }
+
+  /**
+   * One device, as a card (#393): its name, what it is, where it is, and how it pairs.
+   *
+   * **Never the pairing code.** It stays on the device page, so a screenshot of the list never
+   * captures every code in the house (decided 2026-12-16). The pairing *method* is shown,
+   * which is decoded from the code but does not reveal it.
+   *
+   * The name is the link, not the card: the checkbox and the Finish button are targets of their
+   * own, and a card-sized link would swallow them, so ticking a device would also open it.
+   */
   private renderDevice(device: StoredDevice) {
+    const tags = pairingTags(device)
     return html`
-      <li class="wa-cluster wa-gap-s" ?data-disabled=${device.disabled} data-device-id=${device._id}>
-        <!-- Outside the link, deliberately. Inside it, every tick would also navigate to the
-             device — and on a phone the two targets would overlap, so choosing several devices
-             would mean visiting each one. -->
-        <wa-checkbox
-          data-select
-          ?checked=${this.selected.has(device._id)}
-          @change=${() => this.toggleSelected(device._id)}
-          label=${msg(str`Select ${shownName(device)}`)}
-        ></wa-checkbox>
-        <!-- The whole row is the link, not just the name: a target the width of the list is
-             what makes this usable on a phone, which is where a device gets looked up. -->
-        <a class="wa-split app-device app-device-row" href="#/devices/${uuidOf(device._id) ?? ''}">
-          <span class="wa-stack wa-gap-3xs">
-            <span class="wa-cluster wa-gap-xs">${shownName(device)} ${draftTag(device)}</span>
-            ${device.spot === undefined ? '' : html`<small class="app-empty">${device.spot}</small>`}
-          </span>
-          ${device.disabled ? html`<wa-tag variant="neutral">${msg('Disabled')}</wa-tag>` : ''}
-        </a>
-        <!-- Beside the row's link rather than inside it, for the checkbox's reason: one target
-             per action. Only for a draft (#358), and only where it can be saved (#55). -->
-        ${projectIsEditable() ? finishButton(device) : ''}
+      <li ?data-disabled=${device.disabled} data-device-id=${device._id}>
+        <wa-card class="app-device">
+          <div class="wa-flank wa-align-items-start wa-gap-s">
+            <wa-checkbox
+              data-select
+              ?checked=${this.selected.has(device._id)}
+              @change=${() => this.toggleSelected(device._id)}
+            >
+              <!-- The label is the checkbox's content (wa-checkbox has no label attribute),
+                   hidden because the card's heading already says it visibly. -->
+              <span class="wa-visually-hidden">${msg(str`Select ${shownName(device)}`)}</span>
+            </wa-checkbox>
+            <div class="wa-stack wa-gap-2xs">
+              <div class="wa-cluster wa-gap-xs">
+                <h3 class="app-device-name">
+                  <a class="app-device-row" href="#/devices/${uuidOf(device._id) ?? ''}">${shownName(device)}</a>
+                </h3>
+                ${draftTag(device)}
+                ${device.disabled ? html`<wa-tag size="s" variant="neutral" data-disabled-tag>${msg('Disabled')}</wa-tag>` : nothing}
+              </div>
+              ${this.renderCatalog(device)}
+              ${device.spot === undefined ? nothing : html`<small data-spot>${device.spot}</small>`}
+              ${
+                tags.length === 0
+                  ? nothing
+                  : html`<div class="wa-cluster wa-gap-2xs" role="group" aria-label=${msg('Pairing')} data-pairing>${tags}</div>`
+              }
+              <!-- Only for a draft (#358), and only where it can be saved (#55). -->
+              ${projectIsEditable() ? finishButton(device) : nothing}
+            </div>
+          </div>
+        </wa-card>
       </li>
     `
   }
@@ -484,7 +545,7 @@ export class DeviceListView extends LitElement {
                devices with no room: there is no room there to export. -->
           ${this.renderRoomExport(group, groups)}
         </div>
-        <ul class="wa-stack wa-gap-2xs app-device-list">
+        <ul class="wa-grid wa-gap-s app-device-list">
           ${group.devices.map((device) => this.renderDevice(device))}
         </ul>
       </section>
