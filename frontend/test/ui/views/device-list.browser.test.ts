@@ -1764,6 +1764,25 @@ describe('the filter popover (#394)', () => {
     expect(element.querySelector('[data-no-filter-match]')).not.toBeNull()
   })
 
+  it('names the selection the labels take, not everything shown (CodeRabbit on #413)', async () => {
+    await seedCatalogue()
+    at('#/devices?maker=IKEA')
+    const element = await list()
+
+    // Labels take the ticked devices when any are ticked, so "Labels for 2 shown" with one
+    // ticked would promise a sheet it does not print.
+    const box = element.querySelector(
+      '[data-device-id="device:bulb"] [data-select]',
+    ) as HTMLElement & { checked?: boolean }
+    box.checked = true
+    box.dispatchEvent(new Event('change', { bubbles: true }))
+    await element.updateComplete
+
+    expect(element.querySelector('[data-labels]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Labels for 1 selected',
+    )
+  })
+
   it('names the filters, not only the search, when both leave nothing', async () => {
     await seedCatalogue()
     at('#/devices?maker=Eve%20Systems')

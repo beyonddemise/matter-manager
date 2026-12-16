@@ -173,6 +173,18 @@ type FacetName = keyof DeviceFacets
  * ticking it would add, which depends on every *other* property's choice but not on the other
  * manufacturers ticked, since those combine with OR.
  */
+/**
+ * The product value of a device: its product name, trimmed, or `undefined` for none.
+ *
+ * Why trimmed: the catalogue never writes a padded or blank name, but a synced document can
+ * carry one, and the address trims what it reads back. Offering the raw name would make a
+ * choice that, once read back, no longer matches the device it came from.
+ */
+function productOf(device: StoredDevice): string | undefined {
+  const name = device.productName?.trim()
+  return name === undefined || name === '' ? undefined : name
+}
+
 function matchesFacets(device: StoredDevice, facets: DeviceFacets, except?: FacetName): boolean {
   const chosen = (name: FacetName) => (name === except ? undefined : facets[name])
   const makers = chosen('makers')
@@ -181,7 +193,7 @@ function matchesFacets(device: StoredDevice, facets: DeviceFacets, except?: Face
   if (
     products !== undefined &&
     products.length > 0 &&
-    (device.productName === undefined || !products.includes(device.productName))
+    !products.includes(productOf(device) ?? '')
   ) {
     return false
   }
@@ -384,9 +396,10 @@ export function facetCounts(
   const makers = tally('makers', (device) => [makerOf(device)])
   const sentinels = [MAKER_NOT_LOOKED_UP, MAKER_NOT_LISTED, MAKER_UNKNOWN]
   const named = [...makers.keys()].filter((value) => !sentinels.includes(value)).sort(compare)
-  const products = tally('products', (device) =>
-    device.productName === undefined || device.productName === '' ? [] : [device.productName],
-  )
+  const products = tally('products', (device) => {
+    const product = productOf(device)
+    return product === undefined ? [] : [product]
+  })
   const pairing = tally('pairing', pairingOf)
 
   const entries = <T extends string>(counts: Map<T, number>, order: readonly T[]) =>

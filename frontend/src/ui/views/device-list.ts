@@ -1154,9 +1154,19 @@ export class DeviceListView extends LitElement {
 
   override render() {
     const groups = this.groups()
+    // Counted only when narrowed: an un-narrowed list with nothing in it (an empty project, or
+    // every device disabled) still exports, as a page saying so, because a zero-page PDF does
+    // not open (docs/tasks/todo-32.md). A narrowed list that shows nothing has a filter to
+    // change instead, so its exports are refused.
     const shownCount = this.narrowed()
       ? groups.reduce((sum, group) => sum + group.devices.length, 0)
       : undefined
+    // Labels take the ticked devices when any are ticked (see onExportLabels), so they count
+    // and name those, not everything shown.
+    const labelCount =
+      this.selected.size === 0
+        ? shownCount
+        : countSelected(groups, { kind: 'devices', ids: this.selected })
 
     return html`
       <div class="wa-stack wa-gap-l">
@@ -1191,13 +1201,19 @@ export class DeviceListView extends LitElement {
             <wa-button
               data-labels
               appearance="outlined"
-              ?disabled=${this.exporting || !this.loaded || shownCount === 0}
+              ?disabled=${this.exporting || !this.loaded || labelCount === 0}
               @click=${() => {
                 this.labelsOpen = true
               }}
             >
               <wa-icon slot="start" name="tags"></wa-icon>
-              ${shownCount === undefined ? msg('Labels') : msg(str`Labels for ${shownCount} shown`)}
+              ${
+                this.selected.size > 0
+                  ? msg(str`Labels for ${labelCount} selected`)
+                  : shownCount === undefined
+                    ? msg('Labels')
+                    : msg(str`Labels for ${shownCount} shown`)
+              }
             </wa-button>
             <wa-button
               data-export

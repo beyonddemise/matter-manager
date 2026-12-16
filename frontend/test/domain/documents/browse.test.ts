@@ -657,6 +657,19 @@ describe('facets (#394)', () => {
       ])
     })
 
+    it('reads a product name the way it is shown, trimmed (CodeRabbit on #413)', () => {
+      // A synced document can carry a padded or blank name that the catalogue never writes.
+      // The address trims what it reads back, so offering " Bulb " would be a choice that
+      // hides the very device it came from.
+      const padded = device('Padded', KITCHEN, { productName: ' Bulb ' })
+      const blank = device('Blank', KITCHEN, { productName: '   ' })
+
+      expect(facetCounts([padded, blank]).products).toEqual([{ value: 'Bulb', count: 1 }])
+      expect(
+        shownNames(browseDevices([padded, blank], { facets: { products: ['Bulb'] } })),
+      ).toEqual(['Padded'])
+    })
+
     it('counts within the search, the room and the disabled filter', () => {
       const off = device('Off', KITCHEN, { vendorName: 'Old Co', disabled: true })
       expect(facetCounts([...all, off]).makers.map((entry) => entry.value)).not.toContain('Old Co')

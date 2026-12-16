@@ -1808,6 +1808,10 @@
   <source>Manufacturer unknown</source>
   <target>Hersteller unbekannt</target>
 </trans-unit>
+<trans-unit id="s001a2201471e32b8">
+  <source>Labels for <x id="0" equiv-text="${labelCount}"/> selected</source>
+  <target>Etiketten für <x id="0" equiv-text="${labelCount}"/> ausgewählte</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

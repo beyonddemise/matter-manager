@@ -11,6 +11,7 @@
     export const templates = {
       'add-device.step.name': `Benennen`,
 'draft.marker': `Entwurf`,
+'s001a2201471e32b8': str`Etiketten für ${0} ausgewählte`,
 's00cc69de9754e891': `Projektübergabe`,
 's012da7dfcc47a657': `Diese Projekte haben möglicherweise Änderungen, die nicht auf dem Server sind. Wenn Sie sich abmelden, werden sie von diesem Gerät entfernt.`,
 's01924e0434d0960b': str`${0} auswählen`,
