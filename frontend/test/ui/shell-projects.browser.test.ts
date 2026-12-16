@@ -57,6 +57,7 @@ import {
   refresherReporting,
   refresherUnreachable,
 } from './refresher-stub.js'
+import { shownDay } from './support/dates.js'
 import {
   destroyProjectStores,
   isolatedProjectStore,
@@ -2749,7 +2750,7 @@ describe('upgrading', () => {
     await waitUntil(() => dialog.querySelector('[data-waiting]') !== null, 'not waiting')
 
     expect(text(dialog.querySelector('[data-waiting]'))).toBe(
-      'You are on the waitlist for Pro (since Oct 9, 2026).',
+      `You are on the waitlist for Pro (since ${shownDay(AT)}).`,
     )
     expect(joinButtons(dialog)).toEqual(['home'])
     expect(texts(dialog, '[data-join]')).toEqual(['Change to Home'])
@@ -2867,7 +2868,7 @@ describe('upgrading', () => {
 
     expect(element.session).toBe('offline-held')
     expect(text(dialog.querySelector('[data-waiting]'))).toBe(
-      'You are on the waitlist for Pro (since Oct 9, 2026).',
+      `You are on the waitlist for Pro (since ${shownDay(AT)}).`,
     )
     expect(dialog.querySelector('[data-sign-in-waitlist]')).toBeNull()
     const actions = [...dialog.querySelectorAll('[data-join], [data-leave-waitlist]')] as Array<
@@ -3421,7 +3422,7 @@ describe('upgrading', () => {
     await waitUntil(() => dialog.querySelector('[data-waiting]') !== null, 'not waiting')
 
     expect(text(dialog.querySelector('[data-waiting]'))).toBe(
-      'Sie stehen auf der Warteliste für Pro (seit 09.10.2026).',
+      `Sie stehen auf der Warteliste für Pro (seit ${shownDay(AT, 'de')}).`,
     )
     ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(

@@ -16,6 +16,7 @@ import {
   reasonText,
   swapText,
 } from '../../../src/ui/views/projects-text.js'
+import { shownDay } from '../support/dates.js'
 
 /**
  * The projects page's sentences, without the page: every reason has one, and each reads in the
@@ -158,15 +159,15 @@ describe('the read-only grace in words (#211, #284)', () => {
   const DELETE = 1_797_768_000 // 2026-12-20
 
   it('dates a deadline in the interface’s language', async () => {
-    expect(dateText(GRACE)).toBe('Oct 26, 2026')
+    expect(dateText(GRACE)).toBe(`${shownDay(GRACE)}`)
     await activateLocale('de')
-    expect(dateText(GRACE)).toBe('26.10.2026')
+    expect(dateText(GRACE)).toBe(`${shownDay(GRACE, 'de')}`)
   })
 
   it('tells the owner why a project is read-only, until when, and how to restore it', () => {
     const said = lifecycleText({ state: 'read-only', until: GRACE }, true)
     expect(said).toContain('over your plan’s project limit')
-    expect(said).toContain('Oct 26, 2026')
+    expect(said).toContain(`${shownDay(GRACE)}`)
     expect(said).toContain('Upgrade')
     expect(said).toContain('Keep this one active')
   })
@@ -174,7 +175,7 @@ describe('the read-only grace in words (#211, #284)', () => {
   it('tells a collaborator whose limit it is, and that the owner restores it', () => {
     const said = lifecycleText({ state: 'read-only', until: GRACE }, false)
     expect(said).toContain('its owner’s plan')
-    expect(said).toContain('Oct 26, 2026')
+    expect(said).toContain(`${shownDay(GRACE)}`)
     expect(said).toContain('Only the owner')
     expect(said).not.toContain('Keep this one active')
   })
@@ -188,7 +189,7 @@ describe('the read-only grace in words (#211, #284)', () => {
   it('says a project the grace archived is deleted on a date, and that upgrading restores it', () => {
     const said = lifecycleText({ state: 'auto-archived', deleteAfter: DELETE }, true)
     expect(said).toContain('plan’s project limit')
-    expect(said).toContain('Dec 20, 2026')
+    expect(said).toContain(`${shownDay(DELETE)}`)
     expect(said).toContain('Upgrading brings it back')
     expect(lifecycleText({ state: 'auto-archived', deleteAfter: DELETE }, false)).toContain(
       'Only the owner',
@@ -204,7 +205,7 @@ describe('the read-only grace in words (#211, #284)', () => {
     const said = graceText(1, 3, GRACE)
     expect(said).toContain('Projects your plan allows: 1')
     expect(said).toContain('Projects you own: 3')
-    expect(said).toContain('read-only until Oct 26, 2026')
+    expect(said).toContain(`read-only until ${shownDay(GRACE)}`)
     expect(said).toContain('deleted 90 days later')
     expect(said).toContain('Upgrade')
     expect(graceText(1, 3, undefined)).not.toMatch(/until/)
@@ -231,12 +232,12 @@ describe('the read-only grace in words (#211, #284)', () => {
   it('says all of it in German, formally', async () => {
     await activateLocale('de')
     const owner = lifecycleText({ state: 'read-only', until: GRACE }, true)
-    expect(owner).toContain('26.10.2026')
+    expect(owner).toContain(`${shownDay(GRACE, 'de')}`)
     expect(owner).toContain('Ihr')
     expect(lifecycleText({ state: 'auto-archived', deleteAfter: DELETE }, true)).toContain(
-      '20.12.2026',
+      `${shownDay(DELETE, 'de')}`,
     )
-    expect(graceText(1, 3, GRACE)).toContain('26.10.2026')
+    expect(graceText(1, 3, GRACE)).toContain(`${shownDay(GRACE, 'de')}`)
     expect(swapText()).toContain('Sie')
     expect(actionText('keepActive')).toBe('Dieses Projekt aktiv halten')
     expect(reasonText('not-the-owner')).toBe('Nur der Eigentümer kann das wählen')
@@ -251,7 +252,7 @@ describe('the downgrade to Free (#398)', () => {
     expect(said).toContain('Projects your plan includes on this device: 1.')
     expect(said).toContain('Projects on this device: 0.')
     expect(said).toContain('Projects on the server, read-only on your plan: 3.')
-    expect(said).toContain('archived on Oct 26, 2026, and deleted 90 days later')
+    expect(said).toContain(`archived on ${shownDay(GRACE)}, and deleted 90 days later`)
     expect(said).toContain('“Keep on this device”, “Download” or “Export project”')
     expect(said).not.toContain('no new project')
     expect(freeGraceText(1, 2, 3, undefined)).toContain('no new project can be created')
@@ -271,7 +272,7 @@ describe('the downgrade to Free (#398)', () => {
   it('says it in German, formally', async () => {
     await activateLocale('de')
     const said = freeGraceText(1, 0, 3, GRACE)
-    expect(said).toContain('26.10.2026')
+    expect(said).toContain(`${shownDay(GRACE, 'de')}`)
     expect(said).toContain('„Auf diesem Gerät behalten“')
     expect(said).toContain('Wechseln Sie')
     expect(reasonText('locked')).toContain('Sie')
