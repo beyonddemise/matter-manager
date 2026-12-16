@@ -20,6 +20,8 @@ import {
   SYNCED_PLANS,
   showsUpgrade,
   UNHEARD_PROJECT_LIMIT,
+  WIRE_PLANS,
+  wirePlan,
   withinLimit,
 } from '../../src/domain/plan.js'
 
@@ -219,4 +221,16 @@ describe('reading a plan name from outside this build', () => {
       expect(readPlan(key)).toBeUndefined()
     },
   )
+})
+
+describe('the plan name a request carries, until backend #105 is deployed (#384)', () => {
+  it('sends Home as member, which servers before and after #105 both accept', () => {
+    expect(PLANS.map(wirePlan)).toEqual(['free', 'member', 'pro'])
+  })
+
+  it('names only plans that read back as themselves', () => {
+    // What is sent must come back as the same plan, or a reread profile would disagree.
+    for (const plan of PLANS) expect(readPlan(wirePlan(plan))).toBe(plan)
+    expect(Object.keys(WIRE_PLANS)).toEqual(['home'])
+  })
 })
