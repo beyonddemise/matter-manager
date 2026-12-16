@@ -3035,9 +3035,10 @@ describe('upgrading', () => {
 
     ;(dialog.querySelector('[data-leave-waitlist]') as HTMLElement).click()
     await waitUntil(() => dialog.querySelector('[data-waiting]') === null, 'never left')
+    // The words can land a render after the waiting state goes (a CI flake on #410).
+    await waitUntil(() => text(status) === 'You left the waitlist.', 'never said it left')
 
     expect(dialog.querySelector('[data-waitlist-status]')).toBe(status)
-    expect(text(status)).toBe('You left the waitlist.')
     // Said once: the shell's region speaks only when the dialog goes away.
     expect(text(element.querySelector('[data-status-announcement]'))).toBe('')
 
