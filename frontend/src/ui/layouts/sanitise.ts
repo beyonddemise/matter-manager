@@ -1059,7 +1059,8 @@ function purify(root: Element, removed: RemovedCounts): SVGSVGElement | undefine
     else if ('attribute' in entry && entry.attribute !== null && entry.from instanceof Element)
       countAttribute(entry.from, entry.attribute, removed)
   }
-  const svg = body.firstChild
+  // DOMPurify 3.5.1 types the result as nullable; no body means nothing survived, so fail closed.
+  const svg = body?.firstChild
   if (!(svg instanceof SVGSVGElement) || svg.namespaceURI !== SVG_NS) return undefined
 
   // The backstop: the same reference rule over the finished tree, in case a future DOMPurify

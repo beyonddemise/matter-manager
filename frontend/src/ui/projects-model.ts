@@ -331,13 +331,7 @@ export interface ProjectsInput {
  * does not vanish from the page unexplained before the server deletes it.
  */
 type Kind =
-  | 'local-only'
-  | 'promoting'
-  | 'remnant'
-  | 'orphan'
-  | 'synced'
-  | 'server'
-  | 'grace-archived'
+  'local-only' | 'promoting' | 'remnant' | 'orphan' | 'synced' | 'server' | 'grace-archived'
 
 const LOCATIONS: Readonly<Record<Kind, Location>> = {
   'local-only': 'local',
