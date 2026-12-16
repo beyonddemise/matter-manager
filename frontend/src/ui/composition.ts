@@ -31,6 +31,7 @@ import {
   localDatabase,
   localProfileCache,
   rawDatabase,
+  recheckSchemaOnInboundMarkers,
   refreshKeyStateOnInboundKeys,
   removeLocalDatabases,
 } from './db/project-database.js'
@@ -407,7 +408,12 @@ export function projectSync(
     // Before the view notification, on both inbound paths: an inbound `key:*` document means
     // the database's memoised key state (#302) is stale, and the re-read `onIncoming` triggers
     // must already decrypt with the fresh one.
-    onInboundDocs: refreshKeyStateOnInboundKeys,
+    // And a `schema:*` marker means a newer client has written here (#373): the views must
+    // drop their editing controls and the shell offer the update.
+    onInboundDocs: (dbName, docIds) => {
+      refreshKeyStateOnInboundKeys(dbName, docIds)
+      recheckSchemaOnInboundMarkers(dbName, docIds)
+    },
     ...(onState === undefined ? {} : { onState }),
     ...(onIncoming === undefined ? {} : { onIncoming }),
   })

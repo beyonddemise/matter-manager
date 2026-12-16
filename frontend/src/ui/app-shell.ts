@@ -32,12 +32,13 @@ import {
 } from './composition.js'
 import { browserConnectivity, type ConnectivitySource, watchConnectivity } from './connectivity.js'
 import { PROJECT_CHANGED } from './current-project.js'
-import { localDatabase } from './db/project-database.js'
+import { localDatabase, projectNeedsUpdate } from './db/project-database.js'
 import type { EmailSignIn, StartOutcome, VerifyOutcome } from './email-signin.js'
 import { negotiateLocale } from './i18n/locale.js'
 import { activateLocale, getLocale } from './i18n/localization.js'
 import { followedAddress, type LeaveGuard, leaveGuardIn, samePage } from './leave-guard.js'
 import { type LocalProjectDependencies, localProjectDefaults } from './local-projects.js'
+import { renderNewerSchemaNotice } from './newer-schema-notice.js'
 import type { PasskeySignIn, PasskeySignInOutcome } from './passkey-signin.js'
 import { type PlanMatrix, type PlansApi, resolvePlanMatrix } from './plans.js'
 import { cachedProfileOf, type PlanRequest, type Profile } from './profile.js'
@@ -431,6 +432,8 @@ export class AppShell extends LitElement implements ViewHost {
    * nobody is looking at) and a new one starts over the new project, when signed in and online.
    */
   private readonly onProjectChanged = (): void => {
+    // The newer-schema notice (#373) follows the open project, and it is read, not held.
+    this.requestUpdate()
     this.stopBackfill()
     if (this.session === 'signed-in' && this.online) this.triggerBackfill()
   }
@@ -1104,6 +1107,15 @@ export class AppShell extends LitElement implements ViewHost {
           window.location.reload()
         }))
     take(waiting)
+  }
+
+  /**
+   * The newer-schema notice's Update (#373): the waiting update if there is one, otherwise a
+   * reload, which fetches the newest deployed shell because it is served network-first.
+   */
+  private readonly onUpdateForSchema = (): void => {
+    if (this.updateReady !== undefined) this.onTakeUpdate()
+    else (this.reloadPage ?? (() => window.location.reload()))()
   }
 
   /** Advances the preference one step around light → dark → system → light. */
@@ -1950,6 +1962,7 @@ export class AppShell extends LitElement implements ViewHost {
                   </wa-callout>
                 `
           }
+          ${projectNeedsUpdate() ? renderNewerSchemaNotice(this.onUpdateForSchema) : ''}
           ${
             this.sessionEndedNotice
               ? html`<wa-callout variant="warning" data-session-ended>

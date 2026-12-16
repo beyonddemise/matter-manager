@@ -96,6 +96,15 @@ export {
   type RemarkAuthor,
   remarksNewestFirst,
 } from './documents/remark.js'
+export {
+  newestSchemaOf,
+  SCHEMA_MARKER_PREFIX,
+  SCHEMA_VERSION,
+  type SchemaMarker,
+  schemaMarker,
+  schemaMarkerRange,
+  schemaVersionOf,
+} from './documents/schema.js'
 export type {
   CatalogSource,
   DeviceDiscovery,

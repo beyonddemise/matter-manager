@@ -19,9 +19,11 @@ import {
   documentTypeOf,
   idRange,
   type Revision,
+  schemaVersionOf,
   type Unsaved,
 } from '../domain/index.js'
 import type { Conflicted } from './conflicts.js'
+import { recordSchema } from './schema-gate.js'
 
 /**
  * Encrypts and decrypts one field value, bound to its document and field (#302).
@@ -112,6 +114,30 @@ export class StaleLockedDocumentError extends ProjectLockedError {
     this.message = `This document was read while its project was locked, so ${operation} it is refused; read it again first.`
   }
 }
+
+/**
+ * A write was refused because the project holds documents of a newer schema than this build
+ * understands (#373).
+ *
+ * Not a {@link ProjectLockedError}: the remedy is different. A locked project waits for its key
+ * and unlocks by itself; this one needs the reader to update the application, and saying
+ * "after the next sync" would send them waiting for something that never comes.
+ */
+export class ProjectNeedsUpdateError extends Error {
+  override readonly name = 'ProjectNeedsUpdateError'
+
+  constructor(operation: string) {
+    super(
+      `This project holds data from a newer version of Matter Manager, so ${operation} is refused until this one is updated.`,
+    )
+  }
+}
+
+/**
+ * Whether the project holds a newer schema than this build understands. Asked per operation;
+ * see `schema-gate.ts`.
+ */
+export type SchemaGate = () => Promise<boolean>
 
 /** Normalises the two accepted forms of a key state argument. */
 export async function keyStateOf(
@@ -239,6 +265,9 @@ function isMissing(error: unknown): boolean {
  *   `manualCode` are encrypted on the way in and decrypted on the way out. Locked: reads omit the
  *   two fields and mark the document ({@link LockedDocument}), writes throw
  *   {@link ProjectLockedError}.
+ * @param newerSchema whether the project holds a newer schema than this build (#373), asked per
+ *   operation. When it does, every write throws {@link ProjectNeedsUpdateError} and reads answer
+ *   the winning revision unresolved. Omitted means never, for `mm-local`-style databases.
  */
 export function repository<T extends Revision>(
   database: PouchDB.Database,
@@ -246,9 +275,22 @@ export function repository<T extends Revision>(
   now: () => string,
   resolve: (document: Conflicted<T>) => Promise<T>,
   keyState?: KeyState | KeyStateProvider,
+  newerSchema: SchemaGate = async () => false,
 ): Repository<T> {
   /** The key state right now — asked per operation, which is what lets F7 unlock in place. */
   const currentKeyState = (): Promise<KeyState | undefined> => keyStateOf(keyState)
+
+  /**
+   * How a read answers a document: resolved, unless the project is of a newer schema (#373).
+   * Then the winning revision is answered as it stands, because resolution writes (the merge and
+   * the prune), and a merge written by a build that does not know every shape it is merging is
+   * the loss #373 exists to prevent. The conflict waits for a build that does.
+   */
+  const settle = async (document: Conflicted<T>, newer: boolean): Promise<T> => {
+    if (!newer) return resolve(document)
+    const { _conflicts: _, ...winner } = document
+    return winner as unknown as T
+  }
 
   /**
    * {@link revisionReadsLocked}, over every revision the read could surface.
@@ -304,6 +346,7 @@ export function repository<T extends Revision>(
     // them. The marker survives every planner (they all spread the document they are given),
     // which is what makes this check reachable from the views.
     if (isLockedDocument(document)) throw new StaleLockedDocumentError('saving')
+    if (await newerSchema()) throw new ProjectNeedsUpdateError('saving')
     const state = await currentKeyState()
     // There is no DEK to encrypt with, and the caller's document — read with the ciphertext
     // dropped — would overwrite the stored secret with nothing.
@@ -326,6 +369,8 @@ export function repository<T extends Revision>(
         : await withSecretFields(document, (field, value) =>
             state.cipher.encrypt(document._id, field, value),
           )
+    // The marker first, so no replica ever holds the document without it (#373).
+    await recordSchema(database, schemaVersionOf(document))
     const { rev } = await database.put(stored as unknown as PouchDB.Core.PutDocument<object>)
     // The caller gets the document back as it handed it over — plaintext — with its new `_rev`:
     // the return value is what views keep and re-save, and ciphertext must never reach them.
@@ -355,12 +400,13 @@ export function repository<T extends Revision>(
       // ciphertext met keyless too (see `readsLocked`).
       const state = await currentKeyState()
       if (await readsLocked(document, state)) return lockedView(document)
+      const newer = await newerSchema()
 
       // Outside the guard, and that placement is the whole point. Resolving reads each losing
       // revision by `_rev`, and one of those can be gone — compacted away, or removed by
       // another resolver — which raises the same 404 this document's own absence would. Inside
       // the guard that becomes "there is no such device", about a device that is right there.
-      return decrypted(await resolve(document), state)
+      return decrypted(await settle(document, newer), state)
     },
 
     async list(): Promise<T[]> {
@@ -370,6 +416,7 @@ export function repository<T extends Revision>(
         conflicts: true,
       })
       const state = await currentKeyState()
+      const newer = await newerSchema()
       // A ranged `_all_docs` omits deleted documents entirely - verified, rather than assumed
       // from the shape of the API - so `doc` is in practice always present. The guard is a
       // type-level one: the row type declares `doc` optional (it genuinely is absent for a
@@ -384,7 +431,7 @@ export function repository<T extends Revision>(
         documents.map(async (document) =>
           (await readsLocked(document, state))
             ? lockedView(document)
-            : decrypted(await resolve(document), state),
+            : decrypted(await settle(document, newer), state),
         ),
       )
     },
@@ -402,6 +449,7 @@ export function repository<T extends Revision>(
     async remove(document: T): Promise<void> {
       // Refused like the saves: not because a tombstone could leak anything, but because a
       // deletion is a write the reader decided on while unable to see what they were deleting.
+      if (await newerSchema()) throw new ProjectNeedsUpdateError('deleting')
       if ((await currentKeyState())?.kind === 'locked') throw new ProjectLockedError('deleting')
       // And a deletion decided on a locked read stays refused after the unlock, for the same
       // reason: the reader confirmed it without being able to see the code it destroys.
