@@ -130,10 +130,6 @@
   <source>Show disabled devices</source>
   <target>Deaktivierte Geräte anzeigen</target>
 </trans-unit>
-<trans-unit id="s93cbb1eaad49e46c">
-  <source>Every device you have is disabled. Tick "Show disabled devices" to see them.</source>
-  <target>Alle Ihre Geräte sind deaktiviert. Aktivieren Sie „Deaktivierte Geräte anzeigen“, um sie zu sehen.</target>
-</trans-unit>
 <trans-unit id="s707c598005cdf20d">
   <source>QR code for commissioning this device</source>
   <target>QR-Code zur Inbetriebnahme dieses Geräts</target>
@@ -1720,9 +1716,90 @@
   <source>Not in the CSA ledger</source>
   <target>Nicht im CSA-Verzeichnis</target>
 </trans-unit>
+<trans-unit id="s7c95876637f6a9d7">
+  <source>Filter</source>
+  <target>Filter</target>
+</trans-unit>
+<trans-unit id="sfd0d415f062ad754">
+  <source>, active filters: <x id="0" equiv-text="${active}"/></source>
+  <target>, aktive Filter: <x id="0" equiv-text="${active}"/></target>
+</trans-unit>
+<trans-unit id="s6b0a14bda98f0c18">
+  <source>Pairing method</source>
+  <target>Kopplungsart</target>
+</trans-unit>
+<trans-unit id="s9f3be2129b566e4c">
+  <source>Manufacturer: <x id="0" equiv-text="${this.makerLabel(value)}"/></source>
+  <target>Hersteller: <x id="0" equiv-text="${this.makerLabel(value)}"/></target>
+</trans-unit>
+<trans-unit id="s6ffca2c5eaed9788">
+  <source>Product: <x id="0" equiv-text="${value}"/></source>
+  <target>Produkt: <x id="0" equiv-text="${value}"/></target>
+</trans-unit>
+<trans-unit id="s91951c396ca2a7f9">
+  <source>Pairing: <x id="0" equiv-text="${pairingLabel(value)}"/></source>
+  <target>Kopplung: <x id="0" equiv-text="${pairingLabel(value)}"/></target>
+</trans-unit>
+<trans-unit id="sac67b7e2d513f58f">
+  <source>Disabled devices shown</source>
+  <target>Deaktivierte Geräte sichtbar</target>
+</trans-unit>
+<trans-unit id="s8cda828dac449ea5">
+  <source>Clear all</source>
+  <target>Alle entfernen</target>
+</trans-unit>
+<trans-unit id="s724ce0bea627a1fe">
+  <source><x id="0" equiv-text="${shown}"/> of <x id="1" equiv-text="${total}"/> devices shown</source>
+  <target><x id="0" equiv-text="${shown}"/> von <x id="1" equiv-text="${total}"/> Geräten angezeigt</target>
+</trans-unit>
+<trans-unit id="s4c6c2d8110e62592">
+  <source>No devices match the chosen filters.</source>
+  <target>Keine Geräte entsprechen den gewählten Filtern.</target>
+</trans-unit>
+<trans-unit id="sb2cf682e084baea4">
+  <source>Every device you have is disabled. Tick "Show disabled devices" under Filter to see them.</source>
+  <target>Alle Ihre Geräte sind deaktiviert. Aktivieren Sie unter „Filter“ die Option „Deaktivierte Geräte anzeigen“, um sie zu sehen.</target>
+</trans-unit>
+<trans-unit id="s34a55e3393f05d6a">
+  <source>Export <x id="0" equiv-text="${shownCount}"/> shown as PDF</source>
+  <target><x id="0" equiv-text="${shownCount}"/> angezeigte als PDF exportieren</target>
+</trans-unit>
+<trans-unit id="sa3fb902615178a7f">
+  <source>Export <x id="0" equiv-text="${shownCount}"/> shown as Excel</source>
+  <target><x id="0" equiv-text="${shownCount}"/> angezeigte als Excel exportieren</target>
+</trans-unit>
+<trans-unit id="s0815167fb1d68b0c">
+  <source>Standard pairing</source>
+  <target>Standardkopplung</target>
+</trans-unit>
+<trans-unit id="sea4f08110bb8f15d">
+  <source>Remove</source>
+  <target>Entfernen</target>
+</trans-unit>
+<trans-unit id="s5fe6319c10835260">
+  <source>Export <x id="0" equiv-text="${single}"/> shown in this room</source>
+  <target><x id="0" equiv-text="${single}"/> angezeigte in diesem Raum exportieren</target>
+</trans-unit>
+<trans-unit id="s5ee6e2ff26bb55fc">
+  <source>Nothing matches “<x id="0" equiv-text="${query}"/>” with the chosen filters.</source>
+  <target>Mit den gewählten Filtern passt nichts zu „<x id="0" equiv-text="${query}"/>“.</target>
+</trans-unit>
+<trans-unit id="sb048cc93f8a6764a">
+  <source>Labels for <x id="0" equiv-text="${shownCount}"/> shown</source>
+  <target>Etiketten für <x id="0" equiv-text="${shownCount}"/> angezeigte</target>
+</trans-unit>
+<trans-unit id="s91a4365d1be7c4d3">
+  <source> (<x id="0" equiv-text="${shownIn(path)}"/> shown)</source>
+  <target> (<x id="0" equiv-text="${shownIn(path)}"/> angezeigt)</target>
+  <note from="lit-localize">Follows a room in the export menu when the list is filtered.</note>
+</trans-unit>
 <trans-unit id="s4627e9cb3b348a4a">
   <source>Manufacturer unknown</source>
   <target>Hersteller unbekannt</target>
+</trans-unit>
+<trans-unit id="s001a2201471e32b8">
+  <source>Labels for <x id="0" equiv-text="${labelCount}"/> selected</source>
+  <target>Etiketten für <x id="0" equiv-text="${labelCount}"/> ausgewählte</target>
 </trans-unit>
 </body>
 </file>

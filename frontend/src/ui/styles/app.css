@@ -330,6 +330,16 @@ device-view {
   background-color: var(--wa-color-neutral-fill-quiet);
 }
 
+/* The filter popover (#394). A project with thirty manufacturers made it taller than a phone, so
+   the boxes at the bottom were off the screen with no way to reach them. Its documented body
+   part scrolls instead. Why 45%: the popover flips above or below its button but does not size
+   itself to the room left, and the space above and below the button together is the viewport
+   less the button, so one side always holds just under half of it. */
+.app-filter-popover::part(body) {
+  max-block-size: 45dvh;
+  overflow-y: auto;
+}
+
 .app-remarks {
   margin: 0;
   padding: 0;
