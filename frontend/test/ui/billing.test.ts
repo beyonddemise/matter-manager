@@ -299,12 +299,6 @@ describe('a plan change ahead (#397)', () => {
     )
   })
 
-  it('keeps the new plan’s project limit when the server names one', () => {
-    expect(
-      pendingChangeOf(billing({ plan: 'home', at: '2027-01-15T12:00:00Z', projectLimit: 3 })),
-    ).toMatchObject({ projectLimit: 3 })
-  })
-
   it.each([
     ['absent', undefined],
     ['null', null],
@@ -320,11 +314,5 @@ describe('a plan change ahead (#397)', () => {
 
   it('is nothing without a subscription', () => {
     expect(pendingChangeOf(undefined)).toBeUndefined()
-  })
-
-  it('drops a project limit that is not a whole number', () => {
-    expect(
-      pendingChangeOf(billing({ plan: 'home', at: '2027-01-15T12:00:00Z', projectLimit: '3' })),
-    ).toEqual({ plan: 'home', at: Date.parse('2027-01-15T12:00:00Z') / 1000 })
   })
 })

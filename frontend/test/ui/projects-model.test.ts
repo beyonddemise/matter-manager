@@ -1096,7 +1096,7 @@ describe('a plan change ahead (#397)', () => {
   })
 
   it('counts the owner’s active server projects, and those chosen to stay writable', () => {
-    const model = home({ pendingChange: { plan: 'home', at: AT, projectLimit: 3 } })
+    const model = home({ pendingChange: { plan: 'home', at: AT }, planLimits: { home: 3 } })
     expect(model.pendingChange).toEqual({
       plan: 'home',
       at: AT,
@@ -1110,7 +1110,7 @@ describe('a plan change ahead (#397)', () => {
     expect(byKey(model, 'project_p2').keepOnDowngrade).toBe(false)
   })
 
-  it('cannot say how many become read-only when the server named no limit', () => {
+  it('cannot say how many become read-only when /plans named no limit for the new plan', () => {
     const change = home({ pendingChange: { plan: 'home', at: AT } }).pendingChange
     expect(change?.limit).toBeUndefined()
     expect(change?.readOnlyAfter).toBeUndefined()
@@ -1118,20 +1118,20 @@ describe('a plan change ahead (#397)', () => {
 
   it('makes none read-only when the new plan has room, or no limit', () => {
     expect(
-      home({ pendingChange: { plan: 'home', at: AT, projectLimit: 10 } }).pendingChange,
+      home({ pendingChange: { plan: 'home', at: AT }, planLimits: { home: 10 } }).pendingChange,
     ).toMatchObject({ readOnlyAfter: 0 })
     expect(
-      home({ pendingChange: { plan: 'pro', at: AT, projectLimit: -1 } }).pendingChange,
+      home({ pendingChange: { plan: 'pro', at: AT }, planLimits: { pro: -1 } }).pendingChange,
     ).toMatchObject({ readOnlyAfter: 0 })
   })
 
   it('makes every server project read-only on a plan that does not sync', () => {
-    const model = home({ pendingChange: { plan: 'free', at: AT, projectLimit: 1 } })
+    const model = home({ pendingChange: { plan: 'free', at: AT }, planLimits: { free: 1 } })
     expect(model.pendingChange).toMatchObject({ syncs: false, owned: 4, readOnlyAfter: 4 })
   })
 
   it('lets the owner choose which active server projects stay writable', () => {
-    const model = home({ pendingChange: { plan: 'home', at: AT, projectLimit: 3 } })
+    const model = home({ pendingChange: { plan: 'home', at: AT }, planLimits: { home: 3 } })
     // p2 is not chosen yet: it can be; p1 is: it can be withdrawn.
     expect(byKey(model, 'project_p2').actions.chooseWritable.allowed).toBe(true)
     expect(byKey(model, 'project_p2').actions.unchooseWritable).toEqual(na)
@@ -1143,7 +1143,7 @@ describe('a plan change ahead (#397)', () => {
   })
 
   it('refuses choosing more projects than the new plan includes', () => {
-    const model = home({ pendingChange: { plan: 'home', at: AT, projectLimit: 2 } })
+    const model = home({ pendingChange: { plan: 'home', at: AT }, planLimits: { home: 2 } })
     expect(byKey(model, 'project_p2').actions.chooseWritable).toEqual({
       allowed: false,
       reason: 'limit',
@@ -1160,7 +1160,11 @@ describe('a plan change ahead (#397)', () => {
   })
 
   it('needs the server to choose', () => {
-    const model = home({ pendingChange: { plan: 'home', at: AT, projectLimit: 3 }, online: false })
+    const model = home({
+      pendingChange: { plan: 'home', at: AT },
+      planLimits: { home: 3 },
+      online: false,
+    })
     expect(byKey(model, 'project_p2').actions.chooseWritable).toEqual({
       allowed: false,
       reason: 'offline',

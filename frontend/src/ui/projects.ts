@@ -65,6 +65,7 @@ export interface ProjectPatch {
   /**
    * The owner's choice ahead of a scheduled downgrade (#397): `true` keeps the project among
    * those that stay writable, `false` withdraws the choice. Owner only.
+   * TODO(backend PR #108): mirrored into openapi.yaml with the backend's contract once merged.
    */
   readonly keepOnDowngrade?: boolean
 }

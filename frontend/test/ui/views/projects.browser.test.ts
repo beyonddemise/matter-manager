@@ -1741,6 +1741,8 @@ describe('a plan change ahead (#397)', () => {
   const AT = Date.parse('2027-01-15T12:00:00Z') / 1000
   /** A Pro owner of three server projects, the first chosen to stay writable. */
   const ahead = (projectLimit?: number): Partial<ProjectsInput> => ({
+    // The new plan's limit comes from GET /plans `limits` (backend #109), as #407 reads it.
+    ...(projectLimit === undefined ? {} : { planLimits: { home: projectLimit } }),
     plan: 'pro',
     reportedLimit: -1,
     server: [
@@ -1751,7 +1753,6 @@ describe('a plan change ahead (#397)', () => {
     pendingChange: {
       plan: 'home',
       at: AT,
-      ...(projectLimit === undefined ? {} : { projectLimit }),
     },
   })
 
