@@ -143,17 +143,39 @@ export function renderSyncStatus(current: CurrentSync | undefined): TemplateResu
   </wa-tag>`
 }
 
+/**
+ * "Sign-in pending": the browser knows its user, the session has run out, and the API cannot be
+ * reached to start another (ADR 0024). Beside the network tag, so the bar reads "Offline ·
+ * Sign-in pending". Distinct from plain offline because it is the one case in which coming back
+ * online will ask the person for something. Nothing while there is no such state.
+ */
+export function renderSignInPending(pending: boolean): TemplateResult | '' {
+  if (!pending) return ''
+  return html`<wa-tag data-sign-in-pending variant="warning" appearance="filled" size="s">
+    <wa-icon name="user" class="app-status-icon"></wa-icon>
+    ${signInPendingText()}
+  </wa-tag>`
+}
+
+/** The words for the pending state, shared by the tag and the announcement. */
+function signInPendingText(): string {
+  return msg('Sign-in pending')
+}
+
 /** What the status bar last showed, for deciding what is worth announcing. */
 export interface StatusSnapshot {
   readonly online: boolean
   readonly sync: CurrentSync | undefined
+  /** Whether "Sign-in pending" shows; absent reads as not. */
+  readonly signInPending?: boolean
 }
 
 /**
  * What the live region should say when the status bar changes from `before` to `after`, or
  * `undefined` for a change not worth interrupting for.
  *
- * Only two kinds of change are: the network coming or going, and a refusal starting or ending.
+ * Only three kinds of change are: the network coming or going, a refusal starting or ending,
+ * and "Sign-in pending" appearing (WCAG 4.1.3: the session is a status the person must hear).
  * Pending and synced trade places every few seconds while anything is being written, and a
  * screen reader that said so each time would be unusable.
  */
@@ -170,5 +192,6 @@ export function announcementFor(
     const words = syncStatusText(after.sync.status)
     parts.push(after.sync.name === '' ? words : `${after.sync.name}: ${words}`)
   }
+  if (after.signInPending === true && before.signInPending !== true) parts.push(signInPendingText())
   return parts.length === 0 ? undefined : parts.join('. ')
 }

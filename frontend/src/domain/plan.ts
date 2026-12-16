@@ -84,6 +84,16 @@ export const LAYOUTS: Readonly<Record<Plan, 'slots' | 'table'>> = Object.freeze(
   pro: 'table',
 } satisfies Record<Plan, 'slots' | 'table'>)
 
+/**
+ * Whether an account on each plan starts with a project made for it, "My SmartHome" (#389), when
+ * it has none anywhere. Pro starts empty, with "Add project" (decided 2026-12-16).
+ */
+const DEFAULT_PROJECT: Readonly<Record<Plan, boolean>> = Object.freeze({
+  free: true,
+  home: true,
+  pro: false,
+} satisfies Record<Plan, boolean>)
+
 /** Whether each plan is shown the upgrade offer. The top plan has nothing left to upgrade to. */
 const UPGRADES: Readonly<Record<Plan, boolean>> = Object.freeze({
   free: true,
@@ -172,6 +182,11 @@ export function isLegacyLimit(accountLimit: number, planLimit: number | undefine
 /** Whether the plan puts projects on the server. */
 export function planSyncs(plan: Plan): boolean {
   return SYNCED_PLANS[plan]
+}
+
+/** Whether an account on the plan is given a default project when it has none (#389). */
+export function getsDefaultProject(plan: Plan): boolean {
+  return DEFAULT_PROJECT[plan]
 }
 
 /** Whether the plan is shown the upgrade offer. */

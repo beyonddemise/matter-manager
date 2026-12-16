@@ -662,14 +662,6 @@
   <source>Create</source>
   <target>Erstellen</target>
 </trans-unit>
-<trans-unit id="sba3dfed50cb0be74">
-  <source>Name your project</source>
-  <target>Benennen Sie Ihr Projekt</target>
-</trans-unit>
-<trans-unit id="s8a5fa5ad06a2e960">
-  <source>Everything recorded on this device so far is in it.</source>
-  <target>Alles, was Sie bisher auf diesem Gerät erfasst haben, ist darin.</target>
-</trans-unit>
 <trans-unit id="s33f85f24c0f5f008">
   <source>Save</source>
   <target>Speichern</target>
@@ -1867,9 +1859,62 @@
   <source>Your chosen projects come first, then the most recently changed.</source>
   <target>Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten.</target>
 </trans-unit>
+<trans-unit id="sd4402771cee07537">
+  <source>The server still cannot be reached.</source>
+  <target>Der Server ist weiterhin nicht erreichbar.</target>
+</trans-unit>
+<trans-unit id="s3902c98c2b936f4c">
+  <source>Sign-in is still busy. Please try again in a moment.</source>
+  <target>Die Anmeldung ist weiterhin ausgelastet. Bitte versuchen Sie es gleich noch einmal.</target>
+</trans-unit>
+<trans-unit id="s4e0c238847b89610">
+  <source>Sign in to keep your projects with your account.</source>
+  <target>Melden Sie sich an, um Ihre Projekte in Ihrem Konto zu sichern.</target>
+</trans-unit>
+<trans-unit id="s9216e1c994355813">
+  <source>Sign-in pending</source>
+  <target>Anmeldung ausstehend</target>
+</trans-unit>
+<trans-unit id="scd1dd6ff53d0d01a">
+  <source>Try again</source>
+  <target>Erneut versuchen</target>
+</trans-unit>
+<trans-unit id="sf24a21839fe24934">
+  <source>Checking sign-in…</source>
+  <target>Anmeldung wird geprüft …</target>
+</trans-unit>
+<trans-unit id="s6dd78a390f7046ee">
+  <source>Sign in to Matter Manager</source>
+  <target>Bei Matter Manager anmelden</target>
+</trans-unit>
+<trans-unit id="sf54f1580da4a0cee">
+  <source>Sign-in is busy. Please try again in a moment.</source>
+  <target>Die Anmeldung ist gerade ausgelastet. Bitte versuchen Sie es gleich noch einmal.</target>
+</trans-unit>
+<trans-unit id="sb99b2a34a90e0753">
+  <source>Your devices are kept with your account and stay on this device for use offline.</source>
+  <target>Ihre Geräte werden in Ihrem Konto gespeichert und bleiben für die Offline-Nutzung auf diesem Gerät.</target>
+</trans-unit>
+<trans-unit id="sf9cd491d8a947311">
+  <source>Sign in once while online to start</source>
+  <target>Melden Sie sich zum Start einmal online an</target>
+</trans-unit>
+<trans-unit id="sd2d74a4e6dad8e4b">
+  <source>Matter Manager could not reach its server. After the first sign-in it works offline on this device; until then it needs a connection.</source>
+  <target>Matter Manager konnte seinen Server nicht erreichen. Nach der ersten Anmeldung funktioniert es auf diesem Gerät offline; bis dahin braucht es eine Verbindung.</target>
+</trans-unit>
+<trans-unit id="sc41d4d6a0b58a445">
+  <source>Sign-in isn't available on this server right now (error <x id="0" equiv-text="${status}"/>).</source>
+  <target>Die Anmeldung ist auf diesem Server derzeit nicht verfügbar (Fehler <x id="0" equiv-text="${status}"/>).</target>
+</trans-unit>
 <trans-unit id="s23e1f4ae62cdc3b8">
   <source>Upgrade to unlock</source>
   <target>Zum Freischalten upgraden</target>
+</trans-unit>
+<trans-unit id="sa9b938b648e981e1">
+  <source>My SmartHome</source>
+  <note from="lit-localize">The name of the project made for a new account (#389).</note>
+  <target>Mein Smart Home</target>
 </trans-unit>
 <trans-unit id="s7c8cffac23823437">
   <source>Not looked up yet</source>
@@ -1979,6 +2024,10 @@
 <trans-unit id="sb0385b31dc5555ee">
   <source>This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved. Updating reloads the app and clears what you typed here, so note anything you need first; a setup code is also on the device or its label.</source>
   <target>Dieses Projekt wurde mit einer neueren Version von Matter Manager gespeichert, daher kann diese Version es nicht ändern. Nichts wurde gespeichert. Das Aktualisieren lädt die App neu und löscht Ihre Eingaben hier, notieren Sie also vorher, was Sie brauchen; ein Einrichtungscode steht auch auf dem Gerät oder seinem Etikett.</target>
+</trans-unit>
+<trans-unit id="sf79ea1f1b8a09461">
+  <source>Waiting for your account</source>
+  <target>Wartet auf Ihr Konto</target>
 </trans-unit>
 </body>
 </file>

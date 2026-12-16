@@ -5,6 +5,7 @@ import {
   DEFAULT_PLAN,
   emptySlotCount,
   exceedsLimit,
+  getsDefaultProject,
   isLegacyLimit,
   isPlan,
   isWaitlistPlan,
@@ -70,6 +71,8 @@ describe('the plan tables', () => {
     expect(PLANS.map((p) => LAYOUTS[p])).toEqual(['slots', 'slots', 'table'])
     expect(PLANS.map(showsUpgrade)).toEqual([true, true, false])
     expect(PLANS.map(planSyncs)).toEqual([false, true, true])
+    // Pro starts empty, with "Add project" (#389, decided 2026-12-16).
+    expect(PLANS.map(getsDefaultProject)).toEqual([true, true, false])
   })
 })
 

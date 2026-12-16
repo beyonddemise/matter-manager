@@ -25,13 +25,14 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from '../support/project-store.js'
+import { openGate } from '../support/startup-gate.js'
 
 // See `mintDeviceKeyUpFront`: the cold device keygen must not land in a `waitUntil` budget.
 mintDeviceKeyUpFront()
 
 const shell = async (routes?: readonly Route[]) =>
   await fixture(
-    html`<app-shell .projectStore=${isolatedProjectStore()} .routes=${routes}></app-shell>`,
+    html`<app-shell .gate=${openGate()} .projectStore=${isolatedProjectStore()} .routes=${routes}></app-shell>`,
   )
 
 beforeEach(() => {
@@ -117,7 +118,7 @@ it('offers a reload from the fallback, and never re-runs the import', async () =
   ]
   const host = await fixture(
     html`<app-shell
-      .projectStore=${isolatedProjectStore()}
+      .gate=${openGate()} .projectStore=${isolatedProjectStore()}
       .routes=${failing}
       .reloadPage=${() => {
         reloads += 1

@@ -383,33 +383,6 @@ describe('the free plan', () => {
     expect(create.disabled).toBe(true)
   })
 
-  it('asks for a name on first run, when the adopted catalogue has none', async () => {
-    const view = await page({ local: [entry({ dbName: PROJECT_DATABASE_NAME, name: '' })] })
-
-    expect(text(find(view, '[data-name-project]'))).toContain('Name your project')
-    expect(view.querySelector('[data-open]')).toBeNull()
-    type(view, '[data-name-project] [data-field="name"]', 'Zuhause')
-    await click(view, '[data-name-project] [data-save]')
-    await settled(view)
-
-    expect(recorded.renamed).toEqual([[PROJECT_DATABASE_NAME, 'Zuhause']])
-    expect(recorded.refreshed).toBe(1)
-  })
-
-  it('asks for the first-run name above the other projects, not instead of them (#398)', async () => {
-    // A Home owner downgraded to Free whose first-run catalogue was never named: the server
-    // projects below are where Keep on this device is, and must not wait for a name.
-    const view = await page({
-      local: [entry({ dbName: PROJECT_DATABASE_NAME, name: '' })],
-      server: [project({ readOnly: true })],
-    })
-
-    expect(view.querySelector('[data-name-project]')).not.toBeNull()
-    expect(view.querySelector('[data-row="project_p1"] [data-action="keep"]')).not.toBeNull()
-    // The unnamed project is the name card, not a second card of its own.
-    expect(view.querySelector(`[data-row="${PROJECT_DATABASE_NAME}"]`)).toBeNull()
-  })
-
   it('renames a local project through the pen', async () => {
     const view = await page({ local: [entry()] })
 
