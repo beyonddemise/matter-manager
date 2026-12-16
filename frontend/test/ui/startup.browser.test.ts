@@ -362,6 +362,13 @@ describe('legacy local data from signed-out use', () => {
     expect(screen(element)).toBeNull()
   })
 
+  it('opens with a sign-in prompt, not the busy screen, while the sign-in service is busy (429)', async () => {
+    // ADR 0024: a 429 blocks only a browser with no known user and no legacy data.
+    const { element } = await mount({ store: await legacyStore(), probe: { kind: 'busy' } })
+    await waitUntil(() => element.querySelector('[data-sign-in-prompt]') !== null, 'no prompt')
+    expect(screen(element)).toBeNull()
+  })
+
   it('opens offline with sign-in pending', async () => {
     const { element } = await mount({
       store: await legacyStore(),
