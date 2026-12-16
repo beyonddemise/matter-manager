@@ -15,7 +15,7 @@ Status: planned 2026-12-16. Issues: see "Issues" at the end.
 - `SessionState` is `signed-out | signed-in | expired | offline-held`.
 - Online/offline comes from `navigator.onLine` only (`connectivity.ts`); an unreachable API does not change it.
 - The local cache keeps the profile (`sub`, `email`) and records, for each index entry, the `sub` of the account that put it there (`data/local-cache.ts`).
-- Signed out, `adoptLegacyCatalogue` adopts `project_local` with an empty name, and the Free layout shows the "Name your project" card.
+- Signed out, `adoptLegacyCatalogue` adopts `project_local` with an empty name, but **only when it holds user content, or when the device has never known a project** (ruling C-R7, `local-projects.ts`). An empty catalogue on a browser that has indexed or remembered a project is *not* adopted. The Free layout then shows the "Name your project" card. The default-project work (#389) keeps this guard.
 - The layouts differ: Free shows cards, Member shows a slot list (one row per allowed project, empty rows are Create), and Pro shows a table with an "Add project" dialog.
 
 ## Refinements to the proposed flow (and why)
@@ -24,9 +24,13 @@ Status: planned 2026-12-16. Issues: see "Issues" at the end.
    - **none:** sign-in (online), or "sign in once" (offline).
    - **expired:** online, go straight to sign-in with no doomed refresh call. Offline, the app opens with "Offline · sign-in pending".
    - **valid:** the app opens. Online, a background `/auth/token` call follows, and an `ended` answer still means sign-in, because the backend's refresh allow-list is in memory and its keys are generated at boot, so every restart ends all sessions whatever `exp` says. Offline, the app opens normally, with no pending notice.
-   - A token that won't decode counts as **expired**, not **none**.
+   - A token that won't decode counts as **expired**, not **none**. If no identity is available from anywhere (no decodable token, no cached profile, no index `sub`), the browser is still **known but anonymous**: the app opens on local data, the header shows "Sign in" instead of a name, and online it goes to the sign-in screen like any expired token. This is separate from the legacy-data exception, which applies only when *no* token is stored.
    - `sub`, `email` and `name` from the token identify the known user. The cached profile and index `sub` are fallbacks for legacy data.
-2. **"Online" means "the API answered", not `navigator.onLine`.** A captive portal or an API outage reports online, and would otherwise loop the person on a sign-in that cannot work. `unreachable` is treated as offline for the session, even when the network tag says Online.
+2. **"Online" means "the API answered", not `navigator.onLine`.** One reachability source per branch:
+   - **valid:** the `POST /auth/token` answer itself. `refreshed` or `ended` means reachable; `unreachable` means offline.
+   - **expired** and **none:** no refresh call is made, so the gate asks `GET /api/auth/methods` with `cache: 'no-store'` and a short timeout (the sign-in screen needs that answer anyway). A 2xx answer means reachable; a network error, timeout or 5xx means unreachable. `no-store` matters: the response is otherwise cacheable for 300 s and could answer from cache while offline.
+
+   Why not `navigator.onLine`: a captive portal or an API outage reports online, and would otherwise loop the person on a sign-in that cannot work. `unreachable` is treated as offline for the session, even when the network tag says Online.
 3. **Never block a browser that knows its user.** If a refresh token, a cached profile, or a project index entry with a `sub` exists, the app opens onto local data immediately and checks the session in the background:
    - `refreshed`: signed in, as today.
    - `ended` (the server refused the token) while online: sign-in is required. **At startup** this is the sign-in screen. **Mid-session** it is a prominent, non-blocking prompt: the view the person is in is never pulled away (unsaved input, drafts).
@@ -59,7 +63,7 @@ Status: planned 2026-12-16. Issues: see "Issues" at the end.
    - A boot state machine: `known-user → app + background check`, `unknown + API reachable → sign-in screen`, `unknown + unreachable → sign-in-once screen`, with the legacy-data exception.
    - The sign-in screen reuses the existing sign-in dialog's method chooser.
    - The status bar gets "Offline · sign-in pending".
-   - Reachability is the token answer, not `navigator.onLine`.
+   - Reachability: the token answer for a valid token; `GET /api/auth/methods` (`no-store`, short timeout) for expired and none. Never `navigator.onLine`.
    - Mid-session `ended` shows a prompt and never navigates.
 3. **One slot layout for Free and Home, with locked slots.** `LAYOUTS` maps free and member to a shared layout. Locked slots appear for plans that don't sync, counted from the Home column of the matrix. The upgrade action goes to Checkout or the waitlist. AA contrast is added to the contrast test, and German strings are added.
 4. **Default project "My SmartHome"; remove the naming step.** Create only when the account has no project anywhere and the server list is fresh (Free local, Home synced). The adopted legacy catalogue takes the default name. Delete `renderNameCard` and `needsName`. Update e2e `record-a-device` (it currently names the project at first run).
@@ -72,7 +76,7 @@ Status: planned 2026-12-16. Issues: see "Issues" at the end.
 
 - `npm run verify` in `frontend/` passes with zero warnings, root `biome check` passes, and e2e passes.
 - Browser tests cover each startup state with an injected `TokenOutcome`; no real network is used.
-- Manual check against `quarkus dev` and `npm run dev`: a fresh profile shows the sign-in screen; after sign-in, "My SmartHome" exists; offline reload opens the app with "sign-in pending"; Free shows locked slots that open the upgrade path.
+- Manual check against `quarkus dev` and `npm run dev`: a fresh profile shows the sign-in screen; after sign-in, "My SmartHome" exists; offline reload opens the app in the normal offline state (the token is valid); with an expired token (seeded with `exp` in the past) an offline reload shows "Offline · sign-in pending"; Free shows locked slots that open the upgrade path.
 
 ## Issues
 
