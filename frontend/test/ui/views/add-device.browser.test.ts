@@ -22,6 +22,8 @@ import { browserDatabase, type TestDatabase } from '../support/browser-database.
 import { AQARA_LOOKUP, aqaraPayload, deferred, fakeCatalog } from '../support/catalog.js'
 import { lockedDatabase } from '../support/locked-database.js'
 
+import { noCamera } from '../support/scan-source.js'
+
 /** The verified reference device; see `test/domain/matter/payload.test.ts`. */
 const PAYLOAD = 'MT:Y.K9042C00KA0648G00'
 const SHORT_CODE = '34970112332'
@@ -68,7 +70,7 @@ function refusingWrites(): ProjectRepositories {
 
 async function form(
   repositories: ProjectRepositories = database.repositories,
-  scanSource: ScanSource | undefined = neverAvailable(),
+  scanSource: ScanSource | undefined = noCamera(),
   catalog?: { api: CatalogApi; online?: boolean },
 ): Promise<AddDeviceView> {
   await Promise.all([
@@ -154,17 +156,6 @@ async function chooseFile(element: AddDeviceView, file: File): Promise<void> {
  */
 function formUpload(element: HTMLElement): Element | null {
   return element.querySelector('[data-step-panel="scan"] [data-upload]')
-}
-
-function neverAvailable(): ScanSource {
-  return {
-    available: async () => false,
-    open: async () => {
-      throw new Error('a source that is not available should never be opened')
-    },
-    read: async () => [],
-    close: () => {},
-  }
 }
 
 /** A scan source that is available, and reads whatever the test tells it to. */
@@ -1097,7 +1088,7 @@ describe('reviewing before saving', () => {
 
   it('shows the manufacturer once the lookup has answered', async () => {
     const { api } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
     typeRoom(element, 'Hall')
     fill(element, 'name', 'Front door sensor')
@@ -1524,7 +1515,7 @@ describe('filling the setup code from a picture', () => {
   }
 
   it('offers the upload control even where nothing here can scan', async () => {
-    // The point of the feature. `neverAvailable()` is the default source, so this is the
+    // The point of the feature. `noCamera()` is the default source, so this is the
     // desktop with no webcam - which today is shown a form that does not mention scanning at
     // all, and is exactly the person who has a photograph of the label instead.
     const element = await form()
@@ -1688,7 +1679,7 @@ describe('looking up the manufacturer', () => {
   it('shows a quiet hint while it asks, then the names', async () => {
     const answer = deferred<LookupOutcome>()
     const { api, calls } = fakeCatalog(() => answer.promise)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
 
     typeCode(element, aqaraPayload())
     await waitUntil(() => element.querySelector('[data-catalog-pending]') !== null, 'no hint')
@@ -1707,7 +1698,7 @@ describe('looking up the manufacturer', () => {
 
   it('waits for typing to pause before asking', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
 
     typeCode(element, aqaraPayload())
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -1717,7 +1708,7 @@ describe('looking up the manufacturer', () => {
 
   it('asks exactly 300 ms after typing stops', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     await element.updateComplete
 
     // Faked only around the typing: the form's own setup above needs real timers.
@@ -1735,7 +1726,7 @@ describe('looking up the manufacturer', () => {
 
   it('restarts the wait on every keystroke, so a burst of typing asks once', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     await element.updateComplete
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -1755,7 +1746,7 @@ describe('looking up the manufacturer', () => {
 
   it('asks nothing while signed out, and saves without names', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     element.signedIn = () => false
     typeCode(element, aqaraPayload())
     fill(element, 'name', 'Front door sensor')
@@ -1771,7 +1762,7 @@ describe('looking up the manufacturer', () => {
 
   it('looks up a code that arrives from a picture', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     element.decodeImage = async () => [aqaraPayload()]
     await element.updateComplete
 
@@ -1783,7 +1774,7 @@ describe('looking up the manufacturer', () => {
 
   it('asks nothing when the form closes during the wait', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
 
     element.remove()
@@ -1794,7 +1785,7 @@ describe('looking up the manufacturer', () => {
 
   it('forgets a lookup in flight when the form closes, so it asks again when it returns', async () => {
     const { api, calls } = fakeCatalog(() => new Promise<LookupOutcome>(() => {}))
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
     await waitUntil(() => calls.length === 1, 'never asked')
     await waitUntil(() => element.querySelector('[data-catalog-pending]') !== null, 'no hint')
@@ -1828,7 +1819,7 @@ describe('looking up the manufacturer', () => {
     const { api } = fakeCatalog(() => Promise.resolve(testVendor))
     await activateLocale('de')
     try {
-      const element = await form(database.repositories, neverAvailable(), { api })
+      const element = await form(database.repositories, noCamera(), { api })
       typeCode(element, PAYLOAD)
       await waitUntil(() => element.querySelector('[data-catalog]') !== null, 'no names')
       expect(element.querySelector('[data-catalog-manufacturer]')?.textContent).toBe(
@@ -1842,7 +1833,7 @@ describe('looking up the manufacturer', () => {
 
   it('keeps a settled answer when the form is detached and attached again', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
     await waitUntil(() => element.querySelector('[data-catalog]') !== null, 'no names')
 
@@ -1864,7 +1855,7 @@ describe('looking up the manufacturer', () => {
 
   it('copies the answer into the saved device', async () => {
     const { api } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
     await waitUntil(() => element.querySelector('[data-catalog]') !== null, 'no names')
 
@@ -1883,7 +1874,7 @@ describe('looking up the manufacturer', () => {
 
   it('asks nothing while the browser is offline, and saves without names', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api, online: false })
+    const element = await form(database.repositories, noCamera(), { api, online: false })
     typeCode(element, aqaraPayload())
     fill(element, 'name', 'Front door sensor')
     typeRoom(element, 'Hall')
@@ -1899,7 +1890,7 @@ describe('looking up the manufacturer', () => {
 
   it('shows nothing alarming when the lookup fails, and saves without names', async () => {
     const { api, calls } = fakeCatalog(() => Promise.resolve({ kind: 'unavailable' }))
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
     await waitUntil(() => calls.length === 1, 'never asked')
     // The hint must go once the failure is in: a state stuck at pending would leave
@@ -1926,7 +1917,7 @@ describe('looking up the manufacturer', () => {
 
   it('aborts the earlier lookup when the code changes', async () => {
     const { api, calls } = fakeCatalog(() => new Promise<LookupOutcome>(() => {}))
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
 
     typeCode(element, aqaraPayload())
     await waitUntil(() => calls.length === 1, 'never asked')
@@ -1940,7 +1931,7 @@ describe('looking up the manufacturer', () => {
 
   it('never asks about an 11-digit code, which carries no ids', async () => {
     const { api, calls } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, SHORT_CODE)
     await new Promise((resolve) => setTimeout(resolve, 400))
     expect(calls).toHaveLength(0)
@@ -1948,7 +1939,7 @@ describe('looking up the manufacturer', () => {
 
   it('aborts the lookup when the form closes', async () => {
     const { api, calls } = fakeCatalog(() => new Promise<LookupOutcome>(() => {}))
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
     await waitUntil(() => calls.length === 1, 'never asked')
 
@@ -1960,7 +1951,7 @@ describe('looking up the manufacturer', () => {
   it('does not wait for a slow lookup before saving, and ignores it when it lands', async () => {
     const answer = deferred<LookupOutcome>()
     const { api, calls } = fakeCatalog(() => answer.promise)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
     await waitUntil(() => calls.length === 1, 'never asked')
 
@@ -1977,7 +1968,7 @@ describe('looking up the manufacturer', () => {
 
   it('drops the names when the code is edited after they arrived', async () => {
     const { api } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     typeCode(element, aqaraPayload())
     await waitUntil(() => element.querySelector('[data-catalog]') !== null, 'no names')
 
@@ -2023,7 +2014,7 @@ describe('asking for backfill after a save', () => {
 
   it('asks once when the device was saved without an answer, online and signed in', async () => {
     const { api } = fakeCatalog(() => new Promise<LookupOutcome>(() => {}))
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     const { heard, done } = listen()
     try {
       await save(element, aqaraPayload())
@@ -2035,7 +2026,7 @@ describe('asking for backfill after a save', () => {
 
   it('does not ask when the answer was saved with the device', async () => {
     const { api } = fakeCatalog(found)
-    const element = await form(database.repositories, neverAvailable(), { api })
+    const element = await form(database.repositories, noCamera(), { api })
     const { heard, done } = listen()
     try {
       typeCode(element, aqaraPayload())
@@ -2058,7 +2049,7 @@ describe('asking for backfill after a save', () => {
     const { api } = fakeCatalog(() => new Promise<LookupOutcome>(() => {}))
     const element = await form(
       database.repositories,
-      neverAvailable(),
+      noCamera(),
       catalog === undefined ? undefined : { api, ...catalog },
     )
     const { heard, done } = listen()
