@@ -30,6 +30,7 @@ import {
 import { getLocale } from '../i18n/localization.js'
 import type { SessionState } from '../session.js'
 import { planName } from '../upgrade-dialog.js'
+import { afterReadOnlyText } from './projects-text.js'
 
 /** Why the last Checkout or portal request did not send the browser to Stripe. */
 export type BillingProblem =
@@ -125,14 +126,22 @@ function planChange(billing: Billing): TemplateResult | typeof nothing {
   if (change === undefined) return nothing
   const date = day(new Date(change.at * 1000).toISOString())
   const what = msg(str`On ${date} your plan changes to ${planName(change.plan)}.`)
+  // What becomes read-only, then what the grace does to it (#397), then what the owner can do.
   const next = planSyncs(change.plan)
-    ? msg('Choose on the Projects page which projects stay writable.')
-    : msg(
-        'Your projects on the server become read-only then. On the Projects page, keep one on this device, or export the others.',
-      )
+    ? [
+        msg(
+          'Choose on the Projects page which projects stay writable; those over the new plan’s limit become read-only then.',
+        ),
+        afterReadOnlyText(),
+      ]
+    : [
+        msg('Your projects on the server become read-only then.'),
+        afterReadOnlyText(),
+        msg('On the Projects page, keep one on this device, or export the others.'),
+      ]
   return html`<wa-callout variant="warning" data-plan-change>
     <wa-icon slot="icon" name="calendar"></wa-icon>
-    ${what} ${next}
+    ${what} ${next.join(' ')}
   </wa-callout>`
 }
 
