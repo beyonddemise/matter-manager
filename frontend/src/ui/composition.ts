@@ -22,7 +22,7 @@
 
 import PouchDB from 'pouchdb-browser'
 import { isLocalOnlyDatabase, type LocalCache } from '../data/index.js'
-import { type AuthMethodsApi, authMethodsApi } from './auth-methods.js'
+import { type AuthMethodsApi, authMethodsApi, probeAuthMethods } from './auth-methods.js'
 import { type BillingApi, billingApi } from './billing.js'
 import { answeringTestVendors, type CatalogApi, catalogApi } from './catalog.js'
 import { ensureDeviceKey } from './db/device-key.js'
@@ -56,6 +56,7 @@ import {
   signOut,
 } from './session.js'
 import { type SignInMethodsApi, signInMethodsApi } from './sign-in-methods.js'
+import type { Probe } from './startup.js'
 import { type ManagerDependencies, type SyncManager, syncManager } from './sync/manager.js'
 import { type RemoteDatabase, remoteProject } from './sync/remote.js'
 import { pullOnce, type Syncable, type SyncState } from './sync/replication.js'
@@ -295,6 +296,11 @@ export function billing(fetchImpl: typeof fetch = fetch): BillingApi {
 /** The sign-in methods this deployment serves (piece 2): public, no token, never cached. */
 export function authMethods(fetchImpl: typeof fetch = fetch): AuthMethodsApi {
   return authMethodsApi(API_BASE, fetchImpl)
+}
+
+/** Whether the API is there, for startup (ADR 0024): `GET /auth/methods`, uncached, bounded. */
+export function signInProbe(fetchImpl: typeof fetch = fetch): Promise<Probe> {
+  return probeAuthMethods(API_BASE, fetchImpl)
 }
 
 /** Email sign-in, wired to the API and this device's refresh-token store. */

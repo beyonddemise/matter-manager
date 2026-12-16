@@ -41,6 +41,7 @@ import {
   refreshProjectKeyState,
 } from './db/project-database.js'
 import { cachedProfileOf, type Profile } from './profile.js'
+import { beginProjectAction } from './project-busy.js'
 import { type Project, ProjectCreationError } from './projects.js'
 import { pouchRefreshTokenStore } from './tokens.js'
 
@@ -222,6 +223,23 @@ async function writeProjectDocument(
 export async function createLocalProject(
   input: { readonly name: string; readonly client?: string },
   deps: LocalProjectDependencies = localProjectDefaults,
+): Promise<LocalProjectEntry> {
+  // Held until the entry is indexed: every creation ends here — by hand or the account's
+  // default (#389), local or about to be promoted — and a read that lands before the entry would
+  // see an empty index. Holding moves the action epoch, so a read spanning this is dropped, and
+  // the default project waits out a creation in flight instead of making a second one.
+  const end = beginProjectAction()
+  try {
+    return await indexNewLocalProject(input, deps)
+  } finally {
+    end()
+  }
+}
+
+/** The work of {@link createLocalProject}, run while it holds the busy registry. */
+async function indexNewLocalProject(
+  input: { readonly name: string; readonly client?: string },
+  deps: LocalProjectDependencies,
 ): Promise<LocalProjectEntry> {
   // Asked first: a refusal (signed in, account not yet known) must leave nothing behind.
   const account = await deps.account()
@@ -579,32 +597,53 @@ async function holdsUserContent(database: PouchDB.Database): Promise<boolean> {
  *
  * An empty `project_local` is adopted only on a device that has **never known a project**
  * (ruling C-R7, refined): nothing indexed and no server list remembered. A brand-new device then
- * has one project, which the projects page asks the reader to name, rather than a page with
- * nothing to open and nowhere to record a device. Anywhere else an empty catalogue would be a
- * project nobody made — beside other projects, or for a Home account that has just removed their last
- * local copy, whose projects are on the server and whose plan it would count against.
+ * has one project, under the default name (#389), rather than a page with nothing to open and
+ * nowhere to record a device. A signed-in browser passes `adoptEmpty: false`: there the account's
+ * default project is decided once its server list is known (`projects-controller.ts`) — on a
+ * plan that syncs a synchronized one, beside which an adopted catalogue would be a second, local
+ * project; on Free this very catalogue, adopted then. Anywhere else an empty catalogue would be
+ * a project nobody made — beside other projects, or for a Home account that has just removed
+ * their last local copy, whose projects are on the server and whose plan it would count against.
  *
- * @param name what to call it, used only when it has no name yet; `''` leaves it to be named
+ * An entry an earlier build adopted without a name — it asked for one on the projects page,
+ * which no longer does (#389) — is given `name`, and so is a nameless `project` document such a
+ * build wrote before dying short of the index entry; a named one is never renamed.
+ *
+ * @param name what to call it, used only when it has no name yet
+ * @param options.adoptEmpty whether a catalogue without user content may be adopted (default);
+ *   one holding user content is adopted either way, because its data must never be left out
+ * @returns whether this call indexed the catalogue: false when it already was, or was declined
  */
 export async function adoptLegacyCatalogue(
   name: string,
   deps: LocalProjectDependencies = localProjectDefaults,
-): Promise<void> {
+  { adoptEmpty = true }: { readonly adoptEmpty?: boolean } = {},
+): Promise<boolean> {
   const cache = deps.cache()
   const indexed = await cache.readLocalProjects()
-  if (indexed.some((entry) => entry.dbName === PROJECT_DATABASE_NAME)) return
+  const adopted = indexed.find((entry) => entry.dbName === PROJECT_DATABASE_NAME)
+  if (adopted !== undefined) {
+    if (adopted.name.trim() === '' && name !== '') {
+      await renameLocalProject(PROJECT_DATABASE_NAME, name, deps)
+    }
+    return false
+  }
 
   const database = deps.database(PROJECT_DATABASE_NAME)
   // `rawDatabase` creates the store on open, so existence is judged by content. An empty one is
   // adopted only as the device's first project; see above.
   if (!(await holdsUserContent(database))) {
+    if (!adoptEmpty) return false
     const known = indexed.length > 0 || (await cache.readProjects()).length > 0
-    if (known) return
+    if (known) return false
   }
   const keyState = await catalogueKeyState(database, deps)
   refreshProjectKeyState(PROJECT_DATABASE_NAME)
-  const existing = await readProjectDocument(database)
-  if (existing === undefined) await writeProjectDocument(database, name, undefined)
+  const found = await readProjectDocument(database)
+  // A blank name is no name: an earlier build wrote one, then died before the index entry.
+  const nameless = found !== undefined && found.name.trim() === '' && name !== ''
+  if (found === undefined || nameless) await writeProjectDocument(database, name, found?.client)
+  const existing = nameless ? { ...found, name } : found
   // Locked (another device's DEK only) leaves the codes as they are: there is nothing to seal
   // them with, and the repository would refuse the writes anyway.
   if (keyState.kind === 'unlocked') await encryptPlaintextDevices(database, keyState, deps.now)
@@ -613,6 +652,10 @@ export async function adoptLegacyCatalogue(
     dbName: PROJECT_DATABASE_NAME,
     name: existing?.name ?? name,
     ...clientField(existing?.client),
+    // Whose it is, as a created project is stamped: signed in, the account's default (#389).
+    // Best effort: an account not yet known leaves it unstamped, as adoption always did.
+    ...accountField(await deps.account().catch(() => undefined)),
     createdAt: deps.now(),
   })
+  return true
 }

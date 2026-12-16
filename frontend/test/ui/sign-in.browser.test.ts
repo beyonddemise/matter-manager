@@ -28,6 +28,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { openGate } from './support/startup-gate.js'
 
 // See `mintDeviceKeyUpFront`: the cold device keygen must not land in a `waitUntil` budget.
 mintDeviceKeyUpFront()
@@ -121,7 +122,7 @@ const shell = async (session: SessionState, overrides: Record<string, unknown> =
       .signIn=${overrides.signIn ?? (() => {})}
       .signOutOf=${overrides.signOutOf ?? (async () => [])}
       .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: true }}
-      .projectStore=${isolatedProjectStore()}
+      .gate=${openGate()} .projectStore=${isolatedProjectStore()}
     ></app-shell>
   `)) as HTMLElement & { updateComplete: Promise<unknown> }
   await element.updateComplete
@@ -165,7 +166,7 @@ describe('the sign-in control', () => {
         .refresher=${refresherNeverAnswering}
         .escrow=${noEscrow}
         .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: true }}
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
       ></app-shell>
     `)) as HTMLElement
     expect(element.querySelector('[data-sign-in]')).toBeNull()
@@ -182,7 +183,7 @@ describe('the sign-in control', () => {
         .refresher=${refresherUnreachable(true)}
         .escrow=${noEscrow}
         .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: false }}
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
       ></app-shell>
     `)) as HTMLElement
     await waitUntil(() => element.querySelector('[data-sign-out]') !== null, 'no sign-out control')
@@ -212,7 +213,7 @@ describe('the sign-in control', () => {
         .escrow=${noEscrow}
         .signOutOf=${(includeLocal: boolean) => endSession(includeLocal, offline)}
         .connectivity=${network}
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
       ></app-shell>
     `)) as HTMLElement & { updateComplete: Promise<unknown> }
     await signOut(element)
@@ -243,7 +244,7 @@ describe('the sign-in control', () => {
         .refresher=${refresherUnreachable(false)}
         .escrow=${noEscrow}
         .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: false }}
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
       ></app-shell>
     `)) as HTMLElement & { updateComplete: Promise<unknown> }
     // Let the stub's `unreachable` land before asserting what it must not have changed.
@@ -289,7 +290,7 @@ describe('what happens once there is a session', () => {
         .refresher=${refresherReporting('signed-in')}
         .escrow=${noEscrow}
         .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: true }}
-        .projectStore=${overrides.store ?? isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${overrides.store ?? isolatedProjectStore()}
         .followLocale=${overrides.followLocale ?? (async () => undefined)}
         .listProjects=${overrides.listProjects ?? (async () => [])}
         .makeSync=${overrides.makeSync ?? (() => stubSync())}
@@ -350,7 +351,7 @@ describe('what happens once there is a session', () => {
         .refresher=${refresherReporting('signed-in')}
         .escrow=${noEscrow}
         .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: true }}
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
         .followLocale=${async () => undefined}
         .listProjects=${() => projects}
         .makeSync=${() => stubSync(record)}
@@ -390,7 +391,7 @@ describe('what happens once there is a session', () => {
         .refresher=${refresherReporting('signed-in')}
         .escrow=${noEscrow}
         .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: true }}
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
         .followLocale=${async () => undefined}
         .listProjects=${async () => [{ projectId: 'p1', dbName: 'a', name: 'Beta', role: 'owner', archived: false }]}
         .makeSync=${() => stubSync(record)}
@@ -436,7 +437,7 @@ describe('a session that ends while startup is still in flight', () => {
         .refresher=${refresherReporting('signed-in')}
         .escrow=${noEscrow}
         .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: true }}
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
         .followLocale=${async () => undefined}
         .listProjects=${() =>
           new Promise((resolve) => {
@@ -468,7 +469,7 @@ describe('a session that ends while startup is still in flight', () => {
         .refresher=${refresherReporting('signed-in')}
         .escrow=${noEscrow}
         .connectivity=${{ addEventListener: () => {}, removeEventListener: () => {}, onLine: true }}
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
         .followLocale=${async (onChange: (locale: string) => void) => {
           applyLocale = (locale) => {
             applied = true
@@ -545,7 +546,7 @@ describe('signing in with an emailed code', () => {
             onLine: overrides.onLine ?? true,
           }
         }
-        .projectStore=${isolatedProjectStore()}
+        .gate=${openGate()} .projectStore=${isolatedProjectStore()}
         .followLocale=${async () => undefined}
         .listProjects=${async () => []}
         .makeSync=${makeSync}

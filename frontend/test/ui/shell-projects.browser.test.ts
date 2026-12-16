@@ -19,7 +19,7 @@ import { page, userEvent } from 'vitest/browser'
 import type { CachedProfile, LocalProjectEntry } from '../../src/data/index.js'
 import { PROJECT_DOCUMENT_ID } from '../../src/domain/documents/project.js'
 import type { Plan } from '../../src/domain/plan.js'
-import type { AppShell } from '../../src/ui/app-shell.js'
+import type { AppShell, StartupGate } from '../../src/ui/app-shell.js'
 import '../../src/ui/app-shell.js'
 import {
   CURRENT_PROJECT_KEY,
@@ -40,12 +40,15 @@ import {
   type PlansApi,
   type PublishedPlans,
 } from '../../src/ui/plans.js'
+import { CreatedLocallyError } from '../../src/ui/project-actions.js'
 import { beginProjectAction, projectActionRunning } from '../../src/ui/project-busy.js'
-import type { Project } from '../../src/ui/projects.js'
+import type { NewProject, Project } from '../../src/ui/projects.js'
+import { type ProjectsInput, projectsModel } from '../../src/ui/projects-model.js'
 import type { SyncableProject } from '../../src/ui/sync/manager.js'
 import '../../src/ui/styles/app.css'
 import type { BillingApi } from '../../src/ui/billing.js'
 import type { Profile } from '../../src/ui/profile.js'
+import type { Probe } from '../../src/ui/startup.js'
 import type { ProjectsView } from '../../src/ui/views/projects.js'
 import type { WaitlistApi, WaitlistOutcome } from '../../src/ui/waitlist.js'
 import {
@@ -59,6 +62,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { gate, openGate } from './support/startup-gate.js'
 
 /**
  * Phase C, task 8: the shell lands on the projects page and hands it everything it needs, and
@@ -216,7 +220,39 @@ interface Options {
   readonly billing?: BillingApi
   /** Where the shell sends the browser for Stripe; a stub, so a test never navigates. */
   readonly redirect?: (url: string) => void
+  /**
+   * Where the default project (#389) is remembered. By default one that says every account
+   * already had it, so a test about something else never finds a project it did not make; the
+   * first-run tests pass {@link memoryStorage}.
+   */
+  readonly defaultProjectStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
+  /** The startup gate; one that opens at once (`openGate`) by default. */
+  readonly gate?: StartupGate
+  /** The default project's synchronized creation; one that records and resolves by default. */
+  readonly createSynced?: (
+    input: ProjectsInput,
+    request: NewProject,
+    refresh: () => Promise<void>,
+  ) => Promise<void>
 }
+
+/** A `localStorage` stand-in that starts empty and remembers what it is told. */
+function memoryStorage(): () => Pick<Storage, 'getItem' | 'setItem'> {
+  const items = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      items.set(key, value)
+    },
+  }
+  return () => storage
+}
+
+/** A store in which every account the tests use has had its default project already. */
+const DEFAULT_ALREADY_GIVEN = (): Pick<Storage, 'getItem' | 'setItem'> => ({
+  getItem: () => JSON.stringify(['google|1']),
+  setItem: () => {},
+})
 
 /** A billing API that knows nothing: the answer the real one gives without a token. */
 const NO_BILLING: BillingApi = {
@@ -268,8 +304,10 @@ async function mount(options: Options = {}) {
       .redirect=${options.redirect ?? (() => {})}
       .checkoutRereads=${[0, 0, 0]}
       .backfill=${backfill}
-      .projectStore=${store}
+      .gate=${options.gate ?? openGate()} .projectStore=${store}
       .signOutPushTimeoutMs=${options.signOutPushTimeoutMs}
+      .defaultProjectStorage=${options.defaultProjectStorage ?? DEFAULT_ALREADY_GIVEN}
+      .createSynced=${options.createSynced ?? (async () => {})}
     ></app-shell>
   `)) as AppShell
   await element.updateComplete
@@ -459,7 +497,7 @@ describe('a project the server refuses', () => {
           report = onState
           return sync.manager
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
@@ -501,7 +539,7 @@ describe('a project the server refuses', () => {
             },
           }
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
@@ -555,13 +593,13 @@ describe('a project the server refuses', () => {
 })
 
 describe('the first run', () => {
-  it('adopts the catalogue on this device, so there is a project to name', async () => {
-    // Ruling C-R7.
+  it('adopts the catalogue on a signed-out device as My SmartHome (#389)', async () => {
+    // Ruling C-R7: a device that never knew a project has one to open.
     const { element, store } = await mount({ session: 'signed-out' })
 
-    await waitUntil(() => element.querySelector('[data-name-project]') !== null, 'nothing to name')
+    await inputSettles(element, (i) => i.local.length === 1, 'nothing adopted')
     expect(await store.cache().readLocalProjects()).toMatchObject([
-      { dbName: 'project_local', name: '' },
+      { dbName: 'project_local', name: 'My SmartHome' },
     ])
   })
 
@@ -584,7 +622,388 @@ describe('the first run', () => {
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
 
     expect(await store.cache().readLocalProjects()).toEqual([])
-    expect(element.querySelector('[data-name-project]')).toBeNull()
+  })
+})
+
+describe('creating before the profile is heard', () => {
+  it('offers no Create until the plan is known, so a Home project is never made local', async () => {
+    // A fresh sign-in forgets the cached profile; until GET /profile answers, the plan reads as
+    // the default, Free, and Create would make a local-only project for a Home account.
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    let answer: () => Promise<void> = async () => {}
+    const { element } = await mount({
+      store,
+      list: async () => [],
+      // As `resolveProfileLocale` does, once GET /profile answers: the cache, then the word.
+      followLocale: async (_onLocale: unknown, onProfile?: () => void) => {
+        answer = async () => {
+          await store.cache().writeProfile(profile({ plan: 'home', projectLimit: 3 }))
+          onProfile?.()
+        }
+      },
+    })
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    const view = projectsView(element) as ProjectsView
+
+    expect(projectsModel(view.input).canCreate).toEqual({
+      allowed: false,
+      reason: 'account-pending',
+    })
+
+    await answer()
+    await inputSettles(element, (i) => i.plan === 'home', 'the plan never arrived')
+    expect(projectsModel(view.input).canCreate).toEqual({ allowed: true })
+    expect(projectsModel(view.input).createTarget).toBe('synced')
+  })
+})
+
+describe('the first run, while startup decides (ADR 0024)', () => {
+  it('adopts no empty catalogue when the sign-in check fails: it may be signed in', async () => {
+    // Found by review. A failed check is unknown, not signed out: adopting the empty catalogue
+    // would make a project for a signed-in Pro account before its server list is known.
+    const store = {
+      ...isolatedProjectStore(),
+      signedIn: async () => {
+        throw new Error('the token store could not be read')
+      },
+    }
+    const { element } = await mount({ store })
+    await inputSettles(element, () => true, 'never read')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('adopts nothing until startup opens: the browser may be about to sign in', async () => {
+    // No token yet, the methods probe unanswered: startup is deciding. A Google return's token
+    // may land any moment, and an empty catalogue adopted now would be a project its account
+    // never asked for — on Pro, one it has no use for.
+    let answer: (probe: Probe) => void = () => {}
+    const deciding: StartupGate = {
+      readRefreshToken: async () => undefined,
+      probe: () =>
+        new Promise<Probe>((resolve) => {
+          answer = resolve
+        }),
+      now: () => 1_800_000_000,
+    }
+    const { store } = await mount({ session: 'unanswered', gate: deciding })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await store.cache().readLocalProjects()).toEqual([])
+
+    // A deployment without sign-in: startup opens, and the first run adopts as it always did.
+    answer({ kind: 'no-sign-in' })
+    await waitUntil(
+      async () => (await store.cache().readLocalProjects()).length === 1,
+      'never adopted once open',
+    )
+    expect(await store.cache().readLocalProjects()).toMatchObject([{ name: 'My SmartHome' }])
+  })
+})
+
+describe('the default project, My SmartHome (#389)', () => {
+  /** A shell for an account with no project anywhere, remembering into a fresh store. */
+  async function firstRun(over: Options = {}) {
+    const storage = memoryStorage()
+    const createSynced = vi.fn(async (_input: ProjectsInput, _request: NewProject) => {})
+    const mounted = await mount({
+      // A stored session: signed in, the empty catalogue is left for the default to replace.
+      store: { ...isolatedProjectStore(), signedIn: async () => true },
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      defaultProjectStorage: storage,
+      createSynced,
+      ...over,
+    })
+    return { ...mounted, storage, createSynced }
+  }
+
+  it('makes a new Free account a local My SmartHome, once the server says it has none', async () => {
+    const { element, store, storage, createSynced } = await firstRun()
+
+    await inputSettles(element, (i) => i.local.length === 1, 'no default project')
+    expect(await store.cache().readLocalProjects()).toMatchObject([
+      { name: 'My SmartHome', account: 'google|1' },
+    ])
+    // The catalogue itself, the database this browser already has open: a device recorded
+    // before the list arrived is in My SmartHome, and nothing is switched under an open form.
+    expect((await store.cache().readLocalProjects())[0]?.dbName).toBe('project_local')
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(storage().getItem('mm-default-project')).toBe(JSON.stringify(['google|1']))
+  })
+
+  it('makes a Home account a synchronized one, through the page’s own creation', async () => {
+    const { element, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+    })
+
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never created')
+    expect(createSynced.mock.calls[0]?.[1]).toEqual({ name: 'My SmartHome' })
+    const [input] = createSynced.mock.calls[0] ?? []
+    expect(input?.plan).toBe('home')
+    // And only once, however often the page is read again meanwhile.
+    await projectsView(element)?.refresh?.()
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no Create while the default is being made, so a click cannot make a second', async () => {
+    // Found by review. The registry a creation holds refuses nothing: a manual Create beside
+    // the default in flight would index too, and the browser would keep two projects.
+    let release: () => void = () => {}
+    const createSynced = vi.fn(
+      (_input: ProjectsInput, _request: NewProject) =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    const { element } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never started the default')
+    const view = projectsView(element) as ProjectsView
+
+    await waitUntil(
+      () => projectsModel(view.input).canCreate.allowed === false,
+      'Create stayed offered while the default was being made',
+    )
+    expect(projectsModel(view.input).canCreate).toEqual({
+      allowed: false,
+      reason: 'account-pending',
+    })
+
+    release()
+    await waitUntil(() => projectsModel(view.input).canCreate.allowed, 'Create never came back')
+  })
+
+  it('makes one for this account beside another account’s project on the same browser', async () => {
+    // Found by review. Another account's entry is hidden from this one, so the default is
+    // due; the catalogue is not adopted beside a known project, and a new one must be made
+    // rather than the default recorded as given with nothing to show for it.
+    const theirs: LocalProjectEntry = {
+      dbName: 'project_local_theirs',
+      name: 'Their flat',
+      account: 'google|2',
+      createdAt: '2026-12-01T08:00:00.000Z',
+    }
+    const { element, store, storage } = await firstRun({ local: [theirs] })
+
+    await inputSettles(element, (i) => i.local.length === 1, 'no default project')
+    const mine = (await store.cache().readLocalProjects()).filter((e) => e.account === 'google|1')
+    expect(mine).toMatchObject([{ name: 'My SmartHome' }])
+    expect(await store.cache().readLocalProjects()).toContainEqual(theirs)
+    expect(storage().getItem('mm-default-project')).toBe(JSON.stringify(['google|1']))
+  })
+
+  it('remembers a Home default kept local by an offline promotion as given', async () => {
+    const createSynced = vi.fn(async () => {
+      throw new CreatedLocallyError(entry({ name: 'My SmartHome' }), new Error('offline'))
+    })
+    const { storage } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+
+    await waitUntil(
+      () => storage().getItem('mm-default-project') !== null,
+      'the local default was not remembered',
+    )
+    expect(createSynced).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a Home default synchronized: its refresh asks the server, so it is no orphan', async () => {
+    // The promotion's own refresh, as the page's Create gets it. Read against the list from
+    // before the creation, the new server copy would match nothing in it and be detached.
+    let listed: readonly Project[] = []
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    const created = entry({
+      dbName: 'project_new',
+      name: 'My SmartHome',
+      projectId: 'new',
+      role: 'owner',
+    })
+    const { element } = await firstRun({
+      store,
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      list: async () => listed,
+      createSynced: async (_input, _request, refresh) => {
+        // What a promotion leaves, held busy as the real action is: the server-named copy
+        // indexed, the server listing it, and the action's refresh before it lets go.
+        const end = beginProjectAction()
+        try {
+          await store.cache().addLocalProject({ ...created, account: 'google|1' })
+          listed = [project({ projectId: 'new', dbName: 'project_new', name: 'My SmartHome' })]
+          await refresh()
+        } finally {
+          end()
+        }
+      },
+    })
+
+    await inputSettles(element, (i) => i.server?.length === 1, 'the new project was never listed')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toMatchObject([
+      { dbName: 'project_new', projectId: 'new' },
+    ])
+  })
+
+  it('lets a sign-out end the session only once the default being made exists', async () => {
+    // Otherwise its index entry could land after a sign-out removed this account's projects,
+    // and outlive the choice to remove them.
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const createSynced = vi.fn(() => gate)
+    const { element, signOutOf } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never started')
+
+    await waitUntil(() => element.querySelector('nav [data-sign-out]') !== null, 'not in the menu')
+    ;(element.querySelector('nav [data-sign-out]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-confirm-sign-out]') !== null, 'no dialog')
+    ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(signOutOf).not.toHaveBeenCalled()
+
+    release()
+    await waitUntil(
+      () => (signOutOf as ReturnType<typeof vi.fn>).mock.calls.length > 0,
+      'never signed out',
+    )
+  })
+
+  it('makes none while the local index cannot be read: it may hold their project', async () => {
+    const base = isolatedProjectStore()
+    const cache = base.cache()
+    const store = {
+      ...base,
+      signedIn: async () => true,
+      cache: () => ({
+        ...cache,
+        readLocalProjects: async (): Promise<LocalProjectEntry[]> => {
+          throw new Error('storage refused the read')
+        },
+      }),
+    }
+    const { element, storage } = await firstRun({ store })
+
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(storage().getItem('mm-default-project')).toBeNull()
+    expect(await cache.readLocalProjects()).toEqual([])
+  })
+
+  it('makes none while a project is being created by hand: it would be a second one', async () => {
+    // A creation holds the busy registry until its entry is indexed (createLocalProject). A
+    // fresh read landing in that gap sees no project, and must not take that for "none".
+    const end = beginProjectAction()
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    let ended = false
+    try {
+      const { element, storage } = await firstRun({ store })
+      await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+      await projectsView(element)?.refresh?.()
+      expect(storage().getItem('mm-default-project')).toBeNull()
+
+      // The creation by hand lands, and lets go: the idle refresh finds that project.
+      await store.cache().addLocalProject(entry({ name: 'Mine', account: 'google|1' }))
+      end()
+      ended = true
+      await inputSettles(element, (i) => i.local.length === 1, 'the project never showed')
+      await projectsView(element)?.refresh?.()
+      expect((await store.cache().readLocalProjects()).map((e) => e.name)).toEqual(['Mine'])
+    } finally {
+      if (!ended) end()
+    }
+  })
+
+  it('does not retry a failed default on its own, only on the next list from the server', async () => {
+    // A creation ends like any action, and the idle refresh after it reads again: a failure
+    // that retried there would retry for ever, each attempt scheduling the next.
+    let attempts = 0
+    const store = {
+      ...isolatedProjectStore(),
+      signedIn: async () => true,
+      projectKeys: async (): Promise<never> => {
+        attempts += 1
+        throw new Error('the keys could not be written')
+      },
+    }
+    const { element, storage } = await firstRun({ store })
+    await waitUntil(() => attempts === 1, 'never tried')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(attempts).toBe(1)
+    expect(storage().getItem('mm-default-project')).toBeNull()
+
+    // The page's refresh asks the server again: a new verdict, so one more attempt.
+    await projectsView(element)?.refresh?.()
+    await waitUntil(() => attempts === 2, 'never tried again')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(attempts).toBe(2)
+  })
+
+  it('makes none while the browser waits at the sign-in screen (ADR 0024)', async () => {
+    // No session and a reachable API: startup decides on the sign-in screen. Nothing is the
+    // account's yet, so nothing is made for it, whatever the stored facts say.
+    const { element, store, storage } = await firstRun({
+      session: 'signed-out',
+      gate: gate({
+        kind: 'reachable',
+        methods: { google: true, github: false, email: true, passkeys: false },
+      }),
+    })
+
+    await waitUntil(
+      () => element.querySelector('[data-gate-heading]') !== null,
+      'no sign-in screen',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await store.cache().readLocalProjects()).toEqual([])
+    expect(storage().getItem('mm-default-project')).toBeNull()
+  })
+
+  it('gives a Home account with a project on another device no second one', async () => {
+    const { element, store, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      list: async () => [project()],
+    })
+
+    await inputSettles(element, (i) => i.server?.length === 1, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('gives Pro nothing: it starts empty, with Add project', async () => {
+    const { element, store, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'pro', projectLimit: -1 }),
+    })
+
+    await inputSettles(element, (i) => i.plan === 'pro' && i.server !== undefined, 'no list')
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('does not make it again once this browser gave it, even after it was deleted', async () => {
+    const storage = memoryStorage()
+    storage().setItem('mm-default-project', JSON.stringify(['google|1']))
+    const { element, store } = await firstRun({ defaultProjectStorage: storage })
+
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('waits for a fresh list: offline, nothing is made from what the browser does not know', async () => {
+    const { element, store } = await firstRun({ network: fakeNetwork(false) })
+
+    await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toEqual([])
   })
 })
 
@@ -845,6 +1264,79 @@ describe('which project is open', () => {
 })
 
 describe('a project the server deleted for good (#290)', () => {
+  it('classifies orphans only by a list as new as the epoch it is checked against', async () => {
+    // Found by review. A read classifies with the list it captured; a newer list landing
+    // while it reads moved the epoch it was checked against, so a list from before an action
+    // passed as if it came after — and a project that list predates read as an orphan.
+    localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
+    const base = isolatedProjectStore()
+    let hold: Promise<void> | undefined
+    const store: LocalProjectDependencies = {
+      ...base,
+      cache: () => ({
+        ...base.cache(),
+        readProfile: async () => {
+          const cached = await base.cache().readProfile()
+          await hold
+          return cached
+        },
+      }),
+    }
+    let listed: Project[] = []
+    // The first list, asked for inside an action, does not yet name the project.
+    const end = beginProjectAction()
+    const { element } = await mount({
+      store,
+      local: [copy],
+      cachedProfile: profile(),
+      list: async () => listed,
+    })
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+
+    // The action ends; the read it queues starts with that older list, and is held.
+    let release: () => void = () => {}
+    hold = new Promise((resolve) => {
+      release = resolve
+    })
+    listed = [project()]
+    end()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // A newer list naming the project lands while that read is held.
+    void projectsView(element)?.refresh?.()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    hold = undefined
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    const entries = await base.cache().readLocalProjects()
+    expect(entries.map((candidate) => candidate.dbName)).toEqual(['project_p1'])
+  })
+
+  it('detaches nothing while an action holds the shell, even on a list fetched inside it', async () => {
+    // Found by review. A list asked for during an action carries that action's epoch, so the
+    // epoch alone lets it through, and the copy an action is promoting could be taken for an
+    // orphan. The shell changes nothing while an action holds it (project-busy.ts).
+    localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
+    const store = isolatedProjectStore()
+    await store.database('project_p1').put({ _id: 'device:one', type: 'device', name: 'One' })
+    const end = beginProjectAction()
+    try {
+      const { element } = await mount({
+        store,
+        local: [copy],
+        cachedProfile: profile(),
+        list: async () => [],
+      })
+      await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+      await new Promise((resolve) => setTimeout(resolve, 500))
+
+      const entries = await store.cache().readLocalProjects()
+      expect(entries.map((candidate) => candidate.dbName)).toEqual(['project_p1'])
+    } finally {
+      end()
+    }
+  })
+
   it('detaches the owner’s copy into a plain local project, and keeps it open', async () => {
     localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
     const store = isolatedProjectStore()
@@ -1371,7 +1863,7 @@ describe('the status bar', () => {
           report = onState
           return recordingSync().manager
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     if (options.session !== 'signed-out') {
