@@ -1262,10 +1262,14 @@ export class ProjectsView extends LitElement {
   /**
    * The owner's choice ahead of a scheduled downgrade (#397), on the row it applies to: a tag in
    * the row's tag style, so the chosen projects can be told apart at a glance. Only while a
-   * change is scheduled; the menu changes the choice.
+   * change to a plan that syncs is scheduled: on a change to Free nothing stays writable, and an
+   * archived project keeps the flag without it meaning anything. The menu changes the choice.
    */
   private renderKeepWritable(row: Row): TemplateResult | typeof nothing {
-    if (!row.keepOnDowngrade || this.input.pendingChange === undefined) return nothing
+    const change = this.input.pendingChange
+    if (!row.keepOnDowngrade || row.archived || change === undefined || !planSyncs(change.plan)) {
+      return nothing
+    }
     return html`<wa-tag data-keep-writable size="s" variant="success">
       <wa-icon name="lock-open"></wa-icon>
       <span class="app-tag-words">${keepWritableTagText()}</span>

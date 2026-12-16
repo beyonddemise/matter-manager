@@ -438,7 +438,7 @@ describe('a plan change ahead (#397)', () => {
     const notice = el.querySelector('wa-callout[data-plan-change]')
     expect(notice?.getAttribute('variant')).toBe('warning')
     expect(text(notice)).toBe(
-      'On Jan 15, 2027 your plan changes to Home. Choose on the Projects page which projects stay writable.',
+      'On Jan 15, 2027 your plan changes to Home. Choose on the Projects page which projects stay writable; those over the new plan’s limit become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that.',
     )
   })
 
@@ -449,7 +449,7 @@ describe('a plan change ahead (#397)', () => {
       billing: changing('free'),
     })
     expect(text(el.querySelector('[data-plan-change]'))).toBe(
-      'On Jan 15, 2027 your plan changes to Free. Your projects on the server become read-only then. On the Projects page, keep one on this device, or export the others.',
+      'On Jan 15, 2027 your plan changes to Free. Your projects on the server become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that. On the Projects page, keep one on this device, or export the others.',
     )
   })
 
@@ -470,7 +470,7 @@ describe('a plan change ahead (#397)', () => {
     await activateLocale('de')
     const { el } = await account({ plan: 'pro', offer: ['home', 'pro'], billing: changing('home') })
     expect(text(el.querySelector('[data-plan-change]'))).toBe(
-      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben.',
+      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben; die über dem Limit des neuen Tarifs werden dann schreibgeschützt. Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.',
     )
   })
 })

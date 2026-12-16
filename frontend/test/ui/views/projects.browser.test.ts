@@ -1805,7 +1805,7 @@ describe('a plan change ahead (#397)', () => {
       'On Jan 15, 2027 your plan changes to Home. It includes 2 projects; you have 3 on the server.',
     )
     expect(text(notice)).toContain(
-      'Choose the ones that stay writable (1 of 2 chosen). Your chosen projects come first, then the most recently changed. The other one becomes read-only then.',
+      'Choose the ones that stay writable (1 of 2 chosen). Your chosen projects come first, then the most recently changed. The other one becomes read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that.',
     )
   })
 
@@ -1842,17 +1842,40 @@ describe('a plan change ahead (#397)', () => {
   it('without the new limit, still names the day and asks for the choice', async () => {
     const view = await page(ahead())
     expect(text(find(view, '[data-plan-change]')).trim()).toBe(
-      'On Jan 15, 2027 your plan changes to Home. Choose the projects that stay writable; projects over the new plan’s limit become read-only then. Your chosen projects come first, then the most recently changed.',
+      'On Jan 15, 2027 your plan changes to Home. Choose the projects that stay writable; projects over the new plan’s limit become read-only then. Your chosen projects come first, then the most recently changed. Read-only projects are archived 30 days later, and deleted 90 days after that.',
     )
   })
 
   it('before a change to Free, says every server project becomes read-only and how to keep one', async () => {
     const view = await page({ ...ahead(), plan: 'home', pendingChange: { plan: 'free', at: AT } })
     expect(text(find(view, '[data-plan-change]')).trim()).toBe(
-      'On Jan 15, 2027 your plan changes to Free, which does not synchronize. Your 3 projects on the server become read-only then. Keep one on this device to go on working on it, or export the others.',
+      'On Jan 15, 2027 your plan changes to Free, which does not synchronize. Your 3 projects on the server become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that. Keep one on this device to go on working on it, or export the others.',
     )
     expect(text(item(view, 'project_p2', 'keep'))).toContain('Keep on this device')
     expect(item(view, 'project_p2', 'chooseWritable')).toBeNull()
+    // p1 still carries the choice from a plan that synced; on Free nothing stays writable.
+    expect(view.querySelector('[data-keep-writable]')).toBeNull()
+  })
+
+  it('marks no archived project as staying writable, though it kept the choice', async () => {
+    const view = await page({
+      ...ahead(2),
+      server: [
+        project({ projectId: 'p1', dbName: 'project_p1', name: 'Alpha', keepOnDowngrade: true }),
+        project({
+          projectId: 'p4',
+          dbName: 'project_p4',
+          name: 'Delta',
+          archived: true,
+          keepOnDowngrade: true,
+        }),
+      ],
+      // The owner's copy of the archive: a remnant row, which carries the server's flag.
+      local: [entry({ dbName: 'project_p4', projectId: 'p4', name: 'Delta' })],
+    })
+    expect(view.querySelector('[data-row="project_p1"] [data-keep-writable]')).not.toBeNull()
+    expect(view.querySelector('[data-row="project_p4"]')).not.toBeNull()
+    expect(view.querySelector('[data-row="project_p4"] [data-keep-writable]')).toBeNull()
   })
 
   it('says, when keeping one before a change to Free, that the server copy is writable until then', async () => {
@@ -1978,7 +2001,7 @@ describe('a plan change ahead (#397)', () => {
     await activateLocale('de')
     const view = await page(ahead(2))
     expect(text(find(view, '[data-plan-change]')).trim()).toBe(
-      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Er umfasst 2 Projekte; Sie haben 3 auf dem Server. Wählen Sie die, die bearbeitbar bleiben (1 von 2 gewählt). Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten. Das übrige wird dann schreibgeschützt.',
+      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Er umfasst 2 Projekte; Sie haben 3 auf dem Server. Wählen Sie die, die bearbeitbar bleiben (1 von 2 gewählt). Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten. Das übrige wird dann schreibgeschützt. Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.',
     )
     expect(text(find(view, '[data-keep-writable]'))).toContain('Bleibt bearbeitbar')
   })

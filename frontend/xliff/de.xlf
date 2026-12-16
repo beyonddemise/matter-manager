@@ -1751,14 +1751,6 @@
   <source>To keep one, choose “<x id="0" equiv-text="${actionText('keep')}"/>”, “<x id="1" equiv-text="${actionText('download')}"/>” or “<x id="2" equiv-text="${actionText('export')}"/>” in its menu. Upgrade to keep them all in sync.</source>
   <target>Um eines zu behalten, wählen Sie in seinem Menü „<x id="0" equiv-text="${actionText('keep')}"/>“, „<x id="1" equiv-text="${actionText('download')}"/>“ oder „<x id="2" equiv-text="${actionText('export')}"/>“. Wechseln Sie auf einen höheren Tarif, um alle synchron zu halten.</target>
 </trans-unit>
-<trans-unit id="sd27c707f3a52e6c7">
-  <source>Choose on the Projects page which projects stay writable.</source>
-  <target>Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben.</target>
-</trans-unit>
-<trans-unit id="s32e6e1105c092e9e">
-  <source>Your projects on the server become read-only then. On the Projects page, keep one on this device, or export the others.</source>
-  <target>Ihre Projekte auf dem Server werden dann schreibgeschützt. Behalten Sie auf der Seite Projekte eines auf diesem Gerät, oder exportieren Sie die übrigen.</target>
-</trans-unit>
 <trans-unit id="s9f586c29c37bd500">
   <source>The project on the server stays as it is until your plan changes. Then it becomes read-only, readable by its members until it is archived, and deleted later.</source>
   <target>Das Projekt auf dem Server bleibt, wie es ist, bis Ihr Tarif wechselt. Dann wird es schreibgeschützt, für seine Mitglieder lesbar, bis es archiviert wird, und später gelöscht.</target>
@@ -2028,6 +2020,22 @@
 <trans-unit id="sf79ea1f1b8a09461">
   <source>Waiting for your account</source>
   <target>Wartet auf Ihr Konto</target>
+</trans-unit>
+<trans-unit id="s1195528b1c24259f">
+  <source>Choose on the Projects page which projects stay writable; those over the new plan’s limit become read-only then.</source>
+  <target>Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben; die über dem Limit des neuen Tarifs werden dann schreibgeschützt.</target>
+</trans-unit>
+<trans-unit id="s776abc76a65f82f4">
+  <source>Your projects on the server become read-only then.</source>
+  <target>Ihre Projekte auf dem Server werden dann schreibgeschützt.</target>
+</trans-unit>
+<trans-unit id="sfd7e3f1e8208c95b">
+  <source>On the Projects page, keep one on this device, or export the others.</source>
+  <target>Behalten Sie auf der Seite Projekte eines auf diesem Gerät, oder exportieren Sie die übrigen.</target>
+</trans-unit>
+<trans-unit id="sd921d73d6ffecc77">
+  <source>Read-only projects are archived 30 days later, and deleted 90 days after that.</source>
+  <target>Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.</target>
 </trans-unit>
 </body>
 </file>
