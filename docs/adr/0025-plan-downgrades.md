@@ -34,8 +34,8 @@ The full facts and the issue list are in `docs/superpowers/specs/2026-12-16-plan
 2. **It is known in advance.** `BillingService.sync` records the pending change from Stripe
    (`cancel_at_period_end`, or the next phase of a subscription schedule), and `GET /profile`
    reports it as `billing.pendingChange {plan, at}`. The app announces it on the account and
-   projects pages with the numbers, and mails go out when the change is scheduled and 7 days
-   before it takes effect.
+   projects pages with the numbers. Mails (en/de) go out when the change is scheduled, 7 days
+   before it takes effect, and when the grace archives projects.
 3. **The owner chooses in advance which projects stay writable** (`keepOnDowngrade` on the
    project pointer). `GraceLifecycle` takes the chosen projects first, then the most recently
    changed ones.
