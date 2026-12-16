@@ -109,7 +109,7 @@ function emailStep(
   actions: SignInActions,
 ): TemplateResult {
   const send = (event: Event) =>
-    actions.onSendCode(emailValue((event.target as HTMLElement).closest('[data-sign-in-dialog]')))
+    actions.onSendCode(emailValue((event.target as HTMLElement).closest('[data-sign-in-panel]')))
   return html`<div class="wa-stack wa-gap-s">
     <wa-input
       data-email-input
@@ -154,7 +154,7 @@ function codeStep(
           actions.onVerify(
             (
               (event.target as HTMLElement)
-                .closest('[data-sign-in-dialog]')
+                .closest('[data-sign-in-panel]')
                 ?.querySelector('[data-code-input]') as { value?: string } | null
             )?.value ?? '',
           )}
@@ -228,7 +228,9 @@ export function renderSignInPanel(
   online: boolean,
   actions: SignInActions,
 ): TemplateResult {
-  return html`<div class="wa-stack wa-gap-m">
+  // `data-sign-in-panel` is where the steps look up their own inputs: the panel, not the
+  // dialog, since the startup screen shows it with no dialog around it.
+  return html`<div class="wa-stack wa-gap-m" data-sign-in-panel>
     ${body(state, online, actions)}
     <output data-sign-in-status role="status">${notice}</output>
     ${online ? '' : html`<p data-needs-connection data-note>${msg('Needs a connection')}</p>`}

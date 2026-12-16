@@ -40,7 +40,10 @@ export interface GateScreen {
 
 /** The card every gate screen shares: the mark, a heading, the screen's own body. */
 function card(screen: GateScreen, kind: string, heading: string, body: TemplateResult) {
-  return html`<main class="wa-stack wa-gap-l app-gate" data-startup=${kind}>
+  return html`<main
+    class="wa-stack wa-gap-l wa-align-items-center wa-justify-content-center app-gate"
+    data-startup=${kind}
+  >
     <wa-card class="app-gate-card">
       <div class="wa-stack wa-gap-l">
         <img class="app-gate-mark" src=${screen.brandMark} alt="" />
@@ -83,7 +86,10 @@ export function renderStartupScreen(
     case 'deciding':
       // No spinner: the wait is one short request, and words in a status region say what is
       // happening to everybody, a screen reader included.
-      return html`<main class="wa-stack app-gate" data-startup="deciding">
+      return html`<main
+        class="wa-stack wa-align-items-center wa-justify-content-center app-gate"
+        data-startup="deciding"
+      >
         <p role="status" class="app-empty">${msg('Checking sign-in…')}</p>
       </main>`
     case 'sign-in':

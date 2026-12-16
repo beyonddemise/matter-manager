@@ -1,3 +1,4 @@
+import '@awesome.me/webawesome-pro/dist/styles/webawesome.css'
 import '@awesome.me/webawesome-pro/dist/components/page/page.js'
 import '@awesome.me/webawesome-pro/dist/components/button/button.js'
 import '@awesome.me/webawesome-pro/dist/components/callout/callout.js'
@@ -9,6 +10,7 @@ import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StartupGate } from '../../src/ui/app-shell.js'
 import '../../src/ui/app-shell.js'
+import '../../src/ui/styles/app.css'
 import type { TokenOutcome } from '../../src/ui/composition.js'
 import type { LocalProjectDependencies } from '../../src/ui/local-projects.js'
 import type { Probe } from '../../src/ui/startup.js'
@@ -144,6 +146,9 @@ describe('a browser that has never signed in', () => {
     await waitFor(element, 'sign-in')
 
     expect(element.querySelector('wa-page')).toBeNull()
+    // Centred in the viewport by Web Awesome's companion utilities, not by app.css.
+    const gate = getComputedStyle(element.querySelector('[data-startup]') as Element)
+    expect([gate.alignItems, gate.justifyContent]).toEqual(['center', 'center'])
     expect(element.querySelector('[data-google-sign-in]')).not.toBeNull()
     // The privacy notice stays reachable for anybody deciding whether to sign in.
     expect(element.querySelector('a[href$="/privacy"]')).not.toBeNull()
@@ -272,6 +277,8 @@ describe('a browser that knows its user', () => {
 
     expect(element.querySelector('[data-offline]')).not.toBeNull()
     expect(element.querySelector('[data-user-email]')?.textContent).toContain('ada@example.com')
+    // The phone's drawer says whose data this is too.
+    expect(element.querySelector('[data-nav-email]')?.textContent).toContain('ada@example.com')
     expect(element.querySelector('[data-status-announcement]')?.textContent).toContain(
       'Sign-in pending',
     )
@@ -352,6 +359,36 @@ describe('a browser that knows its user', () => {
     await waitUntil(() => element.querySelector('[data-sign-in-unavailable]') !== null, 'no notice')
     expect(screen(element)).toBeNull()
     expect(element.querySelector('[data-sign-in-prompt]')).toBeNull()
+  })
+})
+
+describe('another person signing in', () => {
+  it("never labels the new session with the stored token's address", async () => {
+    // Ada's session ran out; Bea signs in on the same browser. Until Bea's profile arrives the
+    // header knows no address for the session, and it must not borrow Ada's.
+    const { element, play } = await mount({
+      token: refreshToken(false, 'ada@example.com'),
+      outcome: { kind: 'signed-out' },
+    })
+    await waitFor(element, 'sign-in')
+
+    await play({ kind: 'refreshed', expiresIn: 3600 })
+    await waitUntil(() => screen(element) === null, 'still gated')
+
+    expect(element.querySelector('[data-user-email]')?.textContent ?? '').not.toContain('ada@')
+    expect(element.querySelector('[data-nav-email]')?.textContent ?? '').not.toContain('ada@')
+  })
+})
+
+describe('a browser whose storage cannot open', () => {
+  it('still decides, as a browser that knows nobody', async () => {
+    // Opening a PouchDB throws synchronously where IndexedDB is unusable (some private modes).
+    const unusable = () => {
+      throw new Error('IndexedDB is not available')
+    }
+    const store = { ...isolatedProjectStore(), cache: unusable, database: unusable }
+    const { element } = await mount({ store, probe: { kind: 'unreachable' }, online: false })
+    await waitFor(element, 'sign-in-once')
   })
 })
 
