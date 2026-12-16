@@ -506,7 +506,10 @@ export class ProjectsController implements ReactiveController {
   private async detachOrphans(generation: number, listEpoch: number): Promise<boolean> {
     // Only a list asked for after the last action began or ended proves anything: see
     // `freshEpoch`. The action's own refresh fetches the next one. The facts' own list, not the
-    // latest stored: one stored mid-read has its own read queued behind this one.
+    // latest stored: one stored mid-read has its own read queued behind this one. Never during an
+    // action, as `apply` never is: the action may index a copy after the list was asked, and the
+    // idle refresh when it ends reads again.
+    if (projectActionRunning()) return false
     if (listEpoch !== projectActionEpoch()) return false
     const orphans = detachableOrphans(projectsModel(this.input())).filter(
       (row) => !this.detachFailed.has(row.dbName),
