@@ -60,9 +60,9 @@ tags:
   - name: admin
     description: |
       Operator endpoints. Reached only by an account holding the `customerservice` role. The
-      account operations (`/customer`) are the only ones in this contract that name a subject
-      other than the caller; the catalogue refresh operations (`/catalog/refresh*`) maintain
-      the DCL cache. The operator admin UI is a separate single-page app on its own origin
+      account operations (`/customer`, `/admin/users/*`) are the only ones in this contract that
+      name a subject other than the caller; the catalogue refresh operations (`/catalog/refresh*`)
+      maintain the DCL cache. The operator admin UI is a separate single-page app on its own origin
       (`matter-manager-admin`), calling these with an operator's bearer token.
 
       The role is granted by editing the `roles` of the account's user record in the
@@ -885,6 +885,154 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/NotAnOperator' }
+
+  /admin/users/diverged:
+    get:
+      operationId: listDivergedUsers
+      tags: [admin]
+      summary: List accounts whose user record exists twice
+      description: |
+        Every subject held by more than one user record (backend #81). A record moves to a new
+        address when its born provider reports one (#64): copy to the new address, then delete
+        the old. When both copies changed before a sign-in could finish an interrupted move,
+        neither is deleted and the sign-in goes to the new copy; the old one stays until an
+        operator merges it with `POST /admin/users/diverged/{sub}/merge`. The service log names
+        this endpoint when that happens. Meanwhile lookups by subject (passkey sign-in, member
+        lists) may answer with either copy.
+
+        Each copy is described by counts and identifiers only. Refresh-token hashes, passkey and
+        device public keys never appear, not even for an operator. `mergeable` says whether the
+        merge would go through as the copies stand now; when not, `blocker` is the `reason` the
+        merge's 409 would carry. `mode` says how the merge would decide (see the merge).
+
+        Cost: one pass over the `by_sub` view, plus one read per listed copy and one per
+        account for the move's base revision. Built for the admin UI; until that exists,
+        operators call this directly. The same gate as `/customer`: only an account whose
+        record holds the `customerservice` role.
+      responses:
+        '200':
+          description: Every diverged subject, in subject order; `accounts` is empty when there are none
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              description: private, no-store — names accounts and addresses
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DivergedAccounts' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            The caller does not hold the `customerservice` role. The same refusal, carrying the
+            same `reason`, as on `/customer`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '404':
+          description: |
+            The deployment has no CouchDB configured, so `/admin/users` is not served (the same
+            feature gate as `/customer`). A plain `Not Found` problem without a `reason`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /admin/users/diverged/{sub}/merge:
+    parameters:
+      - name: sub
+        in: path
+        required: true
+        description: The shared subject, as `GET /admin/users/diverged` lists it (e.g. `google:1234`).
+        schema: { type: string, minLength: 1 }
+    post:
+      operationId: mergeDivergedUser
+      tags: [admin]
+      summary: Merge an account's two user records into the current one
+      description: |
+        Merges the old copy into the copy the move stamped (the one at the address the account's
+        born provider now reports) and deletes the old copy, which releases its address. No
+        request body.
+
+        **Nothing removed on either copy since the move comes back.** A passkey deleted for a lost
+        authenticator, a revoked device key, a sign-out or a reuse wipe, a removed role, leaving
+        the waitlist and a downgrade all stay as they are. Where the merge cannot tell, it drops
+        rather than restores: that costs the person a sign-in or a re-registration, never a
+        credential they removed. `dropped` counts what was left out so the operator can tell
+        them.
+
+        - **`three-way`** (the move's base revision is still readable): the old copy as the move
+          copied it is the base. An item (passkey, device key, refresh token, role, linked
+          identity) both copies still hold stays, one either copy removed is dropped, one either
+          copy added arrives. A field one copy changed takes that change; one both changed keeps
+          the current copy's value.
+        - **`conservative`** (CouchDB has compacted the base away, the ordinary case for older
+          divergence): an item only one copy holds is kept only when its creation time is after
+          the move; otherwise it may be one the other copy removed, and it is dropped. Moves
+          stamped before this endpoint existed record no time, so only what both copies hold is
+          kept. Refresh tokens: the current copy's only, so devices still on the old address sign
+          in again. Every other field: the current copy's.
+        - **Plan, entitlement and billing move together, from one side.** When exactly one copy
+          is linked to a Stripe customer, that copy's: Stripe is the source of truth for a billed
+          account's plan. Otherwise the side whose plan changed since the move; equal plans keep
+          the current copy's, with the higher project limit recorded for that plan. Plans that
+          differ with no base to say which changed, or that both changed, are refused
+          (`plan-conflict`): set both copies to the intended plan with `PUT /customer`, each by
+          its address, then merge. Two different Stripe customers are refused
+          (`billing-conflict`); settle that in Stripe, then reconcile by hand.
+        - **No caps:** per-record limits on passkeys, device keys and refresh tokens apply at
+          the next write that enforces them, not here.
+
+        **Concurrency.** Two compare-and-swap writes: the merged current copy at the revision it
+        was computed from, then the delete of the old copy at the revision it was computed from.
+        If a sign-in, webhook or another operator changes either copy in between, both are
+        re-read and the merge recomputed; after five attempts the answer is 409
+        `concurrent-change`. The old copy is never deleted at a revision the merge has not
+        absorbed, so no write is lost.
+
+        **Not a no-op when repeated:** once merged, the subject no longer has two records and a
+        repeat answers 404 `not-diverged`.
+
+        The same gate as `/customer`, checked before anything is read: a caller without the
+        `customerservice` role gets the same 403 whatever subject it names.
+      responses:
+        '200':
+          description: Merged; the old copy is deleted
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              description: private, no-store — names accounts and addresses
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MergedAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: The caller does not hold the `customerservice` role.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '404':
+          description: |
+            `reason: not-diverged`: the subject is not held by more than one record. This is also
+            the answer to a repeat after a successful merge. Without a `reason`: the deployment has
+            no CouchDB configured and `/admin/users` is not served.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: |
+            Nothing was merged. `reason` says why:
+
+            - `unexplained-copies`: there are not exactly two copies with exactly one of them
+              stamped by a move of the other, so nothing says which copy is current. Reconcile
+              by hand. Nothing was written.
+            - `billing-conflict`: the copies are linked to different Stripe customers. Nothing
+              was written.
+            - `plan-conflict`: the copies hold different plans and either both changed it or no
+              base says which did. Nothing was written.
+            - `concurrent-change`: the copies kept changing through every attempt. Safe to
+              retry. The current copy may already hold part of the merge, but the old copy still
+              holds everything it held.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/MergeRefused' }
 
   /waitlist:
     put:
@@ -2210,6 +2358,110 @@ components:
           type: string
           description: Cursor for the following page. Absent exactly when this is the last page.
 
+    DivergedAccounts:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items: { $ref: '#/components/schemas/DivergedAccount' }
+
+    DivergedAccount:
+      type: object
+      required: [sub, copies, mergeable]
+      properties:
+        sub: { type: string, description: The subject both records carry. }
+        copies:
+          type: array
+          minItems: 2
+          description: The subject's records, in document-id order.
+          items: { $ref: '#/components/schemas/DivergedCopy' }
+        mergeable:
+          type: boolean
+          description: Whether `POST /admin/users/diverged/{sub}/merge` would go through as the copies stand now.
+        blocker:
+          type: string
+          enum: [unexplained-copies, billing-conflict, plan-conflict]
+          description: Present exactly when `mergeable` is false. The `reason` the merge's 409 would carry.
+        mode:
+          type: string
+          enum: [three-way, conservative]
+          description: |
+            How the merge would decide: `three-way` while the move's base revision is readable,
+            `conservative` once compaction has dropped it. Absent when no move stamp pairs the
+            copies (`unexplained-copies`).
+
+    DivergedCopy:
+      type: object
+      description: |
+        One record of a diverged account, as counts and identifiers. Hashes and key material are
+        never included.
+      required: [id, plan, target, passkeys, deviceKeys, refreshTokens]
+      properties:
+        id: { type: string, description: 'The document id in `matter_manager`.' }
+        email:
+          type: string
+          format: email
+          description: The address the copy is stored under. Absent only on a hand-edited record that lost it.
+        plan:
+          type: string
+          enum: [free, home, pro]
+          description: The plan the copy reads as.
+        target:
+          type: boolean
+          description: True for the copy a merge keeps (the one the move stamped); false for the other.
+        movedFrom:
+          type: string
+          description: The document id this copy's move stamp names. Absent on a copy no move wrote.
+        passkeys: { type: integer, minimum: 0 }
+        deviceKeys: { type: integer, minimum: 0 }
+        refreshTokens: { type: integer, minimum: 0, description: Live and expired entries alike. }
+        customerId:
+          type: string
+          description: The Stripe customer the copy is linked to. Absent when none.
+
+    MergedAccount:
+      type: object
+      required: [sub, id, removedId, mode, dropped]
+      properties:
+        sub: { type: string }
+        id: { type: string, description: The surviving document. }
+        email: { type: string, format: email, description: Its address, where the account lives. }
+        removedId: { type: string, description: The deleted document. }
+        removedEmail:
+          type: string
+          format: email
+          description: The address it was stored under, now released.
+        mode:
+          type: string
+          enum: [three-way, conservative]
+          description: How the merge decided; see the operation.
+        dropped:
+          type: object
+          description: |
+            What either copy held that the merge left out: items removed on one copy since the
+            move, and in `conservative` mode items nothing proves were added after it. Tell the
+            person: dropped passkeys and device keys are registered again, devices whose refresh
+            token was dropped sign in again.
+          required: [passkeys, deviceKeys, refreshTokens]
+          properties:
+            passkeys: { type: integer, minimum: 0 }
+            deviceKeys: { type: integer, minimum: 0 }
+            refreshTokens: { type: integer, minimum: 0, description: Live entries only. }
+
+    # Spelled out like `NotAnOperator`, for the same reason: it pins the reasons it can carry.
+    MergeRefused:
+      type: object
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer, const: 409 }
+        detail: { type: string }
+        reason:
+          type: string
+          enum: [unexplained-copies, billing-conflict, plan-conflict, concurrent-change]
+
     Customer:
       type: object
       # `email` and `plan` are the two facts every record has: records are keyed by address, and
@@ -2333,8 +2585,8 @@ components:
 
     # The two refusals a client must tell apart from an ordinary 403, each pinning the one
     # value it can carry. Named schemas rather than inline copies, because `not-an-operator` is
-    # answered by several operations - `PATCH /profile`, `PUT /customer`, `GET /customer` and the
-    # catalogue refresh operations, by the same role check - and two copies of a `const` are two
+    # answered by several operations - `PATCH /profile`, `PUT /customer`, `GET /customer`, the
+    # catalogue refresh operations and `/admin/users/diverged*`, by the same role check - and two copies of a `const` are two
     # things that can come to disagree.
     #
     # Spelled out rather than composed from `Problem` with an `allOf`: the contract checker
@@ -2347,7 +2599,8 @@ components:
       type: object
       description: |
         An operator operation was refused (setting a plan, listing accounts, refreshing the
-        catalogue): the caller does not hold the `customerservice` role. `title` names what was
+        catalogue, reconciling diverged records): the caller does not hold the `customerservice`
+        role. `title` names what was
         refused; `reason` is the same for all of them.
       required: [title, status, reason]
       properties:
