@@ -988,13 +988,17 @@ export class AppShell extends LitElement implements ViewHost {
    * `show()` never records a trigger to return to, and closing removes it from the page, so its
    * own return never runs either; without this, focus falls to the page.
    *
-   * Back to Upgrade while it is offered; otherwise to the scheme toggle, the header control that
-   * took Upgrade's place in the focus order. A button rather than a landmark, so moving focus
+   * Back to the locked slot that opened it (#388) while it is still on the page; else to Upgrade
+   * while it is offered; otherwise to the scheme toggle, the header control that took Upgrade's
+   * place in the focus order. A button rather than a landmark, so moving focus
    * speaks one label and does not talk over "You left the waitlist." in the live region.
    */
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.get('upgrading') === true && !this.upgrading) {
+      const opener = this.upgradeOpener?.isConnected ? this.upgradeOpener : undefined
+      this.upgradeOpener = undefined
       const target =
+        opener ??
         this.querySelector<HTMLElement>('[data-upgrade]') ??
         this.querySelector<HTMLElement>('[data-scheme-toggle]')
       target?.focus()
@@ -1142,6 +1146,7 @@ export class AppShell extends LitElement implements ViewHost {
       .input=${this.projects.input()}
       .sync=${this.projects.sync}
       .refresh=${this.refreshFromPage}
+      .upgrade=${this.onUpgradeFromPage}
     ></projects-view>`
   }
 
@@ -1676,6 +1681,24 @@ export class AppShell extends LitElement implements ViewHost {
     // alike.
     if (this.planMatrixLoad === undefined) this.planMatrixLoad = this.loadPlanMatrix()
   }
+
+  /**
+   * A locked slot's "Upgrade to unlock" (#388): the header Upgrade's path, whichever it is now —
+   * the account page, where Subscribe starts Checkout, when a plan above is for sale; the
+   * waitlist dialog otherwise. The slot is remembered so the dialog's close gives focus back to
+   * it rather than to the header (WCAG 2.4.3).
+   */
+  private onUpgradeFromPage = (opener: HTMLElement): void => {
+    if (this.subscribes()) {
+      window.location.hash = '#/account'
+      return
+    }
+    this.upgradeOpener = opener
+    this.onUpgrade()
+  }
+
+  /** The control outside the header that opened the upgrade dialog, if one did. */
+  private upgradeOpener: HTMLElement | undefined
 
   /** The one matrix load in flight; see {@link onUpgrade}. */
   private planMatrixLoad: Promise<void> | undefined

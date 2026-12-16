@@ -2824,6 +2824,48 @@ describe('billing through Stripe (#263, phase 2)', () => {
     expect(element.querySelector('[data-upgrade-dialog]')).toBeNull()
   })
 
+  it('takes a locked slot to the account page while a plan above is for sale (#388)', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      billing: selling(),
+    })
+    await waitUntil(
+      () => element.querySelector('[data-upgrade]')?.getAttribute('href') === '#/account',
+      'the plan above never went on sale',
+    )
+    const view = projectsView(element)
+    if (view?.upgrade === undefined) throw new Error('the page was given no upgrade path')
+
+    view.upgrade(document.createElement('wa-button'))
+    await element.updateComplete
+
+    expect(window.location.hash).toBe('#/account')
+    expect(element.querySelector('[data-upgrade-dialog]')).toBeNull()
+  })
+
+  it('opens the waitlist from a locked slot without Stripe, and gives focus back to it (#388)', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      billing: selling({ offer: async () => ({ kind: 'none' }) }),
+    })
+    await waitUntil(() => projectsView(element)?.upgrade !== undefined, 'no projects page')
+    const view = projectsView(element) as ProjectsView
+    // Any focusable control in the page stands in for the slot: the shell is handed the opener.
+    const slot = document.createElement('button')
+    view.append(slot)
+
+    view.upgrade?.(slot)
+    await waitUntil(
+      () => element.querySelector('[data-upgrade-dialog][open]') !== null,
+      'no dialog',
+    )
+    expect(element.querySelector('[data-waitlist]')).not.toBeNull()
+    ;(element.querySelector('[data-close-upgrade]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-upgrade-dialog]') === null, 'still open')
+
+    expect(document.activeElement).toBe(slot)
+  })
+
   it('keeps the waitlist dialog on a deployment without Stripe', async () => {
     const billing = selling({ offer: async () => ({ kind: 'none' }) })
     const { element } = await mount({

@@ -3,12 +3,14 @@ import {
   allowsMore,
   canOwnAnother,
   DEFAULT_PLAN,
+  emptySlotCount,
   exceedsLimit,
   isLegacyLimit,
   isPlan,
   isWaitlistPlan,
   LAYOUTS,
   limitFor,
+  lockedSlotCount,
   PLAN_FEATURES,
   PLANS as PLANS_IN_ORDER,
   type Plan,
@@ -62,7 +64,8 @@ describe('the plan tables', () => {
   })
 
   it('asks the plan which layout, upgrade offer and sync it has', () => {
-    expect(PLANS.map((p) => LAYOUTS[p])).toEqual(['free', 'home', 'pro'])
+    // Free and Home share the slot list, so Free sees what Home gives (#388).
+    expect(PLANS.map((p) => LAYOUTS[p])).toEqual(['slots', 'slots', 'table'])
     expect(PLANS.map(showsUpgrade)).toEqual([true, true, false])
     expect(PLANS.map(planSyncs)).toEqual([false, true, true])
   })
@@ -181,6 +184,27 @@ describe('the plans in order', () => {
       expect(plansForSale(plan, offered)).toEqual(forSale)
     },
   )
+
+  it.each([
+    [0, 1, 1],
+    [1, 1, 0],
+    [1, 3, 2],
+    [5, 3, 0],
+    // Unlimited shows one: always room for the next, never an unbounded list.
+    [7, -1, 1],
+  ])('emptySlotCount(%i owned, limit %i) is %i', (owned, limit, expected) => {
+    expect(emptySlotCount(owned, limit)).toBe(expected)
+  })
+
+  it.each([
+    [1, 3, 2],
+    [1, 5, 4],
+    [3, 3, 0],
+    [4, 3, 0],
+    [1, -1, 1],
+  ])('lockedSlotCount(%i shown, next plan %i) is %i', (shown, upgradeLimit, expected) => {
+    expect(lockedSlotCount(shown, upgradeLimit)).toBe(expected)
+  })
 
   it('cannot be changed from outside', () => {
     expect(Object.isFrozen(PLANS_IN_ORDER)).toBe(true)

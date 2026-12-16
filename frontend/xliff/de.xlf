@@ -662,14 +662,6 @@
   <source>Offline: new projects stay on this device for now.</source>
   <target>Offline: Neue Projekte bleiben vorerst auf diesem Gerät.</target>
 </trans-unit>
-<trans-unit id="sba9cf1a192309c34">
-  <source>Upgrade to keep your projects in sync across devices, and to have more than one.</source>
-  <target>Mit einem Upgrade bleiben Ihre Projekte auf allen Geräten synchron, und Sie können mehr als eines haben.</target>
-</trans-unit>
-<trans-unit id="sf6843c35304c4791">
-  <source>Create your project</source>
-  <target>Erstellen Sie Ihr Projekt</target>
-</trans-unit>
 <trans-unit id="s382a2aa3984474dd">
   <source>Create</source>
   <target>Erstellen</target>
@@ -685,10 +677,6 @@
 <trans-unit id="s33f85f24c0f5f008">
   <source>Save</source>
   <target>Speichern</target>
-</trans-unit>
-<trans-unit id="s821edf5cd7d9bb15">
-  <source>Continue with “<x id="0" equiv-text="${row.name}"/>”</source>
-  <target>Weiter mit „<x id="0" equiv-text="${row.name}"/>“</target>
 </trans-unit>
 <trans-unit id="sf28d171a302d2b60">
   <source>New project</source>
@@ -1722,6 +1710,10 @@
 <trans-unit id="sd2b4462777cb42f7">
   <source>This was changed somewhere else while you saved. Everything you entered is still here — save again.</source>
   <target>Das wurde anderswo geändert, während Sie gespeichert haben. Alles, was Sie eingegeben haben, ist noch da – speichern Sie erneut.</target>
+</trans-unit>
+<trans-unit id="s23e1f4ae62cdc3b8">
+  <source>Upgrade to unlock</source>
+  <target>Zum Freischalten upgraden</target>
 </trans-unit>
 </body>
 </file>

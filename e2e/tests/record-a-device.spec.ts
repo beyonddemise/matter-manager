@@ -29,7 +29,7 @@ test('the first run names its project, opens it, and records a device in it', as
   await page.locator('[data-name-project] [data-field="name"] input').fill('Musterstraße 12')
   await page.locator('[data-name-project] [data-save]').click()
 
-  // Named, it is the project to continue with, and opening it goes to its devices.
+  // Named, it is the project's slot, and opening it goes to its devices.
   await page.locator('[data-open]').click()
   await expect(page).toHaveURL(/#\/devices$/)
 
@@ -38,7 +38,7 @@ test('the first run names its project, opens it, and records a device in it', as
 
   // And it is in the project that was named: back on the projects page, that is the one shown.
   await page.goto('/')
-  await expect(page.locator('[data-open]')).toContainText('Musterstraße 12')
+  await expect(page.locator('[data-row] [data-name]')).toHaveText('Musterstraße 12')
 })
 
 test('a device that is recorded can be found again', async ({ page }) => {
