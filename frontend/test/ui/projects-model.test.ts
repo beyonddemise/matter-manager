@@ -315,7 +315,7 @@ describe('the limit', () => {
     // account's project would be made local-only by mistake.
     const pending = only([], { plan: 'free', accountPending: true })
 
-    expect(pending.canCreate).toEqual(no('plan-unknown'))
+    expect(pending.canCreate).toEqual(no('account-pending'))
   })
 
   it('free may create its one project, then no more', () => {

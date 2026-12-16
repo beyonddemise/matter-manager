@@ -600,12 +600,13 @@ async function holdsUserContent(database: PouchDB.Database): Promise<boolean> {
  * @param name what to call it, used only when it has no name yet
  * @param options.adoptEmpty whether a catalogue without user content may be adopted (default);
  *   one holding user content is adopted either way, because its data must never be left out
+ * @returns whether this call indexed the catalogue: false when it already was, or was declined
  */
 export async function adoptLegacyCatalogue(
   name: string,
   deps: LocalProjectDependencies = localProjectDefaults,
   { adoptEmpty = true }: { readonly adoptEmpty?: boolean } = {},
-): Promise<void> {
+): Promise<boolean> {
   const cache = deps.cache()
   const indexed = await cache.readLocalProjects()
   const adopted = indexed.find((entry) => entry.dbName === PROJECT_DATABASE_NAME)
@@ -613,16 +614,16 @@ export async function adoptLegacyCatalogue(
     if (adopted.name.trim() === '' && name !== '') {
       await renameLocalProject(PROJECT_DATABASE_NAME, name, deps)
     }
-    return
+    return false
   }
 
   const database = deps.database(PROJECT_DATABASE_NAME)
   // `rawDatabase` creates the store on open, so existence is judged by content. An empty one is
   // adopted only as the device's first project; see above.
   if (!(await holdsUserContent(database))) {
-    if (!adoptEmpty) return
+    if (!adoptEmpty) return false
     const known = indexed.length > 0 || (await cache.readProjects()).length > 0
-    if (known) return
+    if (known) return false
   }
   const keyState = await catalogueKeyState(database, deps)
   refreshProjectKeyState(PROJECT_DATABASE_NAME)
@@ -644,4 +645,5 @@ export async function adoptLegacyCatalogue(
     ...accountField(await deps.account().catch(() => undefined)),
     createdAt: deps.now(),
   })
+  return true
 }

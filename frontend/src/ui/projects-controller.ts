@@ -439,7 +439,8 @@ export class ProjectsController implements ReactiveController {
       server: facts.server,
       serverStale: facts.serverStale || session !== 'signed-in',
       plan: facts.plan,
-      ...(facts.accountPending ? { accountPending: true } : {}),
+      // The default in the making counts as unsettled too: see `ProjectsInput.accountPending`.
+      ...(facts.accountPending || this.makingDefault !== undefined ? { accountPending: true } : {}),
       ...(facts.reportedLimit === undefined ? {} : { reportedLimit: facts.reportedLimit }),
       ...(facts.reportedPlanLimit === undefined
         ? {}
@@ -658,10 +659,13 @@ export class ProjectsController implements ReactiveController {
     if (target === undefined || account === undefined) return
     const making = this.makeDefault(target, account, storage, generation)
     this.makingDefault = making
+    // The page withholds Create while it runs (`input`), and offers it again after.
+    this.stateChanged()
     try {
       await making
     } finally {
       this.makingDefault = undefined
+      this.stateChanged()
     }
   }
 
@@ -704,20 +708,20 @@ export class ProjectsController implements ReactiveController {
    * device recorded before the server list arrived already is. A new database instead would be
    * switched to under an open form, and leave that device behind in a second project.
    *
-   * Held like a creation (`beginProjectAction`), so no read or manual creation lands halfway.
-   * Should adoption decline — a catalogue this device already knows — a new project is made.
+   * Held like a creation (`beginProjectAction`), so no read lands halfway. Should adoption
+   * decline — a catalogue this device already knows, say beside another account's project — a
+   * new project is made: the default was decided on this account's projects, and it has none.
    */
   private async makeLocalDefault(request: NewProject): Promise<void> {
     const store = this.store()
     const end = beginProjectAction()
+    let adopted: boolean
     try {
-      await adoptLegacyCatalogue(request.name, store, { adoptEmpty: true })
+      adopted = await adoptLegacyCatalogue(request.name, store, { adoptEmpty: true })
     } finally {
       end()
     }
-    if ((await store.cache().readLocalProjects()).length === 0) {
-      await createLocalProject(request, store)
-    }
+    if (!adopted) await createLocalProject(request, store)
   }
 
   /**

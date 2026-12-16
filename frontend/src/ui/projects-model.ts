@@ -254,10 +254,11 @@ export type CreateRefusal =
   /** Online and signed in, but the server's list is unheard or stale, so a server create is blind. */
   | 'offline-server'
   /**
-   * Signed in, but the account's profile is not heard yet, so neither is its plan: until it is,
-   * the plan reads as the default, and a Home account's project would be made local-only.
+   * Signed in, but the account is not settled: its profile is not heard yet, so neither is its
+   * plan (it reads as the default, and a Home account's project would be made local-only), or
+   * its default project is being made, beside which a Create would make a second.
    */
-  | 'plan-unknown'
+  | 'account-pending'
 
 /** Everything the page needs. */
 export interface ProjectsModel {
@@ -324,8 +325,9 @@ export interface ProjectsInput {
   /** The cached plan; `free` on a device that never signed in. */
   readonly plan: Plan
   /**
-   * Signed in with no profile heard yet (`ProjectFacts.accountPending`): {@link plan} is then
-   * the default, not the account's, so nothing is created on the strength of it.
+   * Signed in with the account not settled: no profile heard yet (`ProjectFacts.accountPending`),
+   * so {@link plan} is the default rather than the account's, or its default project (#389)
+   * still being made. Nothing is created by hand until it is.
    */
   readonly accountPending?: boolean
   /** The server's `projectLimit`, when heard: the account's own limit (ADR 0020). */
@@ -574,8 +576,9 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     graceUntil: deadlines.length === 0 ? undefined : Math.min(...deadlines),
     canCreate: gate<CreateRefusal>(
       [signedIn, input.session === 'checking' ? 'offline-server' : 'signed-out'],
-      // The plan decides the kind (local or synchronized), so it must be the account's.
-      [input.accountPending !== true, 'plan-unknown'],
+      // The plan decides the kind (local or synchronized), so it must be the account's; and
+      // beside its default in the making, a Create would be a second project.
+      [input.accountPending !== true, 'account-pending'],
       [canOwnAnother(ownedCount, input.reportedLimit), 'limit'],
       // A server create needs the server to have just answered: an unheard or stale list cannot
       // vouch for the count the service will check.

@@ -37,7 +37,7 @@ export function reasonText(reason: Reason): string {
     case 'stale':
     case 'offline-server':
       return msg('Waiting for the project list')
-    case 'plan-unknown':
+    case 'account-pending':
       return msg('Waiting for your account')
     case 'plan':
     case 'plan-no-sync':

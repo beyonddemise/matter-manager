@@ -645,7 +645,10 @@ describe('creating before the profile is heard', () => {
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
     const view = projectsView(element) as ProjectsView
 
-    expect(projectsModel(view.input).canCreate).toEqual({ allowed: false, reason: 'plan-unknown' })
+    expect(projectsModel(view.input).canCreate).toEqual({
+      allowed: false,
+      reason: 'account-pending',
+    })
 
     await answer()
     await inputSettles(element, (i) => i.plan === 'home', 'the plan never arrived')
@@ -725,6 +728,55 @@ describe('the default project, My SmartHome (#389)', () => {
     await projectsView(element)?.refresh?.()
     await projectsView(element)?.refresh?.()
     expect(createSynced).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no Create while the default is being made, so a click cannot make a second', async () => {
+    // Found by review. The registry a creation holds refuses nothing: a manual Create beside
+    // the default in flight would index too, and the browser would keep two projects.
+    let release: () => void = () => {}
+    const createSynced = vi.fn(
+      (_input: ProjectsInput, _request: NewProject) =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    const { element } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never started the default')
+    const view = projectsView(element) as ProjectsView
+
+    await waitUntil(
+      () => projectsModel(view.input).canCreate.allowed === false,
+      'Create stayed offered while the default was being made',
+    )
+    expect(projectsModel(view.input).canCreate).toEqual({
+      allowed: false,
+      reason: 'account-pending',
+    })
+
+    release()
+    await waitUntil(() => projectsModel(view.input).canCreate.allowed, 'Create never came back')
+  })
+
+  it('makes one for this account beside another account’s project on the same browser', async () => {
+    // Found by review. Another account's entry is hidden from this one, so the default is
+    // due; the catalogue is not adopted beside a known project, and a new one must be made
+    // rather than the default recorded as given with nothing to show for it.
+    const theirs: LocalProjectEntry = {
+      dbName: 'project_local_theirs',
+      name: 'Their flat',
+      account: 'google|2',
+      createdAt: '2026-12-01T08:00:00.000Z',
+    }
+    const { element, store, storage } = await firstRun({ local: [theirs] })
+
+    await inputSettles(element, (i) => i.local.length === 1, 'no default project')
+    const mine = (await store.cache().readLocalProjects()).filter((e) => e.account === 'google|1')
+    expect(mine).toMatchObject([{ name: 'My SmartHome' }])
+    expect(await store.cache().readLocalProjects()).toContainEqual(theirs)
+    expect(storage().getItem('mm-default-project')).toBe(JSON.stringify(['google|1']))
   })
 
   it('remembers a Home default kept local by an offline promotion as given', async () => {
