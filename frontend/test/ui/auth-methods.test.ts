@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { type AuthMethods, authMethodsApi, isAuthMethods } from '../../src/ui/auth-methods.js'
+import {
+  type AuthMethods,
+  authMethodsApi,
+  isAuthMethods,
+  probeAuthMethods,
+} from '../../src/ui/auth-methods.js'
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -59,5 +64,87 @@ describe('authMethodsApi', () => {
     ['a network failure', new TypeError('fetch failed')],
   ])('answers undefined, without throwing, for %s', async (_name, response) => {
     await expect(authMethodsApi('/api', answering(response)).read()).resolves.toBeUndefined()
+  })
+})
+
+describe('probeAuthMethods: is the API there, for startup (ADR 0024)', () => {
+  it('asks without the cache, so an offline browser cannot answer from it', async () => {
+    let init: RequestInit | undefined
+    const probe = await probeAuthMethods('/api', (async (_url: string, given: RequestInit) => {
+      init = given
+      return json(200, ALL)
+    }) as unknown as typeof fetch)
+
+    expect(probe).toEqual({ kind: 'reachable', methods: ALL })
+    expect(init?.cache).toBe('no-store')
+  })
+
+  it('reads an older answer without passkeys as passkeys off', async () => {
+    const probe = await probeAuthMethods(
+      '/api',
+      answering(json(200, { google: true, github: false, email: true })),
+    )
+    expect(probe).toEqual({
+      kind: 'reachable',
+      methods: { google: true, github: false, email: true, passkeys: false },
+    })
+  })
+
+  it.each([
+    ['a network error', new TypeError('Failed to fetch')],
+    ['a 5xx', json(503, {})],
+    ['a captive portal page', new Response('<html>Log in to the Wi-Fi</html>', { status: 200 })],
+    ['JSON that is not the API’s', json(200, { welcome: true })],
+  ])('calls %s unreachable', async (_name, answer) => {
+    expect(await probeAuthMethods('/api', answering(answer))).toEqual({ kind: 'unreachable' })
+  })
+
+  /** A 4xx the way the API sends it: `problem+json`, its `status` repeated in the body. */
+  const problem = (status: number) =>
+    new Response(JSON.stringify({ title: 'Problem', status }), {
+      status,
+      headers: { 'content-type': 'application/problem+json' },
+    })
+
+  it('calls the API’s 404 a deployment with no sign-in method', async () => {
+    expect(await probeAuthMethods('/api', answering(problem(404)))).toEqual({
+      kind: 'no-sign-in',
+    })
+  })
+
+  it('calls the limiter’s 429 busy, in either of its shapes', async () => {
+    const limiter = json(429, { error: 'too many requests' })
+    expect(await probeAuthMethods('/api', answering(limiter))).toEqual({ kind: 'busy' })
+    expect(await probeAuthMethods('/api', answering(problem(429)))).toEqual({ kind: 'busy' })
+  })
+
+  it.each([400, 401, 403])('calls the API’s %i unavailable, with its status', async (status) => {
+    expect(await probeAuthMethods('/api', answering(problem(status)))).toEqual({
+      kind: 'unavailable',
+      status,
+    })
+  })
+
+  it.each([
+    [
+      'a 404 without the marker (a proxy’s page)',
+      new Response('<html>404</html>', { status: 404 }),
+    ],
+    ['a 429 without the marker', json(429, { slow: 'down' })],
+    [
+      'a problem whose status does not match',
+      new Response(JSON.stringify({ status: 404 }), {
+        status: 403,
+        headers: { 'content-type': 'application/problem+json' },
+      }),
+    ],
+    ['a 403 in plain JSON', json(403, { status: 403 })],
+  ])('calls %s unreachable: it is not the API answering', async (_name, answer) => {
+    expect(await probeAuthMethods('/api', answering(answer))).toEqual({ kind: 'unreachable' })
+  })
+
+  it('gives up after the timeout and calls it unreachable', async () => {
+    const hanging = (() => new Promise<Response>(() => {})) as unknown as typeof fetch
+    expect(await probeAuthMethods('/api', hanging, 10)).toEqual({ kind: 'unreachable' })
   })
 })
