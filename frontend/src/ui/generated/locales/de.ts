@@ -401,6 +401,7 @@
 'sdb2dca1d6b8119c0': str`Nichts passt zu „${0}“.`,
 'sdb7edeb4ccc2e114': `Warteliste verlassen`,
 'sdbab4f1561d03328': `Speichern im Browser-Speicher nicht möglich. Alle Eingaben sind noch vorhanden – bitte erneut versuchen. Falls es weiterhin fehlschlägt, ist der Speicherplatz des Browsers womöglich erschöpft.`,
+'sdbf8f1f6195706e8': str`Projekte auf diesem Gerät: ${0}.`,
 'sdc673e73b5c13aea': `Löschen`,
 'sdcab34b206d8b523': `Gibt seinen Platz für ein anderes Projekt frei`,
 'sdcda09c20b09b522': `Vollständig`,

@@ -145,6 +145,10 @@ test('Home → Free: a kept project still reads every code, offline', async ({ p
   // Offline, from a reload: every code of the kept project reads.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
   await context.setOffline(true)
+  // The fakes stand down too, so the codes can only come from this device: routes added last
+  // are matched first.
+  await context.route('**/api/**', (route) => route.abort())
+  await context.route('**/db/**', (route) => route.abort())
   await page.reload()
   await page.locator('[data-row^="project_local_"] [data-open]').click()
   await page.getByRole('link', { name: 'Kitchen light', exact: true }).click()

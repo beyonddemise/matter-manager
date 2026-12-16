@@ -414,11 +414,16 @@ export function projectActions(deps: ProjectActionDependencies): ProjectActions 
    * pulled once — replication's live pull answers when it likes, and keeping or exporting must
    * see every document — and checked for its key. A refusal after the download leaves the copy
    * downloaded: a read-only copy, as Download makes, and nothing is lost by it.
+   *
+   * A download whose first pull fails is undone, so a copy this makes is here in full or not at
+   * all. Left listed, a part copy would read `synced` after a reload, and an export retried
+   * offline would then write a file missing documents, with nothing to say so.
    */
   const fetchCopy = async (model: ProjectsModel, row: Row): Promise<void> => {
     const { projectId, dbName, name, client, role } = row
     if (projectId === undefined || role === undefined) throw new Error('Not a server project.')
-    if (row.location === 'server') {
+    const downloading = row.location === 'server'
+    if (downloading) {
       await indexServerProject(
         { projectId, dbName, name, role, ...(client === undefined ? {} : { client }) },
         local,
@@ -428,6 +433,14 @@ export function projectActions(deps: ProjectActionDependencies): ProjectActions 
     try {
       await sync.pullNow(projectId, { signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) })
     } catch (error) {
+      if (downloading) {
+        // Replication off before the destroy, which it would otherwise fight or recreate. The
+        // refusal is the pull's either way: a failed undo leaves what a Download leaves.
+        sync.set(replicated(model, { drop: projectId }))
+        await withDestroyLock(dbName, () => destroyLocalProject(dbName, local)).catch(
+          () => undefined,
+        )
+      }
       throw new ProjectActionError('not-downloaded', { cause: error })
     }
     if (!(await deps.readable(dbName))) throw new ProjectActionError('locked')
