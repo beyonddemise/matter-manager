@@ -1,0 +1,86 @@
+# Plan: session-first startup, and one projects page for Free and Home
+
+Status: planned 2026-12-16. Issues: see "Issues" at the end.
+
+## Goal
+
+1. The app always knows who its user is. A browser that has never signed in asks for sign-in before anything else; a browser that has signed in before opens straight onto its data, whatever the network.
+2. Free and Home look alike, so Free shows what Home would give: the same slot layout, with Home's extra slots shown locked behind "Upgrade to unlock".
+3. No first-run naming step: an account with no project gets one called "My SmartHome" (Free and Home only).
+
+## What the code does today (facts the plan builds on)
+
+- The UI renders before any token check, and every view works signed out (`app-shell.ts` `connectedCallback`, about lines 843–873).
+- The **access token is in memory only** (`tokens.ts`). The **refresh token** is a PouchDB `_local/refresh-token` doc in `mm-local`. The client cannot read either token's expiry; it learns the outcome from `POST /api/auth/token` as a `TokenOutcome`: `refreshed | signed-out | ended | unreachable`.
+- `SessionState` is `signed-out | signed-in | expired | offline-held`.
+- Online/offline comes from `navigator.onLine` only (`connectivity.ts`); an unreachable API does not change it.
+- The local cache keeps the profile (`sub`, `email`) and records, for each index entry, the `sub` of the account that put it there (`data/local-cache.ts`).
+- Signed out, `adoptLegacyCatalogue` adopts `project_local` with an empty name, and the Free layout shows the "Name your project" card.
+- The layouts differ: Free shows cards, Member shows a slot list (one row per allowed project, empty rows are Create), and Pro shows a table with an "Add project" dialog.
+
+## Refinements to the proposed flow (and why)
+
+1. **"Valid / expired / none" is decided on-device from the refresh token's `exp`, and the server confirms "valid".** The refresh token is a JWT (backend `TokenFactory`: 30 days; claims `exp`, `sub`, `email`, `name`). The client decodes the payload, for UX only and never for authorisation.
+   - **none:** sign-in (online), or "sign in once" (offline).
+   - **expired:** online, go straight to sign-in with no doomed refresh call. Offline, the app opens with "Offline · sign-in pending".
+   - **valid:** the app opens. Online, a background `/auth/token` call follows, and an `ended` answer still means sign-in, because the backend's refresh allow-list is in memory and its keys are generated at boot, so every restart ends all sessions whatever `exp` says. Offline, the app opens normally, with no pending notice.
+   - A token that won't decode counts as **expired**, not **none**.
+   - `sub`, `email` and `name` from the token identify the known user. The cached profile and index `sub` are fallbacks for legacy data.
+2. **"Online" means "the API answered", not `navigator.onLine`.** A captive portal or an API outage reports online, and would otherwise loop the person on a sign-in that cannot work. `unreachable` is treated as offline for the session, even when the network tag says Online.
+3. **Never block a browser that knows its user.** If a refresh token, a cached profile, or a project index entry with a `sub` exists, the app opens onto local data immediately and checks the session in the background:
+   - `refreshed`: signed in, as today.
+   - `ended` (the server refused the token) while online: sign-in is required. **At startup** this is the sign-in screen. **Mid-session** it is a prominent, non-blocking prompt: the view the person is in is never pulled away (unsaved input, drafts).
+   - `unreachable`: the app runs on local data and the header still names the known user. If the token is expired by `exp`, the status bar shows **"Offline · sign-in pending"**; if it's still valid, it shows the normal offline state (see refinement 1).
+4. **A browser with no known user** (no token, no cached profile, no `sub` on any index entry):
+   - Online: the sign-in screen. Nothing else renders.
+   - Offline: a "Sign in once while online to start" screen. Revisiting this (allowing offline capture before the first sign-in) is a separate issue.
+   - Exception: a browser with **legacy local data from today's signed-out use** still opens (never block). Sign-in is prompted, and at first sign-in that data is attributed to the account, which counts against its limit.
+5. **The slot count comes from the matrix, never the literal 3** (ADR 0020). Free shows its own slot(s), plus locked slots up to the **Home** plan's `projectLimit` from `GET /plans` (with the `member`/`home` column until #384). Home shows slots up to its account limit (legacy limits included). Pro keeps its table.
+6. **A locked slot is an action, not a disabled control.** It is a focusable button labelled "Upgrade to unlock" that opens the existing upgrade path: Stripe Checkout on `#/account` when billing is configured, the waitlist otherwise. A disabled control cannot take focus, so keyboard and screen-reader users would never hear the offer. It is visually muted, but its text still meets WCAG 2.2 AA contrast.
+7. **"My SmartHome" is localised** ("Mein Smart Home" in German) and is created **only when the account has no project anywhere**: no local index entry, and a fresh (not stale) server list showing none. Free gets a local project. Home gets a synced one (`createSynced`); offline, the existing fallback keeps it local until it can be promoted. The legacy catalogue, when adopted, takes this name instead of an empty one. The "Name your project" card is removed.
+8. **Sign-out keeps local-only projects visible, as today (decided).** Combined with mandatory sign-in, the next account on the same browser sees them. This is accepted, with the consequence recorded in the revisit issue.
+9. **#385 (sign-out goes to `/`) still holds.** `/` now shows the sign-in screen, or the app with a "sign in" prompt when the browser still knows its user.
+
+## Decisions (2026-12-16)
+
+| Question | Decision |
+|---|---|
+| Offline with local data | Never block; identify the user from local data |
+| Offline first launch, nothing local | "Sign in once" screen; revisit in a separate issue |
+| Automatic default project | Free and Home only; Pro starts empty |
+| Local-only projects at sign-out | Kept and visible, as today |
+| Slot count | From the published matrix (ADR 0020), not hard-coded |
+
+## Work breakdown (issues, in dependency order)
+
+1. **ADR: session-first startup.** Supersedes "every view works signed out". It records the known-user rule, the startup states and the decisions above, and amends PRODUCT.md's sign-in line.
+2. **Known user and startup gate.**
+   - A `knownUser()` that resolves from the stored token, the cached profile or an index `sub`.
+   - A boot state machine: `known-user → app + background check`, `unknown + API reachable → sign-in screen`, `unknown + unreachable → sign-in-once screen`, with the legacy-data exception.
+   - The sign-in screen reuses the existing sign-in dialog's method chooser.
+   - The status bar gets "Offline · sign-in pending".
+   - Reachability is the token answer, not `navigator.onLine`.
+   - Mid-session `ended` shows a prompt and never navigates.
+3. **One slot layout for Free and Home, with locked slots.** `LAYOUTS` maps free and member to a shared layout. Locked slots appear for plans that don't sync, counted from the Home column of the matrix. The upgrade action goes to Checkout or the waitlist. AA contrast is added to the contrast test, and German strings are added.
+4. **Default project "My SmartHome"; remove the naming step.** Create only when the account has no project anywhere and the server list is fresh (Free local, Home synced). The adopted legacy catalogue takes the default name. Delete `renderNameCard` and `needsName`. Update e2e `record-a-device` (it currently names the project at first run).
+5. **E2E sign-in fixture and startup-state tests.** Mandatory sign-in breaks every e2e flow that runs signed out today, so it **lands with item 2 at the latest**. Seed a session (a stored refresh token plus a routed `/api/auth/token`). Cover: fresh browser online and offline, known user offline ("sign-in pending"), `ended` online, legacy local data.
+6. **Revisit (not scheduled):**
+   - allowing offline capture on a fresh browser before the first sign-in;
+   - local-only projects being visible to the next account on a shared browser.
+
+## Verification per issue
+
+- `npm run verify` in `frontend/` passes with zero warnings, root `biome check` passes, and e2e passes.
+- Browser tests cover each startup state with an injected `TokenOutcome`; no real network is used.
+- Manual check against `quarkus dev` and `npm run dev`: a fresh profile shows the sign-in screen; after sign-in, "My SmartHome" exists; offline reload opens the app with "sign-in pending"; Free shows locked slots that open the upgrade path.
+
+## Issues
+
+- [ ] #386 ADR: session-first startup
+- [ ] #387 Known user, sign-in gate, "Offline · sign-in pending" (needs #386; lands with #390)
+- [ ] #388 One layout for Free and Home, locked "Upgrade to unlock" slots (independent; can go first)
+- [ ] #389 Default project "My SmartHome"; remove the naming step (needs #387)
+- [ ] #390 E2E sign-in fixture and startup-state coverage (with #387 at the latest)
+- [ ] #391 Revisit: offline capture before first sign-in; local projects on shared browsers
+
+Order: #386 → #388 (parallel) → #387 + #390 → #389. Related: #384 (member → home rename) touches the same plan tables, so land it before #388, or rebase #388 onto it.
