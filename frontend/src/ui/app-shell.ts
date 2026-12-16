@@ -376,6 +376,12 @@ export class AppShell extends LitElement implements ViewHost {
    * after it, the person may be in the middle of something, and it is a *prompt* instead.
    */
   private startupSettled = false
+  /**
+   * Moves whenever startup's question changes: a boot, a session the server confirmed, a
+   * sign-out. A probe answers the question of the generation that asked it, and its answer is
+   * dropped once another has begun: a session that arrived meanwhile has already decided.
+   */
+  private startupGeneration = 0
   /** The device's facts being read; `getUpdateComplete` waits for it. */
   private booting: Promise<void> | undefined
 
@@ -1012,6 +1018,7 @@ export class AppShell extends LitElement implements ViewHost {
     const facts = await this.readStartupFacts()
     if (!this.isConnected) return
     this.startupFacts = facts
+    this.startupGeneration += 1
     this.startupSettled = false
     this.startup = initialStartup(facts)
     // A reconnect while the facts were read boots twice: only one refresher may run.
@@ -1073,6 +1080,8 @@ export class AppShell extends LitElement implements ViewHost {
 
   /** The one probe in flight; a retry while it runs joins it. */
   private probing: Promise<Startup | undefined> | undefined
+  /** The generation {@link probing} answers. */
+  private probingGeneration = 0
 
   /**
    * Asks `GET /auth/methods` and acts on the answer. Single-flight. The methods it hears are kept
@@ -1081,20 +1090,29 @@ export class AppShell extends LitElement implements ViewHost {
    * @returns what startup shows now, or `undefined` when the answer was not used
    */
   private runProbe(): Promise<Startup | undefined> {
-    this.probing ??= (async () => {
+    const asked = this.startupGeneration
+    // Joins a probe in flight only if it answers the same question: one from before a sign-out
+    // will be dropped, and joining it would leave the new question unanswered.
+    if (this.probing !== undefined && this.probingGeneration === asked) return this.probing
+    const probing = (async () => {
       try {
         const probe = await (this.gate?.probe ?? (() => signInProbe()))()
-        // A session that arrived meanwhile (the handoff exchange) has already decided.
+        // Overtaken: a session that arrived meanwhile (the handoff exchange) has already
+        // decided, even if the server has ended it since; that is the session-ended notice.
         const facts = this.startupFacts
         if (!this.isConnected || this.session === 'signed-in' || facts === undefined) return
+        if (asked !== this.startupGeneration) return
         if (probe.kind === 'reachable') this.signInMethods = probe.methods
         this.applyStartup(afterProbe(facts, probe))
         return this.startup
       } finally {
-        this.probing = undefined
+        // A newer question's probe may have started meanwhile: that one stays.
+        if (this.probingGeneration === asked) this.probing = undefined
       }
     })()
-    return this.probing
+    this.probing = probing
+    this.probingGeneration = asked
+    return probing
   }
 
   /**
@@ -1223,6 +1241,7 @@ export class AppShell extends LitElement implements ViewHost {
    */
   private settleStartup(outcome: TokenOutcome): void {
     if (outcome.kind === 'refreshed') {
+      this.startupGeneration += 1
       this.startup = { kind: 'open', pending: false, prompt: false }
       this.startupSettled = true
       return
@@ -1996,6 +2015,7 @@ export class AppShell extends LitElement implements ViewHost {
     // local-only projects stayed) keeps the application with a sign-in prompt; one that does
     // not shows the sign-in screen.
     this.startupFacts = await this.readStartupFacts()
+    this.startupGeneration += 1
     await this.runProbe()
   }
 
