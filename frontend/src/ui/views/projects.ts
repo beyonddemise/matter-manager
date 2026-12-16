@@ -2,7 +2,7 @@
 // this view's lazy chunk rather than in the entry chunk every visitor parses before first paint.
 import '@awesome.me/webawesome-pro/dist/components/scroller/scroller.js'
 import '@awesome.me/webawesome-pro/dist/components/tooltip/tooltip.js'
-import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
+import { msg, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type TemplateResult } from 'lit'
 import { type LocalProjectEntry, ProjectLockedError } from '../../data/index.js'
 import { DEFAULT_PLAN, planSyncs, showsUpgrade } from '../../domain/plan.js'
@@ -145,6 +145,19 @@ function toggleTipOnKey(tip: string): (event: KeyboardEvent) => void {
   }
 }
 
+/**
+ * The menu actions a plan that does not sync leaves off its rows (ruling C-R14): each reaches the
+ * server, or the read-only grace a synced plan's downgrade leaves, and the upgrade hint covers
+ * them instead.
+ */
+const LOCAL_PLAN_HIDDEN: readonly MenuAction[] = [
+  'promote',
+  'download',
+  'restore',
+  'keepActive',
+  'makeReadOnly',
+]
+
 /** The local-only project operations the page performs. Injectable so a test owns no database. */
 export interface LocalProjects {
   create(request: NewProject): Promise<LocalProjectEntry>
@@ -234,6 +247,7 @@ export class ProjectsView extends LitElement {
     localProjects: { attribute: false },
     navigate: { attribute: false },
     refresh: { attribute: false },
+    upgrade: { attribute: false },
     actions: { attribute: false },
     exportProject: { attribute: false },
     exporting: { state: true },
@@ -265,6 +279,12 @@ export class ProjectsView extends LitElement {
    * {@link input}. Resolves once it has. Called after every change the page makes.
    */
   declare refresh?: () => Promise<void>
+  /**
+   * Opens the upgrade path a locked slot offers (#388): the shell's own, the header's Upgrade —
+   * the account page's Checkout when the deployment sells a plan above, the waitlist otherwise.
+   * Given the slot's button, for focus to return to. Unset, a locked slot does nothing.
+   */
+  declare upgrade?: (opener: HTMLElement) => void
   /** Promote, download and the removals. Unset in the application, where they are the real ones. */
   declare actions?: ProjectActions
   /**
@@ -607,20 +627,14 @@ export class ProjectsView extends LitElement {
                 ${this.error}
               </wa-callout>`
         }
-        ${
-          model.layout === 'free'
-            ? this.renderFree(model)
-            : model.layout === 'home'
-              ? this.renderHome(model)
-              : this.renderPro(model)
-        }
+        ${model.layout === 'slots' ? this.renderSlots(model) : this.renderPro(model)}
         ${
           model.shared.length === 0
             ? nothing
             : html`<section class="wa-stack wa-gap-s" data-shared>
                 <h2>${msg('Shared with me')}</h2>
                 ${
-                  model.layout === 'pro'
+                  model.layout === 'table'
                     ? this.renderTable(model.shared, false)
                     : html`<ul class="wa-stack wa-gap-s app-project-slots">
                         ${model.shared.map((row) => this.renderListRow(row))}
@@ -680,8 +694,13 @@ export class ProjectsView extends LitElement {
           ? html`<wa-callout variant="warning" data-grace>
               <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
               ${
-                // The free card hides the swap (C-R14): there, upgrading is the way back.
-                graceText(model.limit, model.ownedCount, model.graceUntil, model.layout !== 'free')
+                // A plan that does not sync hides the swap (C-R14): there, upgrading is the way back.
+                graceText(
+                  model.limit,
+                  model.ownedCount,
+                  model.graceUntil,
+                  planSyncs(this.input.plan),
+                )
               }
             </wa-callout>`
           : model.overLimit
@@ -702,55 +721,6 @@ export class ProjectsView extends LitElement {
     const { reason } = model.canCreate
     if (reason === undefined || reason === 'signed-out' || model.overLimit) return nothing
     return html`<p class="app-empty" data-create-reason>${reasonText(reason)}</p>`
-  }
-
-  /**
-   * Free: one card per project. Naming the first-run project comes first, because until it has a
-   * name there is nothing to "continue with"; with no project, the card creates one. The matrix
-   * may give the free plan more than one project (ADR 0020), so the create card stays beside the
-   * projects for as long as there is room, and the upgrade hint promises "more than one" only to a
-   * plan of one.
-   */
-  private renderFree(model: ProjectsModel): TemplateResult {
-    if (model.needsName !== undefined) return this.renderNameCard(model.needsName)
-    if (model.owned.length === 0) return this.renderCreateCard(model)
-    return html`
-      ${model.owned.map((row) => this.renderProjectCard(row))}
-      ${model.canCreate.allowed ? this.renderCreateCard(model) : nothing}
-      ${
-        showsUpgrade(this.input.plan)
-          ? html`<p class="app-empty" data-upgrade-hint>
-              ${
-                model.limit === 1
-                  ? msg(
-                      'Upgrade to keep your projects in sync across devices, and to have more than one.',
-                    )
-                  : msg('Upgrade to keep your projects in sync across devices.')
-              }
-            </p>`
-          : nothing
-      }
-    `
-  }
-
-  private renderCreateCard(model: ProjectsModel): TemplateResult {
-    return html`
-      <wa-card data-create-card class="app-form">
-        <div class="wa-stack wa-gap-m">
-          <h2>${msg('Create your project')}</h2>
-          <wa-input data-field="name" maxlength=${TEXT_MAX_LENGTH} label=${msg('Name')}></wa-input>
-          ${this.renderCreateReason(model)}
-          <wa-button
-            data-create
-            variant="brand"
-            ?disabled=${!model.canCreate.allowed || this.busy}
-            @click=${(event: Event) => this.create(this.containerOf(event, '[data-create-card]'))}
-          >
-            ${msg('Create')}
-          </wa-button>
-        </div>
-      </wa-card>
-    `
   }
 
   /** First run: the adopted catalogue has no name yet, and it is the one thing to ask. */
@@ -774,57 +744,51 @@ export class ProjectsView extends LitElement {
     `
   }
 
-  private renderProjectCard(row: Row): TemplateResult {
+  /**
+   * Free and Home (#388): one row per project the plan allows, filled or not. The empty ones are
+   * where projects are created, so "how many more can I have" is answered by looking rather than
+   * by a number. On a plan that does not sync, the slots the next plan would add follow, locked:
+   * Free sees what Home gives. Naming the first-run project comes first, because until it has a
+   * name there is nothing to open.
+   */
+  private renderSlots(model: ProjectsModel): TemplateResult {
+    if (model.needsName !== undefined) return this.renderNameCard(model.needsName)
+    const syncs = planSyncs(this.input.plan)
     return html`
-      <wa-card data-row=${row.key} class="app-form">
-        <div class="wa-stack wa-gap-m">
-          ${
-            // Not inside the heading while editing: a form is not a heading's content.
-            this.editing === row.key
-              ? this.renderName(row, false)
-              : html`<h2 class="wa-cluster wa-gap-xs">${this.renderName(row, false)}</h2>`
-          }
-          <div class="wa-cluster wa-gap-2xs">
-            ${
-              row.actions.open.allowed
-                ? html`<wa-button data-open variant="brand" @click=${() => this.open(row)}>
-                    ${msg(str`Continue with “${row.name}”`)}
-                  </wa-button>`
-                : nothing
-            }
-            ${renderActionsMenu(row, this.busy, (action) => this.choose(row, action), [
-              'promote',
-              'download',
-              'restore',
-              'keepActive',
-              'makeReadOnly',
-            ])}
-            ${this.renderLifecycle(row, false)}
-          </div>
-          ${this.renderRowNote(row)}
-        </div>
-      </wa-card>
+      ${this.renderCreateReason(model)}
+      <ul class="wa-stack wa-gap-s app-project-slots">
+        ${model.owned.map((row) => this.renderListRow(row, syncs ? [] : LOCAL_PLAN_HIDDEN))}
+        ${Array.from({ length: model.emptySlots }, () => this.renderEmptySlot(model))}
+        ${Array.from({ length: model.lockedSlots }, () => this.renderLockedSlot())}
+      </ul>
+      ${
+        !syncs && showsUpgrade(this.input.plan)
+          ? html`<p class="app-empty" data-upgrade-hint>
+              ${msg('Upgrade to keep your projects in sync across devices.')}
+            </p>`
+          : nothing
+      }
     `
   }
 
   /**
-   * Home: exactly as many rows as the plan allows. The empty ones are where projects are
-   * created, so "how many more can I have" is answered by looking rather than by a number. An
-   * unlimited Home limit (the matrix may grant one, ADR 0020) has no count to show, so it gets
-   * one empty row: always room for the next project, never an unbounded list.
+   * A slot the next plan would add: an action, not a disabled control (#388). A disabled control
+   * cannot take focus, so keyboard and screen-reader users would never hear the offer. Muted,
+   * like an empty slot, but its words keep AA contrast (`app.css`).
    */
-  private renderHome(model: ProjectsModel): TemplateResult {
-    const free = model.overLimit
-      ? 0
-      : model.limit < 0
-        ? 1
-        : Math.max(0, model.limit - model.ownedCount)
+  private renderLockedSlot(): TemplateResult {
     return html`
-      ${this.renderCreateReason(model)}
-      <ul class="wa-stack wa-gap-s app-project-slots">
-        ${model.owned.map((row) => this.renderListRow(row))}
-        ${Array.from({ length: free }, () => this.renderEmptySlot(model))}
-      </ul>
+      <li data-slot-locked class="app-project-slot">
+        <wa-button
+          data-unlock
+          appearance="plain"
+          size="s"
+          @click=${(event: Event) => this.upgrade?.(event.currentTarget as HTMLElement)}
+        >
+          <wa-icon slot="start" name="lock"></wa-icon>
+          ${msg('Upgrade to unlock')}
+        </wa-button>
+      </li>
     `
   }
 
@@ -860,16 +824,24 @@ export class ProjectsView extends LitElement {
     `
   }
 
-  private renderListRow(row: Row): TemplateResult {
+  /**
+   * @param hidden menu actions the row leaves out: on a plan that does not sync, everything that
+   *   reaches the server (C-R14), which the upgrade hint covers instead
+   */
+  private renderListRow(row: Row, hidden: readonly MenuAction[] = []): TemplateResult {
     return html`
       <li data-row=${row.key} class="wa-flank:end wa-gap-s app-project-slot">
         <div class="wa-cluster wa-gap-xs app-row-content">
           <div class="wa-cluster wa-gap-2xs app-project-name">${this.renderName(row, false, true)}</div>
-          ${this.renderLocation(row)} ${this.renderSync(row)} ${this.renderLifecycle(row)}
+          ${this.renderLocation(row)} ${this.renderSync(row)}
+          ${
+            // The tip points to the swap only where this row's menu offers it (C-R14).
+            this.renderLifecycle(row, !hidden.includes('keepActive'))
+          }
           ${this.renderRowNote(row)}
         </div>
         <div class="wa-cluster wa-gap-2xs app-row-actions">
-          ${this.renderOpen(row)} ${this.renderMenu(row)}
+          ${this.renderOpen(row)} ${this.renderMenu(row, hidden)}
         </div>
       </li>
     `
@@ -1112,8 +1084,11 @@ export class ProjectsView extends LitElement {
     `
   }
 
-  private renderMenu(row: Row): TemplateResult | typeof nothing {
-    return renderActionsMenu(row, this.busy, (action) => this.choose(row, action))
+  private renderMenu(
+    row: Row,
+    hidden: readonly MenuAction[] = [],
+  ): TemplateResult | typeof nothing {
+    return renderActionsMenu(row, this.busy, (action) => this.choose(row, action), hidden)
   }
 
   private renderOpen(row: Row): TemplateResult | typeof nothing {

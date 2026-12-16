@@ -392,10 +392,19 @@ device-view {
   background-color: var(--wa-color-surface-raised);
 }
 
-/* An empty slot is room, not a project: dashed, and without the raised surface. */
-.app-project-slot[data-slot-empty] {
+/* An empty slot is room, not a project: dashed, and without the raised surface. A locked slot
+   (#388) is room the next plan would add: the same shape, so it counts by looking too. */
+.app-project-slot[data-slot-empty],
+.app-project-slot[data-slot-locked] {
   border-style: dashed;
   background-color: transparent;
+}
+
+/* Muted, but still read: quiet text on the page surface is a pair the contrast test holds to AA
+   in every theme, palette and scheme (`contrast.browser.test.ts`). Through the button's
+   documented `button` part, since a host colour does not reach its label. */
+.app-project-slot[data-slot-locked] wa-button::part(button) {
+  color: var(--wa-color-text-quiet);
 }
 
 /* A filled row's content keeps to its line: whatever has a size keeps it (the tags, the pen),
