@@ -61,7 +61,7 @@ test.describe('a browser that has never signed in', () => {
     await page.reload()
 
     await expect(page.locator('[data-sign-in-prompt]')).toBeVisible()
-    await expect(page.getByText('Porch light')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Porch light', exact: true })).toBeVisible()
   })
 })
 
@@ -80,7 +80,7 @@ test.describe('a browser that knows its user', () => {
     await expect(page.locator('[data-sign-in-pending]')).toBeVisible()
     await expect(page.locator('[data-offline]')).toBeVisible()
     await expect(page.locator('[data-user-email]')).toHaveText(ACCOUNT.email)
-    await expect(page.getByText('Cellar meter')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Cellar meter', exact: true })).toBeVisible()
   })
 
   test('offline with a valid session, opens as plain offline', async ({ page, context }) => {
@@ -90,7 +90,7 @@ test.describe('a browser that knows its user', () => {
     await goOffline(context)
     await page.reload()
 
-    await expect(page.getByText('Cellar meter')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Cellar meter', exact: true })).toBeVisible()
     await expect(page.locator('[data-offline]')).toBeVisible()
     await expect(page.locator('[data-sign-in-pending]')).toHaveCount(0)
   })
@@ -109,6 +109,6 @@ test.describe('a browser that knows its user', () => {
     await context.route('**/api/auth/token', signsIn(refreshToken()))
     await page.goto('/#/devices')
     await page.reload()
-    await expect(page.getByText('Hall sensor')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Hall sensor', exact: true })).toBeVisible()
   })
 })
