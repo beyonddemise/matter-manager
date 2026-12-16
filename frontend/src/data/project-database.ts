@@ -57,10 +57,10 @@ export function projectRepositories(
 ): ProjectRepositories {
   // One resolver for the database, so a read and the change feed reaching the same conflict at
   // the same moment share one resolution instead of racing to write two.
-  const resolver = conflictResolver(database)
-
-  // Asked by every operation: a marker replication has just delivered stops the next write.
+  // Asked by every operation, and again at every commit point (#373): a marker replication has
+  // just delivered stops the next write, merges included.
   const newerSchema = () => readsNewerSchema(database)
+  const resolver = conflictResolver(database, async () => !(await newerSchema()))
 
   const devices = repository<StoredDevice>(
     database,

@@ -187,13 +187,21 @@ export class RoomsView extends LitElement {
 
     this.busy = true
     this.refused = undefined
+    let saved = 0
     try {
-      for (const device of planned) await this.repos().devices.save(device)
+      for (const device of planned) {
+        await this.repos().devices.save(device)
+        saved += 1
+      }
       await this.load()
     } catch (error) {
       await this.load()
-      this.refused = writeRefusalOf(error)
-      if (this.refused === undefined) this.failed = true
+      // A refusal says "nothing was saved", which is only true of the first write: a key or a
+      // newer marker can arrive mid-batch (#408 review). Part-way, the batch is reported as the
+      // partial failure it is; the shell's own notice still says why, when it is a newer schema.
+      const refusal = writeRefusalOf(error)
+      if (refusal !== undefined && saved === 0) this.refused = refusal
+      else this.failed = true
     } finally {
       this.busy = false
     }

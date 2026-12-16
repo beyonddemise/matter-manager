@@ -448,10 +448,13 @@ prefix that is not a whole positive number reads as newer than any build.
   and CouchDB's winner could be the lower value. Markers only accumulate, and two clients writing
   the same one write the same content.
 - **A build that finds a marker above its own `SCHEMA_VERSION`** (`domain/documents/schema.ts`)
-  stops writing to the project. The repositories ask on every operation, so a marker that
-  replication has just delivered stops the very next write: saves and deletes throw
-  `ProjectNeedsUpdateError`, and reads, and the conflict watch, answer the winning revision
-  without resolving it, because resolution writes. The views remove their editing controls and
+  stops writing to the project. The repositories ask on every operation, and again at the commit
+  point, after every await, so a marker that replication delivers even while a save is under way
+  stops it: saves and deletes throw `ProjectNeedsUpdateError`, and reads, and the conflict watch,
+  answer the winning revision without resolving it, because resolution writes. The resolver asks
+  before its merge and before its prune as well. What remains is a write already committing when
+  the marker lands: PouchDB has no transaction that makes the check and the write one step, and
+  such a write is indistinguishable from one made a moment before the marker arrived. The views remove their editing controls and
   the shell says why and offers the update. Replication keeps running: what it pulls is read, and
   nothing this build writes is left to push.
 - Not the `project` document, which only the service may write, and outside every repository's

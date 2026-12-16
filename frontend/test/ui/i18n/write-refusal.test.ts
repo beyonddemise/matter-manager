@@ -16,7 +16,7 @@ describe('why a write was refused (#303, #373)', () => {
 
   it('says to update for the one, and to wait for the sync for the other', () => {
     expect(refusedChangeMessage('update')).toBe(needsUpdateMessage())
-    expect(needsUpdateMessage()).toMatch(/newer version.*still here.*update/i)
+    expect(needsUpdateMessage()).toMatch(/newer version.*Nothing was saved.*reloads/i)
     expect(refusedChangeMessage('locked')).toBe(lockedProjectMessage('change'))
   })
 })

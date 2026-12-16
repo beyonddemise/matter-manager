@@ -370,6 +370,11 @@ export function repository<T extends Revision>(
             state.cipher.encrypt(document._id, field, value),
           )
     // The marker first, so no replica ever holds the document without it (#373).
+    // Asked again here, at the commit point, after every await above (#373 review): a marker
+    // that replication delivered while the key state resolved or the secrets were encrypted
+    // stops this write too. The first check, before them, is what makes a project that is both
+    // newer and locked say "update" rather than "wait for the key".
+    if (await newerSchema()) throw new ProjectNeedsUpdateError('saving')
     await recordSchema(database, schemaVersionOf(document))
     const { rev } = await database.put(stored as unknown as PouchDB.Core.PutDocument<object>)
     // The caller gets the document back as it handed it over — plaintext — with its new `_rev`:
@@ -459,6 +464,8 @@ export function repository<T extends Revision>(
       // against a concurrent edit — but no such comparison is ever made (see `conflicts.ts` on
       // why a deleted branch never reaches a merge), and it would leave `manualCode` and
       // `payload` — the setup secrets — readable on the deleted revision until compaction.
+      // At the commit point as well, after the key-state await above (#373 review).
+      if (await newerSchema()) throw new ProjectNeedsUpdateError('deleting')
       await database.remove(document._id, document._rev)
     },
   }

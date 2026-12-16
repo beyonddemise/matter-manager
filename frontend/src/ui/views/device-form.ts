@@ -429,15 +429,6 @@ export abstract class DeviceFormView extends LitElement {
       `
     }
 
-    if (this.roomsFailed) {
-      return html`
-        <wa-callout variant="warning" data-rooms-failed>
-          <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
-          ${msg('The rooms already in this catalogue could not be read, so none are suggested below. You can still type a room name.')}
-        </wa-callout>
-      `
-    }
-
     if (this.saveFailed === 'locked') {
       return html`
         <wa-callout variant="warning" data-save-locked>
@@ -472,6 +463,17 @@ export abstract class DeviceFormView extends LitElement {
         <wa-callout variant="danger" data-save-failed>
           <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
           ${msg('Could not save to this browser’s storage. Everything you entered is still here — try again. If it keeps failing, the browser may be out of space.')}
+        </wa-callout>
+      `
+    }
+
+    // After every refused or failed save (#408 review): a missing room suggestion is a note,
+    // and it must not hide why the save did not happen.
+    if (this.roomsFailed) {
+      return html`
+        <wa-callout variant="warning" data-rooms-failed>
+          <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+          ${msg('The rooms already in this catalogue could not be read, so none are suggested below. You can still type a room name.')}
         </wa-callout>
       `
     }

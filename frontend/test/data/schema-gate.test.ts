@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  conflictResolver,
   ProjectNeedsUpdateError,
   projectRepositories,
   readsNewerSchema,
@@ -7,7 +8,9 @@ import {
 import {
   type DeviceDocument,
   documentId,
+  mergeDevice,
   SCHEMA_VERSION,
+  type StoredDevice,
   schemaMarker,
   schemaMarkerRange,
   type Unsaved,
@@ -137,5 +140,63 @@ describe('a project with a newer schema than this build (#373)', () => {
     await server.put(schemaMarker(SCHEMA_VERSION + 1))
     await syncOnce(deviceA, server)
     await expect(devices.save(stored)).rejects.toBeInstanceOf(ProjectNeedsUpdateError)
+  })
+
+  /**
+   * A key state that delivers the marker while the operation awaits it, the way replication
+   * can between the first check and the commit (#408 review).
+   */
+  const deliversMarkerMidway = (database: PouchDB.Database) => {
+    let delivered = false
+    return async () => {
+      if (!delivered) {
+        delivered = true
+        await database.put(schemaMarker(SCHEMA_VERSION + 1))
+      }
+      return undefined
+    }
+  }
+
+  /** The lamp with no secrets, so a keyless state lets it through to the commit point. */
+  const plainLamp = (): Unsaved<DeviceDocument> => {
+    const { payload: _payload, manualCode: _code, ...plain } = lamp()
+    return plain as Unsaved<DeviceDocument>
+  }
+
+  it('refuses a save when the marker arrives while the save is under way', async () => {
+    const database = memoryDatabase()
+    const { devices } = projectRepositories(database, clock, deliversMarkerMidway(database))
+    await expect(devices.save(plainLamp())).rejects.toBeInstanceOf(ProjectNeedsUpdateError)
+    await expect(database.get(LAMP)).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('refuses a deletion when the marker arrives while it is under way', async () => {
+    const database = memoryDatabase()
+    const stored = await projectRepositories(database, clock).devices.save(plainLamp())
+    const { devices } = projectRepositories(database, clock, deliversMarkerMidway(database))
+    await expect(devices.remove(stored)).rejects.toBeInstanceOf(ProjectNeedsUpdateError)
+    expect((await database.get(LAMP))._rev).toBe(stored._rev)
+  })
+
+  it('has the resolver write nothing, merge or prune, once writing is refused', async () => {
+    const { deviceA, server, deviceB } = replicas()
+    const stored = await projectRepositories(deviceA, clock).devices.save(lamp())
+    await syncOnce(deviceA, server)
+    await syncOnce(deviceB, server)
+    await deviceA.put({ ...stored, name: 'On A', updatedAt: '2026-12-16T10:00:00.000Z' })
+    const onB = await deviceB.get(LAMP)
+    await deviceB.put({ ...onB, name: 'On B', updatedAt: '2026-12-16T11:00:00.000Z' })
+    await syncOnce(deviceB, server)
+    await syncOnce(deviceA, server)
+    const conflicted = await deviceA.get(LAMP, { conflicts: true })
+    const before = await writes(deviceA)
+
+    const resolver = conflictResolver(deviceA, async () => false)
+    const answered = await resolver.resolve(conflicted as never, mergeDevice)
+
+    expect((answered as StoredDevice)._rev).toBe(conflicted._rev)
+    expect(answered).not.toHaveProperty('_conflicts')
+    expect(await writes(deviceA)).toBe(before)
+    expect((await deviceA.get(LAMP, { conflicts: true }))._conflicts).toHaveLength(1)
   })
 })

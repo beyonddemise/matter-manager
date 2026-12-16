@@ -171,12 +171,14 @@ export function refusedChangeMessage(refusal: WriteRefusal): string {
  * What a write refused on a project of a newer schema means (#373): a newer version of the
  * application wrote data this one does not understand, so it changes nothing there.
  *
- * The remedy is the update the shell offers beside it, and the reassurance matters as much: a
- * form keeps everything typed into it, so updating and saving again loses nothing.
+ * The remedy is the update the shell offers beside it. Honest about its cost (#408 review):
+ * updating reloads the app, and a reload clears what a form holds. Nothing here keeps it across
+ * the reload, because the one way to would be a setup code stored unencrypted (ADR 0022). The
+ * browser still asks before leaving a form with input in it, and the code is on the device.
  */
 export function needsUpdateMessage(): string {
   return msg(
-    'This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved, and what you entered is still here: update the app, then save again.',
+    'This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved. Updating reloads the app and clears what you typed here, so note anything you need first; a setup code is also on the device or its label.',
   )
 }
 
