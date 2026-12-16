@@ -34,7 +34,12 @@ import {
 import { SOURCE_LOCALE } from '../../src/ui/i18n/locale.js'
 import { activateLocale } from '../../src/ui/i18n/localization.js'
 import type { LocalProjectDependencies } from '../../src/ui/local-projects.js'
-import type { PlanMatrix, PlansApi } from '../../src/ui/plans.js'
+import {
+  matrixOf,
+  type PlanMatrix,
+  type PlansApi,
+  type PublishedPlans,
+} from '../../src/ui/plans.js'
 import { beginProjectAction, projectActionRunning } from '../../src/ui/project-busy.js'
 import type { Project } from '../../src/ui/projects.js'
 import type { SyncableProject } from '../../src/ui/sync/manager.js'
@@ -581,6 +586,94 @@ describe('the first run', () => {
 
     expect(await store.cache().readLocalProjects()).toEqual([])
     expect(element.querySelector('[data-name-project]')).toBeNull()
+  })
+})
+
+describe('the locked slots, from the limits GET /plans serves (#388, backend #101)', () => {
+  const PUBLISHED: PublishedPlans = {
+    free: { Projects: 1 },
+    home: { Projects: 3 },
+    pro: { Projects: 'Unlimited*' },
+    limits: {
+      free: { projects: 1, members: 0 },
+      home: { projects: 3, members: 5 },
+      pro: { projects: null, members: null },
+    },
+  }
+  const locked = (element: Element) => element.querySelectorAll('[data-slot-locked]').length
+  // One project of Free's one, so the page is the slot list and no slot is left empty.
+  const local = [entry()]
+
+  it('shows Free what Home adds, without the dialog ever opening', async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: { read: async () => PUBLISHED },
+    })
+
+    await inputSettles(element, (i) => i.planLimits?.home === 3, 'the limits never arrived')
+    expect(projectsView(element)?.input.planLimits).toEqual({ free: 1, home: 3, pro: -1 })
+    // Home's three, less the one project Free already holds.
+    await waitUntil(() => locked(element) === 2, 'no locked slots')
+  })
+
+  it('shows one locked slot when Home is unlimited (null): there is no count to draw', async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: {
+        read: async () => ({
+          ...matrixOf(PUBLISHED),
+          limits: { free: { projects: 1, members: 0 }, home: { projects: null, members: null } },
+        }),
+      },
+    })
+
+    await inputSettles(element, (i) => i.planLimits?.home === -1, 'the limits never arrived')
+    await waitUntil(() => locked(element) === 1, 'not one locked slot')
+  })
+
+  it("shows none when the server cannot state Home's limit (projects absent)", async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: {
+        read: async () => ({
+          ...matrixOf(PUBLISHED),
+          limits: { free: { projects: 1, members: 0 }, home: { members: 5 } },
+        }),
+      },
+    })
+
+    await inputSettles(element, (i) => i.planLimits?.free === 1, 'the limits never arrived')
+    await waitUntil(() => element.querySelector('[data-row]') !== null, 'no slot list')
+    expect(projectsView(element)?.input.planLimits).toEqual({ free: 1 })
+    expect(locked(element)).toBe(0)
+  })
+
+  it('shows none from a server that does not serve the limits yet', async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: { read: async () => matrixOf(PUBLISHED) },
+    })
+    await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
+    await waitUntil(() => element.querySelector('[data-row]') !== null, 'no slot list')
+
+    expect(locked(element)).toBe(0)
+  })
+
+  it('shows them offline from the cache, limits and all', async () => {
+    const store = isolatedProjectStore()
+    await store.cache().writePlanMatrix({ matrix: PUBLISHED, fetchedAt: 'then' })
+    const { element } = await mount({
+      store,
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: { read: async () => undefined },
+    })
+
+    await waitUntil(() => locked(element) === 2, 'no locked slots from the cache')
   })
 })
 
@@ -2823,6 +2916,48 @@ describe('billing through Stripe (#263, phase 2)', () => {
     ;(element.querySelector('[data-upgrade]') as HTMLElement).click()
     await element.updateComplete
     expect(element.querySelector('[data-upgrade-dialog]')).toBeNull()
+  })
+
+  it('takes a locked slot to the account page while a plan above is for sale (#388)', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      billing: selling(),
+    })
+    await waitUntil(
+      () => element.querySelector('[data-upgrade]')?.getAttribute('href') === '#/account',
+      'the plan above never went on sale',
+    )
+    const view = projectsView(element)
+    if (view?.upgrade === undefined) throw new Error('the page was given no upgrade path')
+
+    view.upgrade(document.createElement('wa-button'))
+    await element.updateComplete
+
+    expect(window.location.hash).toBe('#/account')
+    expect(element.querySelector('[data-upgrade-dialog]')).toBeNull()
+  })
+
+  it('opens the waitlist from a locked slot without Stripe, and gives focus back to it (#388)', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      billing: selling({ offer: async () => ({ kind: 'none' }) }),
+    })
+    await waitUntil(() => projectsView(element)?.upgrade !== undefined, 'no projects page')
+    const view = projectsView(element) as ProjectsView
+    // Any focusable control in the page stands in for the slot: the shell is handed the opener.
+    const slot = document.createElement('button')
+    view.append(slot)
+
+    view.upgrade?.(slot)
+    await waitUntil(
+      () => element.querySelector('[data-upgrade-dialog][open]') !== null,
+      'no dialog',
+    )
+    expect(element.querySelector('[data-waitlist]')).not.toBeNull()
+    ;(element.querySelector('[data-close-upgrade]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-upgrade-dialog]') === null, 'still open')
+
+    expect(document.activeElement).toBe(slot)
   })
 
   it('keeps the waitlist dialog on a deployment without Stripe', async () => {
