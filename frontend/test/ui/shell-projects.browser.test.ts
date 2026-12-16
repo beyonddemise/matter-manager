@@ -616,6 +616,40 @@ describe('the locked slots, from the limits GET /plans serves (#388, backend #10
     await waitUntil(() => locked(element) === 2, 'no locked slots')
   })
 
+  it('shows one locked slot when Home is unlimited (null): there is no count to draw', async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: {
+        read: async () => ({
+          ...matrixOf(PUBLISHED),
+          limits: { free: { projects: 1, members: 0 }, home: { projects: null, members: null } },
+        }),
+      },
+    })
+
+    await inputSettles(element, (i) => i.planLimits?.home === -1, 'the limits never arrived')
+    await waitUntil(() => locked(element) === 1, 'not one locked slot')
+  })
+
+  it("shows none when the server cannot state Home's limit (projects absent)", async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: {
+        read: async () => ({
+          ...matrixOf(PUBLISHED),
+          limits: { free: { projects: 1, members: 0 }, home: { members: 5 } },
+        }),
+      },
+    })
+
+    await inputSettles(element, (i) => i.planLimits?.free === 1, 'the limits never arrived')
+    await waitUntil(() => element.querySelector('[data-row]') !== null, 'no slot list')
+    expect(projectsView(element)?.input.planLimits).toEqual({ free: 1 })
+    expect(locked(element)).toBe(0)
+  })
+
   it('shows none from a server that does not serve the limits yet', async () => {
     const { element } = await mount({
       local,
