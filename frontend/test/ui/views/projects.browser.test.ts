@@ -1381,7 +1381,10 @@ describe('the actions menu', () => {
 describe('the read-only grace after a downgrade (#211, #284)', () => {
   // Noon UTC, so the date is the same in every time zone a test browser might run in.
   const GRACE = 1_793_016_000 // 2026-10-26
-  const DELETE = 1_797_768_000 // 2026-12-20
+  const DELETE = 1_797_768_000 // 2026-12-20, noon UTC
+  // The day as this browser shows it: `dateText` formats in the browser's time zone, and noon
+  // UTC is already the next day east of UTC+12.
+  const DELETE_DAY = new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(DELETE * 1000)
 
   /** Over a Home limit of one: Beta kept writable, Gamma read-only, both downloaded. */
   const overInput = (over: Partial<ProjectsInput> = {}): Partial<ProjectsInput> => ({
@@ -1483,12 +1486,12 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     const tag = find(view, '[data-row="project_p3"] [data-lifecycle="auto-archived"]')
     expect(text(tag)).toContain('Archived by plan')
     const tip = text(find(view, '[data-row="project_p3"] [data-lifecycle-tip]'))
-    expect(tip).toContain('Dec 20, 2026')
+    expect(tip).toContain(DELETE_DAY)
     expect(tip).toContain('Upgrading brings it back')
     // Said on the row too, not only behind the tag: downloading before then is the last way to
     // its codes (#421).
     expect(text(find(view, '[data-row="project_p3"] [data-delete-after]')).trim()).toBe(
-      'The server deletes it on Dec 20, 2026.',
+      `The server deletes it on ${DELETE_DAY}.`,
     )
     // Nothing to open: it can only be read, downloaded or exported.
     expect(view.querySelector('[data-row="project_p3"] [data-open]')).toBeNull()
@@ -1538,7 +1541,7 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
 
     const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]')).trim()
     expect(said).toBe(
-      'The archived project on the server stays as it is, readable by you until the server deletes it. The server deletes it on Dec 20, 2026.',
+      `The archived project on the server stays as it is, readable by you until the server deletes it. The server deletes it on ${DELETE_DAY}.`,
     )
   })
 
@@ -1766,7 +1769,10 @@ describe('Home → Free: keeping a project on this device (#398)', () => {
     const words = text(dialog(view))
     expect(dialog(view).getAttribute('label')).toBe('Keep “Gamma” on this device?')
     expect(words).toContain('It no longer synchronizes.')
-    expect(words).toContain('The project on the server stays as it is')
+    // Members read it until the server deletes it, archived or not (#421).
+    expect(text(find(dialog(view), '[data-server-stays]')).trim()).toBe(
+      'The project on the server stays as it is: read-only, then archived, and readable by its members until the server deletes it.',
+    )
     expect(dialog(view).querySelector('[data-warn="over-limit"]')).toBeNull()
     // Nothing is removed, so the button is not a danger.
     expect(find(dialog(view), '[data-confirm]').getAttribute('variant')).toBe('brand')
@@ -1944,8 +1950,10 @@ describe('a plan change ahead (#397)', () => {
     const view = await page({ ...ahead(), plan: 'home', pendingChange: { plan: 'free', at: AT } })
     await choose(view, 'project_p2', 'keep')
 
-    const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]'))
-    expect(said).toContain('stays as it is until your plan changes')
+    const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]')).trim()
+    expect(said).toBe(
+      'The project on the server stays as it is until your plan changes. Then it becomes read-only, is archived later, and stays readable by its members until the server deletes it.',
+    )
   })
 
   it('takes the choice from the list read again, never flipping it itself (backend PR #111)', async () => {
