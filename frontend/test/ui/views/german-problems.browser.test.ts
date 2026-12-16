@@ -16,6 +16,8 @@ import '../../../src/ui/views/add-device.js'
 import '../../../src/ui/views/scan-dialog.js'
 import { browserDatabase, type TestDatabase } from '../support/browser-database.js'
 
+import { noCamera } from '../support/scan-source.js'
+
 /**
  * #75: with the interface in German, an unusable setup code showed an English paragraph in the
  * callout and in the field hint, surrounded by German labels. The sentence came from
@@ -44,7 +46,10 @@ afterEach(async () => {
 /** The form, wired to a database of its own. */
 async function form(): Promise<AddDeviceView> {
   const element = (await fixture(
-    html`<add-device-view .repositories=${database.repositories}></add-device-view>`,
+    html`<add-device-view
+      .repositories=${database.repositories}
+      .scanSource=${noCamera()}
+    ></add-device-view>`,
   )) as AddDeviceView
   await element.updateComplete
   return element
