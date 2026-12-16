@@ -1468,8 +1468,8 @@
   <target>Archiviert: Dieses Projekt lag über dem Tariflimit seines Eigentümers.</target>
 </trans-unit>
 <trans-unit id="s45bd381222907687">
-  <source>The server deletes it on <x id="0" equiv-text="${dateText(at)}"/>.</source>
-  <target>Der Server löscht es am <x id="0" equiv-text="${dateText(at)}"/>.</target>
+  <source>The server deletes it on <x id="0" equiv-text="${dateText(seconds)}"/>.</source>
+  <target>Der Server löscht es am <x id="0" equiv-text="${dateText(seconds)}"/>.</target>
 </trans-unit>
 <trans-unit id="s3dc3c2cd803595d9">
   <source>Upgrading brings it back.</source>
@@ -1707,10 +1707,6 @@
   <source>A copy becomes your project on this device: editable, offline too. It no longer synchronizes.</source>
   <target>Eine Kopie wird Ihr Projekt auf diesem Gerät: bearbeitbar, auch offline. Sie wird nicht mehr synchronisiert.</target>
 </trans-unit>
-<trans-unit id="s5c6a43e70f159543">
-  <source>The project on the server stays as it is: read-only, readable by its members until it is archived, and deleted later.</source>
-  <target>Das Projekt auf dem Server bleibt, wie es ist: nur lesbar, für seine Mitglieder lesbar, bis es archiviert und später gelöscht wird.</target>
-</trans-unit>
 <trans-unit id="s60aa67ef2006b758">
   <source>Your plan’s projects on this device are already in use. Keeping this one as well is allowed: everything stays usable, but no new project can be created.</source>
   <target>Die Projekte, die Ihr Tarif auf diesem Gerät umfasst, sind bereits belegt. Auch dieses zu behalten ist erlaubt: Alles bleibt nutzbar, aber neue Projekte können nicht angelegt werden.</target>
@@ -1750,10 +1746,6 @@
 <trans-unit id="sc3ddfec4ef512771">
   <source>To keep one, choose “<x id="0" equiv-text="${actionText('keep')}"/>”, “<x id="1" equiv-text="${actionText('download')}"/>” or “<x id="2" equiv-text="${actionText('export')}"/>” in its menu. Upgrade to keep them all in sync.</source>
   <target>Um eines zu behalten, wählen Sie in seinem Menü „<x id="0" equiv-text="${actionText('keep')}"/>“, „<x id="1" equiv-text="${actionText('download')}"/>“ oder „<x id="2" equiv-text="${actionText('export')}"/>“. Wechseln Sie auf einen höheren Tarif, um alle synchron zu halten.</target>
-</trans-unit>
-<trans-unit id="s9f586c29c37bd500">
-  <source>The project on the server stays as it is until your plan changes. Then it becomes read-only, readable by its members until it is archived, and deleted later.</source>
-  <target>Das Projekt auf dem Server bleibt, wie es ist, bis Ihr Tarif wechselt. Dann wird es schreibgeschützt, für seine Mitglieder lesbar, bis es archiviert wird, und später gelöscht.</target>
 </trans-unit>
 <trans-unit id="s8bd2654e9133d120">
   <source>Keep writable after the plan change</source>
@@ -1961,6 +1953,10 @@
   <source>Manufacturer unknown</source>
   <target>Hersteller unbekannt</target>
 </trans-unit>
+<trans-unit id="sbe7dbaf7b9be77c2">
+  <source>The archived project on the server stays as it is, readable by you until the server deletes it.</source>
+  <target>Das archivierte Projekt auf dem Server bleibt, wie es ist, und für Sie lesbar, bis der Server es löscht.</target>
+</trans-unit>
 <trans-unit id="sdbf8f1f6195706e8">
   <source>Projects on this device: <x id="0" equiv-text="${owned}"/>.</source>
   <target>Projekte auf diesem Gerät: <x id="0" equiv-text="${owned}"/>.</target>
@@ -2000,6 +1996,14 @@
 <trans-unit id="sd921d73d6ffecc77">
   <source>Read-only projects are archived 30 days later, and deleted 90 days after that.</source>
   <target>Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.</target>
+</trans-unit>
+<trans-unit id="se19b56bba570295f">
+  <source>The project on the server stays as it is: read-only, then archived, and readable by its members until the server deletes it.</source>
+  <target>Das Projekt auf dem Server bleibt, wie es ist: schreibgeschützt, später archiviert und für seine Mitglieder lesbar, bis der Server es löscht.</target>
+</trans-unit>
+<trans-unit id="s93c71e6ff60c2dfb">
+  <source>The project on the server stays as it is until your plan changes. Then it becomes read-only, is archived later, and stays readable by its members until the server deletes it.</source>
+  <target>Das Projekt auf dem Server bleibt, wie es ist, bis Ihr Tarif wechselt. Dann wird es schreibgeschützt, später archiviert und bleibt für seine Mitglieder lesbar, bis der Server es löscht.</target>
 </trans-unit>
 </body>
 </file>

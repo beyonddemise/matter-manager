@@ -418,6 +418,10 @@ export function projectActions(deps: ProjectActionDependencies): ProjectActions 
    * A download whose first pull fails is undone, so a copy this makes is here in full or not at
    * all. Left listed, a part copy would read `synced` after a reload, and an export retried
    * offline would then write a file missing documents, with nothing to say so.
+   *
+   * An archived project's copy (#421) is replicated only for that one pull. The server refuses
+   * every write to it, and the page's next refresh reads the copy as a remnant, which never
+   * replicates, so a live pull left running would be cut off part way.
    */
   const fetchCopy = async (model: ProjectsModel, row: Row): Promise<void> => {
     const { projectId, dbName, name, client, role } = row
@@ -443,6 +447,8 @@ export function projectActions(deps: ProjectActionDependencies): ProjectActions 
       }
       throw new ProjectActionError('not-downloaded', { cause: error })
     }
+    // Pulled in full: an archived project's copy leaves replication now (see above).
+    if (row.archived) sync.set(replicated(model, { drop: projectId }))
     if (!(await deps.readable(dbName))) throw new ProjectActionError('locked')
   }
 
@@ -559,6 +565,8 @@ export function projectActions(deps: ProjectActionDependencies): ProjectActions 
     download: (model, row) =>
       held(async () => {
         ensure(row.actions.download)
+        // An archived project is pulled once, in full, rather than left to replication (#421).
+        if (row.archived) return fetchCopy(model, row)
         const { projectId, dbName, name, client, role } = row
         if (projectId === undefined || role === undefined) throw new Error('Not a server project.')
         // The role is recorded so an offline device can still tell a share from its own (C-R4).

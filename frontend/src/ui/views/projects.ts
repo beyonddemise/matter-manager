@@ -58,6 +58,7 @@ import type { ExportConfirmDetail } from './project-export-dialog.js'
 import './project-export-dialog.js'
 import { clearFields, fieldValue, type Sort, sortRows } from './projects-helpers.js'
 import {
+  deletionText,
   freeGraceText,
   graceText,
   introText,
@@ -1160,11 +1161,22 @@ export class ProjectsView extends LitElement {
   }
 
   /**
-   * Why a row cannot be opened, when it cannot: the one refusal worth a sentence on the row,
-   * because Open is missing and the reader would otherwise not know why. Other refusals are said
-   * where they are met — on the disabled pen, beside a disabled menu item, or after an attempt.
+   * The line under a row's name: for a project the grace archived with no copy here, the day the
+   * server deletes it (#421), since downloading it before then is the last way to its codes.
+   * Otherwise why a row cannot be opened, when it cannot: the one refusal worth a sentence on the
+   * row, because Open is missing and the reader would otherwise not know why. Other refusals are
+   * said where they are met — on the disabled pen, beside a disabled menu item, or after an
+   * attempt.
    */
   private renderRowNote(row: Row): TemplateResult | typeof nothing {
+    const { lifecycle } = row
+    if (
+      row.location === 'server' &&
+      lifecycle?.state === 'auto-archived' &&
+      lifecycle.deleteAfter !== undefined
+    ) {
+      return html`<span class="app-empty" data-delete-after>${deletionText(lifecycle.deleteAfter)}</span>`
+    }
     const { open } = row.actions
     if (open.reason === undefined) return nothing
     const note = openRefusalText(open.reason)
