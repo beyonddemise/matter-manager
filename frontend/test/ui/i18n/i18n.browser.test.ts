@@ -14,6 +14,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from '../support/project-store.js'
+import { openGate } from '../support/startup-gate.js'
 
 // See `mintDeviceKeyUpFront`: the cold device keygen must not land in a `waitUntil` budget.
 mintDeviceKeyUpFront()
@@ -32,7 +33,7 @@ const shell = async (hash: string) => {
   const element = await fixture(
     // An index of its own: the shell adopts the first-run catalogue on mount, and in the real
     // `mm-local` that entry would surface in another file's assertions about the index.
-    html`<app-shell .projectStore=${isolatedProjectStore()}></app-shell>`,
+    html`<app-shell .gate=${openGate()} .projectStore=${isolatedProjectStore()}></app-shell>`,
   )
   await (element.querySelector('wa-page') as (HTMLElement & Updatable) | null)?.updateComplete
   return element

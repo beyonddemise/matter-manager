@@ -782,46 +782,18 @@ export class ProjectsView extends LitElement {
     return html`<p class="app-empty" data-create-reason>${reasonText(reason)}</p>`
   }
 
-  /** First run: the adopted catalogue has no name yet, and it is the one thing to ask. */
-  private renderNameCard(row: Row): TemplateResult {
-    return html`
-      <wa-card data-name-project class="app-form">
-        <div class="wa-stack wa-gap-m">
-          <h2>${msg('Name your project')}</h2>
-          <p>${msg('Everything recorded on this device so far is in it.')}</p>
-          <wa-input data-field="name" maxlength=${TEXT_MAX_LENGTH} label=${msg('Name')}></wa-input>
-          <wa-button
-            data-save
-            variant="brand"
-            ?disabled=${this.busy}
-            @click=${(event: Event) => this.save(row, this.containerOf(event, '[data-name-project]'))}
-          >
-            ${msg('Save')}
-          </wa-button>
-        </div>
-      </wa-card>
-    `
-  }
-
   /**
    * Free and Home (#388): one row per project the plan allows, filled or not. The empty ones are
    * where projects are created, so "how many more can I have" is answered by looking rather than
    * by a number. On a plan that does not sync, the slots the next plan would add follow, locked:
-   * Free sees what Home gives. Naming the first-run project comes first, because until it has a
-   * name there is nothing to open — above the other rows, not instead of them: a downgraded
-   * owner's server projects are there, with the ways to keep their codes (#398).
+   * Free sees what Home gives.
    */
   private renderSlots(model: ProjectsModel): TemplateResult {
-    const { needsName } = model
-    if (needsName !== undefined && model.owned.length === 1) return this.renderNameCard(needsName)
     const syncs = planSyncs(this.input.plan)
     return html`
-      ${needsName === undefined ? nothing : this.renderNameCard(needsName)}
       ${this.renderCreateReason(model)}
       <ul class="wa-stack wa-gap-s app-project-slots">
-        ${model.owned
-          .filter((row) => row !== needsName)
-          .map((row) => this.renderListRow(row, syncs ? [] : LOCAL_PLAN_HIDDEN))}
+        ${model.owned.map((row) => this.renderListRow(row, syncs ? [] : LOCAL_PLAN_HIDDEN))}
         ${Array.from({ length: model.emptySlots }, () => this.renderEmptySlot(model))}
         ${Array.from({ length: model.lockedSlots }, () => this.renderLockedSlot())}
       </ul>
