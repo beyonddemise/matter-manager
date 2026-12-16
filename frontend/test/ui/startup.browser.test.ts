@@ -64,6 +64,8 @@ interface Mount {
   store?: LocalProjectDependencies
   /** Holds every probe's answer back until it settles. */
   probeHeld?: Promise<unknown>
+  /** One answer per read of the stored token, in order; past the last, `token`. */
+  tokenReads?: (() => Promise<string | undefined>)[]
 }
 
 /** `value`, in a later task. */
@@ -83,8 +85,12 @@ async function mount(options: Mount) {
     await options.probeHeld
     return later(answers.probe)
   })
+  const reads = [...(options.tokenReads ?? [])]
   const gate: StartupGate = {
-    readRefreshToken: async () => options.token,
+    readRefreshToken: async () => {
+      const read = reads.shift()
+      return read === undefined ? options.token : read()
+    },
     probe: probes,
     now: () => 1_800_000_000,
   }
@@ -414,6 +420,39 @@ describe('a probe overtaken by a session', () => {
 
     expect(screen(element)).toBeNull()
     expect(element.querySelector('[data-session-ended]')).not.toBeNull()
+  })
+})
+
+describe('a shell reattached while it boots', () => {
+  it('keeps the newer boot: an older one finishing late installs nothing', async () => {
+    // The first boot's read is slow and finds nothing; the shell is moved meanwhile, and the
+    // second boot finds a valid token and is signed in. The first read lands last.
+    let release = () => {}
+    const slow = new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined)
+    })
+    const before = document.querySelectorAll('app-shell').length
+    // Not awaited: mounting waits for the first boot, which is the one held.
+    const mounting = mount({
+      tokenReads: [() => slow, async () => refreshToken(true)],
+      outcome: { kind: 'refreshed', expiresIn: 300 },
+    })
+    // This test's shell is the newest: earlier tests' fixtures are still in the document.
+    await waitUntil(() => document.querySelectorAll('app-shell').length > before, 'never mounted')
+    const element = [...document.querySelectorAll('app-shell')].at(-1) as HTMLElement
+    const parent = element.parentElement as HTMLElement
+    parent.removeChild(element)
+    parent.appendChild(element)
+    await waitUntil(() => element.querySelector('[data-sign-out]') !== null, 'never signed in')
+
+    release()
+    const { probes } = await mounting
+    await later(undefined)
+
+    expect(screen(element)).toBeNull()
+    expect(element.querySelector('[data-sign-out]')).not.toBeNull()
+    // The stale boot found no token: had it run on, it would have asked the API.
+    expect(probes).not.toHaveBeenCalled()
   })
 })
 
