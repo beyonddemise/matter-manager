@@ -460,7 +460,8 @@ device-view {
 }
 
 .app-project-slot [data-name],
-.app-project-slot [data-note] {
+.app-project-slot [data-note],
+.app-project-slot [data-client] {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
