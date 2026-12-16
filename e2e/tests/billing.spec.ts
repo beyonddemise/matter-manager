@@ -1,5 +1,5 @@
 import type { BrowserContext } from '@playwright/test'
-import { expect, test } from './fixtures'
+import { expect, json, test } from './fixtures'
 
 /**
  * Subscribing through Stripe (#263): the account page asks `/billing` what is for sale, Subscribe
@@ -7,45 +7,16 @@ import { expect, test } from './fixtures'
  * navigation, which the built site's CSP must allow without naming Stripe. Then the return:
  * `#/account?checkout=success`, said once and taken off the URL.
  *
- * No backend runs here, so the API is answered by routes: a signed-in session, a free profile,
- * an offer, and a Checkout URL on a host that is itself routed, so the journey never reaches the
- * internet. Everything else under `/api` and `/db` answers 404, which every client in the app
- * reads as "not here" without an error.
+ * No backend runs here, so the API is answered by routes: the suite's signed-in free account
+ * (`fixtures.ts`), plus an offer and a Checkout URL on a host that is itself routed, so the
+ * journey never reaches the internet.
  */
 
 const CHECKOUT = 'https://checkout.stripe.test/c/pay/cs_test_e2e'
 
-const json = (body: unknown, status = 200) => ({
-  status,
-  contentType: 'application/json',
-  body: JSON.stringify(body),
-})
-
 /** Answers the API for a signed-in free account on a deployment that sells Home and Pro. */
 async function signedInSelling(context: BrowserContext, checkouts: string[]): Promise<void> {
-  // First registered, last matched: the specific routes below win over these.
-  await context.route('**/api/**', (route) =>
-    route.fulfill(json({ title: 'Not Found', status: 404 }, 404)),
-  )
-  await context.route('**/db/**', (route) =>
-    route.fulfill(json({ error: 'not_found', reason: 'missing' }, 404)),
-  )
-  await context.route('**/api/auth/token', (route) =>
-    route.fulfill(json({ accessToken: 'e2e-token', refreshToken: 'e2e-refresh', expiresIn: 3600 })),
-  )
-  await context.route('**/api/profile', (route) =>
-    route.fulfill(
-      json({
-        sub: 'google|e2e',
-        email: 'ada@example.org',
-        displayName: 'Ada',
-        locale: 'en',
-        plan: 'free',
-        projectLimit: 1,
-      }),
-    ),
-  )
-  await context.route('**/api/projects', (route) => route.fulfill(json([])))
+  // The suite's signed-in session (`fixtures.ts`) answers the rest of the API.
   await context.route('**/api/billing', (route) => route.fulfill(json({ plans: ['home', 'pro'] })))
   await context.route('**/api/billing/checkout', (route) => {
     checkouts.push(route.request().postData() ?? '')
