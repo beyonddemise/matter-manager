@@ -62,7 +62,7 @@ const SERVER: readonly Project[] = [
 const input = (over: Partial<ProjectsInput> = {}): ProjectsInput => ({
   local: LOCAL,
   server: SERVER,
-  plan: 'member',
+  plan: 'home',
   session: 'signed-in',
   online: true,
   syncStates: () => undefined,
@@ -84,14 +84,14 @@ const ok: Permission = { allowed: true }
 const no = <R extends string>(reason: R): Permission<R> => ({ allowed: false, reason })
 const na = no('not-applicable')
 
-const PLANS: readonly Plan[] = ['free', 'member', 'pro']
+const PLANS: readonly Plan[] = ['free', 'home', 'pro']
 const SESSIONS: readonly Session[] = ['signed-in', 'signed-out', 'expired']
 const CONNECTIONS = [true, false] as const
 /** This session's answer, the last one cached, or none ever heard. */
 const LISTS = ['fresh', 'stale', 'unheard'] as const
 
 /** Limits a profile might report for each plan; the numbers are the server's, never the page's. */
-const REPORTED_LIMITS: Readonly<Record<Plan, number>> = { free: 1, member: 5, pro: -1 }
+const REPORTED_LIMITS: Readonly<Record<Plan, number>> = { free: 1, home: 5, pro: -1 }
 
 describe('the page for every plan × session × connection × server list × location', () => {
   for (const plan of PLANS) {
@@ -113,7 +113,7 @@ describe('the page for every plan × session × connection × server list × loc
             }),
           )
           const syncs = plan !== 'free'
-          const limit = { free: 1, member: 5, pro: Number.POSITIVE_INFINITY }[plan]
+          const limit = { free: 1, home: 5, pro: Number.POSITIVE_INFINITY }[plan]
           // The refusal any server action gets before plan or role is asked.
           const server = (): Permission | undefined =>
             !signedIn
@@ -331,7 +331,7 @@ describe('the limit', () => {
   })
 
   it('over the limit, promoting is refused: the server counts only its own active projects', () => {
-    // A pro account downgraded to member, keeping six server projects and one local-only one.
+    // A pro account downgraded to home, keeping six server projects and one local-only one.
     const six = Array.from({ length: 6 }, (_, i) => server(`p${i}`))
     const model = projectsModel(
       input({ local: [local({ dbName: 'project_local_x', name: 'X' })], server: six }),
@@ -367,7 +367,7 @@ describe('the limit', () => {
     expect(model.canCreate).toEqual(ok)
   })
 
-  it('offline, a member still creates — locally, counted against the same total', () => {
+  it('offline, a Home account still creates — locally, counted against the same total', () => {
     expect(only([], { online: false }).canCreate).toEqual(ok)
     expect(only([], { online: false }).createTarget).toBe('local')
   })
@@ -828,7 +828,7 @@ describe('exporting a project', () => {
 describe('the read-only grace after a downgrade (#211, #284)', () => {
   const GRACE = 1_793_000_000
   const DELETE = 1_797_776_000
-  /** A member account of limit 1 over it: Bravo kept writable, Charlie and India read-only. */
+  /** A Home account of limit 1 over it: Bravo kept writable, Charlie and India read-only. */
   const over = (over: Partial<ProjectsInput> = {}) =>
     projectsModel(
       input({

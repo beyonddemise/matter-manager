@@ -16,18 +16,18 @@ import {
   planSyncs,
   plansAbove,
   plansForSale,
+  readPlan,
   SYNCED_PLANS,
   showsUpgrade,
-  tierOf,
   UNHEARD_PROJECT_LIMIT,
   withinLimit,
 } from '../../src/domain/plan.js'
 
-const PLANS: readonly Plan[] = ['free', 'member', 'pro']
+const PLANS: readonly Plan[] = ['free', 'home', 'pro']
 
 describe('the plan tables', () => {
   it('mirror the backend', () => {
-    expect(SYNCED_PLANS).toEqual({ free: false, member: true, pro: true })
+    expect(SYNCED_PLANS).toEqual({ free: false, home: true, pro: true })
   })
 
   it.each([
@@ -60,7 +60,7 @@ describe('the plan tables', () => {
   })
 
   it('asks the plan which layout, upgrade offer and sync it has', () => {
-    expect(PLANS.map((p) => LAYOUTS[p])).toEqual(['free', 'member', 'pro'])
+    expect(PLANS.map((p) => LAYOUTS[p])).toEqual(['free', 'home', 'pro'])
     expect(PLANS.map(showsUpgrade)).toEqual([true, true, false])
     expect(PLANS.map(planSyncs)).toEqual([false, true, true])
   })
@@ -132,15 +132,15 @@ describe('whether an account owns more than its limit', () => {
 
 describe('the plans in order', () => {
   it('lists every plan once, lowest first', () => {
-    expect(PLANS_IN_ORDER).toEqual(['free', 'member', 'pro'])
+    expect(PLANS_IN_ORDER).toEqual(['free', 'home', 'pro'])
     // Every plan the tables know, and no other: a fourth plan added to the tables but not here
     // would be missing from the comparison.
     expect([...PLANS_IN_ORDER].sort()).toEqual(Object.keys(SYNCED_PLANS).sort())
   })
 
   it.each([
-    ['free', ['member', 'pro']],
-    ['member', ['pro']],
+    ['free', ['home', 'pro']],
+    ['home', ['pro']],
     ['pro', []],
   ] satisfies [Plan, Plan[]][])('above %s: %j', (plan, above) => {
     expect(plansAbove(plan)).toEqual(above)
@@ -148,7 +148,7 @@ describe('the plans in order', () => {
 
   it.each([
     ['free', false],
-    ['member', true],
+    ['home', true],
     ['pro', true],
     ['gold', false],
     ['', false],
@@ -162,16 +162,16 @@ describe('the plans in order', () => {
   it('compares client name, transfer and price per plan', () => {
     expect(PLAN_FEATURES).toEqual({
       free: { clientName: false, transfer: false, price: 'free' },
-      member: { clientName: false, transfer: false, price: 'subscription' },
+      home: { clientName: false, transfer: false, price: 'subscription' },
       pro: { clientName: true, transfer: true, price: 'subscription' },
     })
   })
 
   it.each([
-    ['free', ['member', 'pro'], ['member', 'pro']],
+    ['free', ['home', 'pro'], ['home', 'pro']],
     ['free', ['pro'], ['pro']],
-    ['member', ['member', 'pro'], ['pro']],
-    ['pro', ['member', 'pro'], []],
+    ['home', ['home', 'pro'], ['pro']],
+    ['pro', ['home', 'pro'], []],
     ['free', [], []],
   ] satisfies [Plan, Plan[], Plan[]][])(
     'for sale above %s when %j is sold: %j',
@@ -186,27 +186,37 @@ describe('the plans in order', () => {
   })
 })
 
-describe('the marketing names the plan matrix uses', () => {
+describe('reading a plan name from outside this build', () => {
   it.each([
     ['free', 'free'],
-    ['home', 'member'],
-    ['member', 'member'],
+    ['home', 'home'],
     ['pro', 'pro'],
-  ] satisfies [string, Plan][])('%s is the %s tier', (key, tier) => {
-    expect(tierOf(key)).toBe(tier)
+    // The read alias (#384): profiles cached before the rename, and a server not yet deployed,
+    // still say `member`. Without the alias those accounts would read as Free.
+    ['member', 'home'],
+  ] satisfies [string, Plan][])('%s reads as the %s plan', (name, plan) => {
+    expect(readPlan(name)).toBe(plan)
+    expect(planOf(name)).toBe(plan)
   })
 
-  it('answers undefined for a marketing name this build does not know', () => {
-    // Not an error: the dialog shows such a column without "Your plan" or waitlist actions, so
-    // a fourth marketing plan displays before this build learns its tier.
-    expect(tierOf('enterprise')).toBeUndefined()
+  it('keeps the alias out of the type guard: `member` is read, never a Plan value', () => {
+    expect(isPlan('member')).toBe(false)
+    expect(isWaitlistPlan('member')).toBe(false)
+  })
+
+  it('answers undefined for a name this build does not know', () => {
+    // Not an error: the dialog shows such a matrix column without "Your plan" or waitlist
+    // actions, so a fourth plan displays before this build learns it.
+    expect(readPlan('enterprise')).toBeUndefined()
+    expect(readPlan(undefined)).toBeUndefined()
+    expect(readPlan(3)).toBeUndefined()
   })
 
   it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
     'never answers %s off the prototype chain',
     (key) => {
       // The key is server data; a bare record lookup would answer with a function.
-      expect(tierOf(key)).toBeUndefined()
+      expect(readPlan(key)).toBeUndefined()
     },
   )
 })

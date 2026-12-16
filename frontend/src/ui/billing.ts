@@ -22,7 +22,7 @@
 
 import { msg } from '@lit/localize'
 import type { LocalCache } from '../data/index.js'
-import { isWaitlistPlan, type Plan } from '../domain/plan.js'
+import { isWaitlistPlan, type Plan, readPlan } from '../domain/plan.js'
 import { accessToken } from './tokens.js'
 
 /** Stripe's subscription status, as the contract's `Billing.status` enumerates it. */
@@ -253,8 +253,9 @@ function offeredPlans(body: unknown): readonly Plan[] | undefined {
   if (typeof body !== 'object' || body === null) return undefined
   const plans = (body as Record<string, unknown>).plans
   if (!Array.isArray(plans)) return undefined
+  // `readPlan` first, so an older server's `member` is offered as home (#384); then
   // `isWaitlistPlan`: a plan with one below it, which is every plan a Checkout can sell.
-  return plans.filter(isWaitlistPlan)
+  return plans.map(readPlan).filter(isWaitlistPlan)
 }
 
 /**

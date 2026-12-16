@@ -610,8 +610,8 @@ export class ProjectsView extends LitElement {
         ${
           model.layout === 'free'
             ? this.renderFree(model)
-            : model.layout === 'member'
-              ? this.renderMember(model)
+            : model.layout === 'home'
+              ? this.renderHome(model)
               : this.renderPro(model)
         }
         ${
@@ -808,12 +808,12 @@ export class ProjectsView extends LitElement {
   }
 
   /**
-   * Member: exactly as many rows as the plan allows. The empty ones are where projects are
+   * Home: exactly as many rows as the plan allows. The empty ones are where projects are
    * created, so "how many more can I have" is answered by looking rather than by a number. An
-   * unlimited member limit (the matrix may grant one, ADR 0020) has no count to show, so it gets
+   * unlimited Home limit (the matrix may grant one, ADR 0020) has no count to show, so it gets
    * one empty row: always room for the next project, never an unbounded list.
    */
-  private renderMember(model: ProjectsModel): TemplateResult {
+  private renderHome(model: ProjectsModel): TemplateResult {
     const free = model.overLimit
       ? 0
       : model.limit < 0
@@ -1026,7 +1026,7 @@ export class ProjectsView extends LitElement {
    * A row's name and its pen, or the form that edits them. The pro layout edits the client too;
    * the others have no client column to show it in.
    *
-   * @param truncates whether this place truncates a long name with an ellipsis (the member
+   * @param truncates whether this place truncates a long name with an ellipsis (the Home
    *   rows, `app.css` #281). The name must then stay recoverable where it is shown, and for
    *   everyone — a `title` only a hovering pointer ever sees is not that (#318 review): the
    *   span takes focus (a tap gives it on a phone, Tab on a keyboard) and a tooltip holds the
