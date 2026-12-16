@@ -35,6 +35,26 @@ beforeEach(() => {
   cache = localCache(memoryDatabase())
 })
 
+describe('a local index that cannot be read', () => {
+  it('reads as empty for the page, and says it was unreadable', async () => {
+    const broken: LocalCache = {
+      ...cache,
+      readLocalProjects: async () => {
+        throw new Error('storage refused the read')
+      },
+    }
+
+    const facts = await readProjectFacts(broken, [], true)
+
+    expect(facts.local).toEqual([])
+    expect(facts.localUnreadable).toBe(true)
+  })
+
+  it('says nothing of the kind when it was read', async () => {
+    expect((await readProjectFacts(cache, [], true)).localUnreadable).toBeUndefined()
+  })
+})
+
 describe('whose local projects are listed', () => {
   const stamped = (dbName: string, name: string, account?: string) => ({
     dbName,
@@ -306,6 +326,8 @@ describe('the facts the page is computed from', () => {
     const facts = await readProjectFacts(broken, undefined, false)
     expect(facts).toEqual({
       local: [],
+      // Shown empty, but known to be unread: nothing is made on the strength of it (#389).
+      localUnreadable: true,
       server: undefined,
       serverStale: true,
       plan: 'free',

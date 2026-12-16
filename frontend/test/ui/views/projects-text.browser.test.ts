@@ -32,6 +32,7 @@ const REASONS: readonly Reason[] = [
   'role',
   'read-only',
   'offline-server',
+  'account-pending',
   'unreachable',
   'not-signed-in',
   'not-entitled',
@@ -72,6 +73,10 @@ describe('reasons as sentences', () => {
     expect(reasonText('signed-out')).toBe('Sign in to sync')
     expect(reasonText('limit')).toBe('Your plan has no room for another project')
     expect(reasonText('stale')).toBe('Waiting for the project list')
+  })
+
+  it('says a creation waits for the account, not for the list, while its plan is unknown', () => {
+    expect(reasonText('account-pending')).toBe('Waiting for your account')
   })
 
   it('says a project that cannot be opened offline is not here, not merely delayed', () => {
