@@ -1138,10 +1138,25 @@ export class ProjectsView extends LitElement {
    * Who the project is for, read-only, on a plan without client names (#399, ADR 0025). A
    * client given on Pro is kept after a downgrade: it is shown here rather than dropped, and Pro
    * makes it editable again in its table. Nothing where there is no client.
+   *
+   * One line, cut with an ellipsis like the name (`app.css`): an unbroken client would otherwise
+   * push the row's actions off a phone screen. The whole client stays reachable the way the
+   * name's is: the label takes focus (a tap on a phone, Tab on a keyboard) and its tooltip says
+   * it all — not a `title`, which only a pointer that can hover ever sees.
    */
   private renderClient(row: Row): TemplateResult | typeof nothing {
     if (row.client === undefined || PLAN_FEATURES[this.input.plan].clientName) return nothing
-    return html`<span class="app-empty" data-client>${msg(str`Client: ${row.client}`)}</span>`
+    const words = msg(str`Client: ${row.client}`)
+    const id = `app-client-${row.key}`
+    return html`<span
+        class="app-empty"
+        data-client
+        id=${id}
+        tabindex="0"
+        role="button"
+        @keydown=${toggleTipOnKey('[data-client-tip]')}
+      >${words}</span>
+      <wa-tooltip data-client-tip for=${id} trigger="hover focus click">${words}</wa-tooltip>`
   }
 
   /**

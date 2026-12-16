@@ -149,6 +149,28 @@ describe('a Home row at 360px (#281)', () => {
     expect(Math.abs(rect(empty).height - rect(filled).height)).toBeLessThan(1)
   })
 
+  it('truncates a long client kept from Pro, and keeps it recoverable (#399)', async () => {
+    // One unbroken word, as a company code or a pasted address can be: nothing to wrap at.
+    const client = 'Hausverwaltung-Weber-und-Söhne-GmbH-Niederlassung-Süd-Ost-Bayern'
+    const view = await pageAt(
+      WIDTH,
+      memberInput({
+        local: [entry({ name: 'Villa', client })],
+        server: [],
+        syncStates: () => undefined,
+      }),
+    )
+
+    const row = find(view, '[data-row="project_local_a"]')
+    const label = find(row, '[data-client]')
+    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth)
+    expect(getComputedStyle(label).textOverflow).toBe('ellipsis')
+    // Recoverable as the name is: it takes focus, and its tooltip holds the whole client.
+    expect(label.getAttribute('tabindex')).toBe('0')
+    expect(find(row, '[data-client-tip]').textContent).toContain(client)
+    expectNoHorizontalOverflow(row)
+  })
+
   it('truncates a long name with an ellipsis and keeps the full name recoverable', async () => {
     const name = 'Hillside Residence Renovation with an Uncommonly Elaborate Project Name'
     const view = await pageAt(
