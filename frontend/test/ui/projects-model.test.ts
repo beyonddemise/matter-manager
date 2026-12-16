@@ -62,7 +62,7 @@ const SERVER: readonly Project[] = [
 const input = (over: Partial<ProjectsInput> = {}): ProjectsInput => ({
   local: LOCAL,
   server: SERVER,
-  plan: 'member',
+  plan: 'home',
   session: 'signed-in',
   online: true,
   syncStates: () => undefined,
@@ -84,14 +84,14 @@ const ok: Permission = { allowed: true }
 const no = <R extends string>(reason: R): Permission<R> => ({ allowed: false, reason })
 const na = no('not-applicable')
 
-const PLANS: readonly Plan[] = ['free', 'member', 'pro']
+const PLANS: readonly Plan[] = ['free', 'home', 'pro']
 const SESSIONS: readonly Session[] = ['signed-in', 'signed-out', 'expired']
 const CONNECTIONS = [true, false] as const
 /** This session's answer, the last one cached, or none ever heard. */
 const LISTS = ['fresh', 'stale', 'unheard'] as const
 
 /** Limits a profile might report for each plan; the numbers are the server's, never the page's. */
-const REPORTED_LIMITS: Readonly<Record<Plan, number>> = { free: 1, member: 5, pro: -1 }
+const REPORTED_LIMITS: Readonly<Record<Plan, number>> = { free: 1, home: 5, pro: -1 }
 
 describe('the page for every plan × session × connection × server list × location', () => {
   for (const plan of PLANS) {
@@ -113,7 +113,7 @@ describe('the page for every plan × session × connection × server list × loc
             }),
           )
           const syncs = plan !== 'free'
-          const limit = { free: 1, member: 5, pro: Number.POSITIVE_INFINITY }[plan]
+          const limit = { free: 1, home: 5, pro: Number.POSITIVE_INFINITY }[plan]
           // The refusal any server action gets before plan or role is asked.
           const server = (): Permission | undefined =>
             !signedIn
@@ -142,6 +142,7 @@ describe('the page for every plan × session × connection × server list × loc
               export: ok,
               keepActive: na,
               makeReadOnly: na,
+              keep: na,
             })
           })
 
@@ -165,6 +166,9 @@ describe('the page for every plan × session × connection × server list × loc
               export: ok,
               keepActive: na,
               makeReadOnly: na,
+              // Free only (#398): the copy becomes the Free project, on this device. Alpha is
+              // already one, so keeping this one goes over the limit, which is allowed and said.
+              keep: syncs ? na : (server() ?? { allowed: true, warn: 'over-limit' }),
             })
           })
 
@@ -177,7 +181,9 @@ describe('the page for every plan × session × connection × server list × loc
           })
 
           it(`${label}: counts owned projects once wherever they live, never shared or archived`, () => {
-            expect(model.ownedCount).toBe(3)
+            // A plan that does not sync counts what is on this device only (#398): its server
+            // projects are read-only, so they are no slot the limit could hand out.
+            expect(model.ownedCount).toBe(syncs ? 3 : 1)
             expect(model.shared.map((row) => row.name)).toEqual(
               heard ? ['Echo', 'Foxtrot'] : ['Foxtrot'],
             )
@@ -189,7 +195,7 @@ describe('the page for every plan × session × connection × server list × loc
             expect(model.canCreate).toEqual(
               !signedIn
                 ? no('signed-out')
-                : 3 >= limit
+                : (syncs ? 3 : 1) >= limit
                   ? no('limit')
                   : target === 'synced' && list !== 'fresh'
                     ? no('offline-server')
@@ -197,8 +203,8 @@ describe('the page for every plan × session × connection × server list × loc
             )
           })
 
-          it(`${label}: the layout is the plan's`, () => {
-            expect(model.layout).toBe(plan)
+          it(`${label}: Free and Home share the slot layout, Pro keeps its table (#388)`, () => {
+            expect(model.layout).toBe(plan === 'pro' ? 'table' : 'slots')
           })
 
           if (heard) {
@@ -210,14 +216,17 @@ describe('the page for every plan × session × connection × server list × loc
                 open: server() ?? ok,
                 rename: server() ?? ok,
                 promote: na,
-                download: server() ?? (syncs ? ok : no('plan')),
+                // On Free too (#398): a read-only copy, so the codes are reachable.
+                download: server() ?? ok,
                 removeLocal: na,
                 deleteLocal: na,
                 removeServer: server() ?? ok,
                 restore: na,
-                export: na,
+                // Downloads first, so it needs the server.
+                export: server() ?? ok,
                 keepActive: na,
                 makeReadOnly: na,
+                keep: syncs ? na : (server() ?? { allowed: true, warn: 'over-limit' }),
               })
             })
 
@@ -239,6 +248,7 @@ describe('the page for every plan × session × connection × server list × loc
                 export: ok,
                 keepActive: na,
                 makeReadOnly: na,
+                keep: na,
               })
             })
 
@@ -255,9 +265,10 @@ describe('the page for every plan × session × connection × server list × loc
                 deleteLocal: na,
                 removeServer: server() ?? no('role'),
                 restore: na,
-                export: na,
+                export: server() ?? ok,
                 keepActive: na,
                 makeReadOnly: na,
+                keep: na,
               })
             })
 
@@ -310,6 +321,14 @@ describe('the limit', () => {
     expect(only(four, { reportedLimit: 5, reportedPlanLimit: 3 }).overLimit).toBe(false)
   })
 
+  it('creates nothing while the account is pending: the plan, and so the kind, is not known', () => {
+    // Signed in, the profile not yet heard: the plan reads as Free, the default, and a Home
+    // account's project would be made local-only by mistake.
+    const pending = only([], { plan: 'free', accountPending: true })
+
+    expect(pending.canCreate).toEqual(no('account-pending'))
+  })
+
   it('free may create its one project, then no more', () => {
     expect(only([], { plan: 'free' }).canCreate).toEqual(ok)
     expect(only(one, { plan: 'free' }).canCreate).toEqual(no('limit'))
@@ -321,17 +340,35 @@ describe('the limit', () => {
     expect(only(many, { plan: 'pro', reportedLimit: -1 }).overLimit).toBe(false)
   })
 
-  it('over the limit after a downgrade: everything listed and usable, creation refused', () => {
-    // Three owned projects (local, synced, server-only) on a plan that now allows one.
+  it('on Free only this device’s projects count: server projects are read-only there (#398)', () => {
+    // One local project, one synchronized, one server-only: Free counts the local one.
     const model = projectsModel(input({ plan: 'free' }))
-    expect(model.ownedCount).toBe(3)
-    expect(model.overLimit).toBe(true)
+    expect(model.ownedCount).toBe(1)
+    expect(model.overLimit).toBe(false)
     expect(model.canCreate).toEqual(no('limit'))
     expect(model.owned.map((row) => row.actions.open.allowed)).toEqual([true, true, true, true])
   })
 
+  it('on Free with no local project, the one project the plan includes can be created', () => {
+    const model = projectsModel(input({ plan: 'free', local: [], server: SERVER }))
+    expect(model.ownedCount).toBe(0)
+    expect(model.canCreate).toEqual(ok)
+  })
+
+  it('over the limit after keeping a second project: everything listed and usable, creation refused', () => {
+    const two = [
+      local({ dbName: 'project_local_one', name: 'One' }),
+      local({ dbName: 'project_local_two', name: 'Two' }),
+    ]
+    const model = projectsModel(input({ plan: 'free', local: two }))
+    expect(model.ownedCount).toBe(2)
+    expect(model.overLimit).toBe(true)
+    expect(model.canCreate).toEqual(no('limit'))
+    expect(model.owned.every((row) => row.actions.open.allowed)).toBe(true)
+  })
+
   it('over the limit, promoting is refused: the server counts only its own active projects', () => {
-    // A pro account downgraded to member, keeping six server projects and one local-only one.
+    // A pro account downgraded to home, keeping six server projects and one local-only one.
     const six = Array.from({ length: 6 }, (_, i) => server(`p${i}`))
     const model = projectsModel(
       input({ local: [local({ dbName: 'project_local_x', name: 'X' })], server: six }),
@@ -367,7 +404,7 @@ describe('the limit', () => {
     expect(model.canCreate).toEqual(ok)
   })
 
-  it('offline, a member still creates — locally, counted against the same total', () => {
+  it('offline, a Home account still creates — locally, counted against the same total', () => {
     expect(only([], { online: false }).canCreate).toEqual(ok)
     expect(only([], { online: false }).createTarget).toBe('local')
   })
@@ -403,8 +440,8 @@ describe('the lapsed owner', () => {
     expect(byKey(model, 'project_echo').editable).toBe(true)
   })
 
-  it('may not download their own server project, but may archive it', () => {
-    expect(byKey(model, 'project_charlie').actions.download).toEqual(no('plan'))
+  it('may download their own server project read-only, and archive it (#398)', () => {
+    expect(byKey(model, 'project_charlie').actions.download).toEqual(ok)
     expect(byKey(model, 'project_charlie').actions.removeServer).toEqual(ok)
   })
 })
@@ -610,29 +647,6 @@ describe('detaching the copies a fresh list proved orphans (#290)', () => {
   })
 })
 
-describe('the first-run name', () => {
-  it('asks for one when an owned local-only project has none', () => {
-    const model = projectsModel(
-      input({ local: [local({ dbName: 'project_local', name: '  ' })], server: [] }),
-    )
-    expect(model.needsName?.dbName).toBe('project_local')
-  })
-
-  it('does not ask when every project is named', () => {
-    expect(projectsModel(input()).needsName).toBeUndefined()
-  })
-
-  it('does not ask about a server project, whose name the service owns', () => {
-    const model = projectsModel(
-      input({
-        local: [local({ dbName: 'project_bravo', name: '', projectId: 'bravo' })],
-        server: undefined,
-      }),
-    )
-    expect(model.needsName).toBeUndefined()
-  })
-})
-
 describe('a promotion that stopped half way', () => {
   // `POST /projects` answered and the index entry recorded the id, but the data has not moved
   // yet: the database is still the local-only one, and it is the only place the data is.
@@ -656,6 +670,7 @@ describe('a promotion that stopped half way', () => {
       export: ok,
       keepActive: na,
       makeReadOnly: na,
+      keep: na,
     })
   })
 
@@ -820,15 +835,18 @@ describe('exporting a project', () => {
   it.each([
     ['owned', 'project_charlie'],
     ['shared', 'project_echo'],
-  ])('is not applicable to a project only on the server (%s)', (_label, dbName) => {
-    expect(byKey(projectsModel(input()), dbName).actions.export).toEqual(na)
+  ])('downloads a project only on the server first, so needs the server (%s)', (_label, dbName) => {
+    expect(byKey(projectsModel(input()), dbName).actions.export).toEqual(ok)
+    expect(byKey(projectsModel(input({ online: false })), dbName).actions.export).toEqual(
+      no('offline'),
+    )
   })
 })
 
 describe('the read-only grace after a downgrade (#211, #284)', () => {
   const GRACE = 1_793_000_000
   const DELETE = 1_797_776_000
-  /** A member account of limit 1 over it: Bravo kept writable, Charlie and India read-only. */
+  /** A Home account of limit 1 over it: Bravo kept writable, Charlie and India read-only. */
   const over = (over: Partial<ProjectsInput> = {}) =>
     projectsModel(
       input({
@@ -978,5 +996,108 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
 
   it('leaves the owner’s own archive as it was: no lifecycle', () => {
     expect(byKey(projectsModel(input()), 'project_delta').lifecycle).toBeUndefined()
+  })
+})
+
+describe('keep on this device (#398)', () => {
+  const free = (over: Partial<ProjectsInput> = {}) =>
+    projectsModel(input({ plan: 'free', reportedLimit: 1, ...over }))
+
+  it('is offered for an owned server project on Free, without a warning while nothing is local', () => {
+    const model = free({ local: [] })
+    expect(byKey(model, 'project_charlie').actions.keep).toEqual(ok)
+  })
+
+  it('warns when a project on this device already fills the limit', () => {
+    expect(byKey(free(), 'project_charlie').actions.keep).toEqual({
+      allowed: true,
+      warn: 'over-limit',
+    })
+  })
+
+  it('is offered for a project the grace has made read-only: that is every one on Free', () => {
+    const model = free({ local: [], server: [server('charlie', { readOnly: true })] })
+    expect(byKey(model, 'project_charlie').actions.keep).toEqual(ok)
+  })
+
+  it('is not offered on a plan that syncs', () => {
+    expect(byKey(projectsModel(input()), 'project_charlie').actions.keep).toEqual(na)
+  })
+
+  it('is not offered for a share, an archived copy, or a project the grace archived', () => {
+    const model = free({
+      server: [...SERVER, server('hotel', { archived: true, autoArchived: true })],
+    })
+    expect(byKey(model, 'project_echo').actions.keep).toEqual(na)
+    expect(byKey(model, 'project_delta').actions.keep).toEqual(na)
+    expect(byKey(model, 'project_hotel').actions.keep).toEqual(na)
+  })
+
+  it('needs this session’s list and a connection, like every server action', () => {
+    expect(byKey(free({ online: false }), 'project_charlie').actions.keep).toEqual(no('offline'))
+    expect(byKey(free({ serverStale: true }), 'project_charlie').actions.keep).toEqual(no('stale'))
+  })
+
+  it('a downloaded copy on Free opens read-only: the server refuses its writes', () => {
+    expect(byKey(free(), 'project_bravo').editable).toBe(false)
+  })
+})
+
+describe('the slots a plan shows, and the ones an upgrade would unlock (#388)', () => {
+  /** A free account with `owned` local projects and the published limits, if any. */
+  const free = (owned: number, over: Partial<ProjectsInput> = {}) =>
+    projectsModel(
+      input({
+        plan: 'free',
+        reportedLimit: 1,
+        server: [],
+        local: Array.from({ length: owned }, (_, i) =>
+          local({ dbName: `project_local_${i}`, name: `P${i}` }),
+        ),
+        ...over,
+      }),
+    )
+
+  it('free with Home at 3: one project and two locked slots', () => {
+    const model = free(1, { planLimits: { free: 1, home: 3, pro: -1 } })
+    expect(model.owned).toHaveLength(1)
+    expect(model.emptySlots).toBe(0)
+    expect(model.lockedSlots).toBe(2)
+  })
+
+  it('free with Home at 5: four locked slots, never the literal 3 (ADR 0020)', () => {
+    expect(free(1, { planLimits: { home: 5 } }).lockedSlots).toBe(4)
+  })
+
+  it('free with no project yet: the create slot, then the locked ones', () => {
+    const model = free(0, { planLimits: { home: 3 } })
+    expect(model.emptySlots).toBe(1)
+    expect(model.lockedSlots).toBe(2)
+  })
+
+  it('shows no locked slot when the matrix is unknown: nothing is guessed', () => {
+    expect(free(1).lockedSlots).toBe(0)
+    expect(free(1, { planLimits: { free: 1 } }).lockedSlots).toBe(0)
+  })
+
+  it('shows one locked slot for an unlimited next plan, never an unbounded list', () => {
+    expect(free(1, { planLimits: { home: -1 } }).lockedSlots).toBe(1)
+  })
+
+  it('shows none when the next plan gives no more than the account has', () => {
+    expect(free(1, { reportedLimit: 3, planLimits: { home: 3 } }).lockedSlots).toBe(0)
+    // Over the limit after a downgrade: every owned project is shown, and only the rest lock.
+    expect(free(4, { planLimits: { home: 5 } })).toMatchObject({ emptySlots: 0, lockedSlots: 1 })
+  })
+
+  it('gives Home its empty slots up to its own limit and locks nothing (Pro keeps its table)', () => {
+    const home = projectsModel(
+      input({ plan: 'home', reportedLimit: 3, server: [], local: [], planLimits: { pro: -1 } }),
+    )
+    expect(home).toMatchObject({ emptySlots: 3, lockedSlots: 0 })
+    const unlimited = projectsModel(
+      input({ plan: 'home', reportedLimit: -1, server: [], local: [] }),
+    )
+    expect(unlimited.emptySlots).toBe(1)
   })
 })

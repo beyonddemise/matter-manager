@@ -20,31 +20,29 @@ import { expect, recordDevice, test } from './fixtures'
  * clean-up that was doing nothing except racing them.
  */
 
-test('the first run names its project, opens it, and records a device in it', async ({ page }) => {
-  // A brand-new device lands on the projects page with one project waiting for a name: the
-  // catalogue every device has (ruling C-R7).
+test('the first run opens My SmartHome and records a device in it', async ({ page }) => {
+  // A brand-new device lands on the projects page with one project already there, under the
+  // default name: the catalogue every device has (ruling C-R7), with no naming step (#389).
   await page.goto('/')
-  await expect(page.getByText('Name your project')).toBeVisible()
+  await expect(page.locator('[data-row] [data-name]')).toHaveText('My SmartHome')
+  await expect(page.getByText('Name your project')).toHaveCount(0)
 
-  await page.locator('[data-name-project] [data-field="name"] input').fill('Musterstraße 12')
-  await page.locator('[data-name-project] [data-save]').click()
-
-  // Named, it is the project to continue with, and opening it goes to its devices.
+  // Opening it goes to its devices.
   await page.locator('[data-open]').click()
   await expect(page).toHaveURL(/#\/devices$/)
 
   await recordDevice(page, 'Kitchen ceiling light', 'Ground Floor/Kitchen')
-  await expect(page.getByText('Kitchen ceiling light')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Kitchen ceiling light', exact: true })).toBeVisible()
 
-  // And it is in the project that was named: back on the projects page, that is the one shown.
+  // And it is in that project: back on the projects page, that is the one shown.
   await page.goto('/')
-  await expect(page.locator('[data-open]')).toContainText('Musterstraße 12')
+  await expect(page.locator('[data-row] [data-name]')).toHaveText('My SmartHome')
 })
 
 test('a device that is recorded can be found again', async ({ page }) => {
   await recordDevice(page, 'Kitchen ceiling light', 'Ground Floor/Kitchen')
 
-  await expect(page.getByText('Kitchen ceiling light')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Kitchen ceiling light', exact: true })).toBeVisible()
 })
 
 test('it is still there after a reload, which is the whole promise', async ({ page }) => {
@@ -54,16 +52,16 @@ test('it is still there after a reload, which is the whole promise', async ({ pa
   await recordDevice(page, 'Hall sensor', 'Ground Floor/Hall')
   // Waited for before reloading. Saving navigates to the list, and reloading during the write
   // would test whether the reload beat the write rather than whether the device was kept.
-  await expect(page.getByText('Hall sensor')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Hall sensor', exact: true })).toBeVisible()
 
   await page.reload()
 
-  await expect(page.getByText('Hall sensor')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Hall sensor', exact: true })).toBeVisible()
 })
 
 test('the room typed on the form becomes a room', async ({ page }) => {
   await recordDevice(page, 'Porch light', 'Porch')
-  await expect(page.getByText('Porch light')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Porch light', exact: true })).toBeVisible()
 
   await page.goto('/#/rooms')
 

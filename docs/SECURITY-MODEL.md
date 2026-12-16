@@ -221,8 +221,9 @@ Sync is asked first, so a free account is told to upgrade rather than to archive
 
 **Archived projects do not count** toward the limit. This reverses the rule #55 introduced, which
 counted them so an account could not accumulate databases by archiving; the 90-day hard delete
-(#208, not built yet) will bound that accumulation. The server's count is necessarily looser than the page's,
-because only the page sees local-only projects.
+bounds that accumulation instead (`ArchiveReaper`, matter-manager-backend #26, PR #41). The
+server's count is necessarily looser than the page's, because only the page sees local-only
+projects.
 
 **Three routes make a project active, so three routes are gated**, each judged by the plan of
 whoever *becomes its paying owner*:
@@ -246,10 +247,14 @@ write, deletions included**, from a name in `owners` whose roles carry neither `
 `pro` (the access token carries the plan as a role). The rule sits before the `_deleted` branch
 so a downgraded owner cannot keep using the database by trimming it. It is deliberately narrow:
 
-- **Invited writers are unaffected.** The owner's plan covers them and their own plan is
-  irrelevant.
+- **Invited writers are unaffected by this rule.** The owner's plan covers them and their own
+  plan is irrelevant. They are *not* unaffected by a downgrade, though: once the grace makes the
+  project read-only, `_security` carries `readOnly: true`, and `_design/access` refuses every
+  non-admin write right after the admin bypass, as it does for `archived` — theirs included. Only
+  their reads go on.
 - **Reads are not gated.** `_security.members` is an OR of names and roles, so a downgraded owner
-  keeps reading their data; only writes stop. A grace period is #211.
+  keeps reading their data; only writes stop. The grace period that follows (read-only, archived,
+  deleted) is #211 and #284; how a downgrade is announced and what the owner can keep is ADR 0025.
 - A `_security` without `owners` leaves the rule inert. `securityFor` is the only builder, so a
   membership change or transfer moves `owners` in the same write as `members` and `writers`.
 - Server admins bypass it, as they bypass the whole validator.

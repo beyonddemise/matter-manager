@@ -3,6 +3,7 @@ import { activateLocale } from '../../../src/ui/i18n/localization.js'
 import {
   actionText,
   dateText,
+  freeGraceText,
   graceText,
   introText,
   keptLocalText,
@@ -31,6 +32,7 @@ const REASONS: readonly Reason[] = [
   'role',
   'read-only',
   'offline-server',
+  'account-pending',
   'unreachable',
   'not-signed-in',
   'not-entitled',
@@ -42,6 +44,8 @@ const REASONS: readonly Reason[] = [
   'failed',
   'not-found',
   'escrow-unavailable',
+  'not-downloaded',
+  'locked',
 ]
 
 afterEach(async () => {
@@ -69,6 +73,10 @@ describe('reasons as sentences', () => {
     expect(reasonText('signed-out')).toBe('Sign in to sync')
     expect(reasonText('limit')).toBe('Your plan has no room for another project')
     expect(reasonText('stale')).toBe('Waiting for the project list')
+  })
+
+  it('says a creation waits for the account, not for the list, while its plan is unknown', () => {
+    expect(reasonText('account-pending')).toBe('Waiting for your account')
   })
 
   it('says a project that cannot be opened offline is not here, not merely delayed', () => {
@@ -232,5 +240,40 @@ describe('the read-only grace in words (#211, #284)', () => {
     expect(swapText()).toContain('Sie')
     expect(actionText('keepActive')).toBe('Dieses Projekt aktiv halten')
     expect(reasonText('not-the-owner')).toBe('Nur der Eigentümer kann das wählen')
+  })
+})
+
+describe('the downgrade to Free (#398)', () => {
+  const GRACE = 1_793_016_000 // 2026-10-26, noon UTC
+
+  it('counts this device’s projects against the limit, and the server’s apart', () => {
+    const said = freeGraceText(1, 0, 3, GRACE)
+    expect(said).toContain('Projects your plan includes on this device: 1.')
+    expect(said).toContain('Projects on this device: 0.')
+    expect(said).toContain('Projects on the server, read-only on your plan: 3.')
+    expect(said).toContain('archived on Oct 26, 2026, and deleted 90 days later')
+    expect(said).toContain('“Keep on this device”, “Download” or “Export project”')
+    expect(said).not.toContain('no new project')
+    expect(freeGraceText(1, 2, 3, undefined)).toContain('no new project can be created')
+    // An unlimited plan names no limit, and is never over it.
+    const unlimited = freeGraceText(-1, 2, 3, undefined)
+    expect(unlimited).not.toContain('-1')
+    expect(unlimited).toContain('Projects on this device: 2.')
+    expect(unlimited).not.toContain('no new project can be created')
+  })
+
+  it('says over the limit on Free what this device holds', () => {
+    expect(overLimitText(1, 2, false)).toBe(
+      'Projects your plan includes on this device: 1. Projects on this device: 2. Everything stays usable, but no new project can be created.',
+    )
+  })
+
+  it('says it in German, formally', async () => {
+    await activateLocale('de')
+    const said = freeGraceText(1, 0, 3, GRACE)
+    expect(said).toContain('26.10.2026')
+    expect(said).toContain('„Auf diesem Gerät behalten“')
+    expect(said).toContain('Wechseln Sie')
+    expect(reasonText('locked')).toContain('Sie')
   })
 })

@@ -105,8 +105,8 @@ describe('the account view', () => {
     expect(el.textContent).toContain('Free')
   })
 
-  it('names the member tier by its public name, Home', async () => {
-    const el = await account(stubApi(), () => true, 'member')
+  it('names the home plan by its public name, Home', async () => {
+    const el = await account(stubApi(), () => true, 'home')
     expect(el.textContent).toContain('Home')
     expect(el.textContent).not.toContain('Member')
   })
@@ -414,7 +414,7 @@ describe('the plans on the account page', () => {
   })
 
   it("marks the account's current plan, once per layout", async () => {
-    const el = await account(stubApi(), () => true, 'member', { loadPlans: plansFrom(MATRIX) })
+    const el = await account(stubApi(), () => true, 'home', { loadPlans: plansFrom(MATRIX) })
     await comparison(el)
     const table = el.querySelector('[data-plan-table]') as HTMLElement
     expect(table.querySelectorAll('[data-your-plan]')).toHaveLength(1)
@@ -424,7 +424,7 @@ describe('the plans on the account page', () => {
   })
 
   it("shows the account's own limit as a legacy plan where it diverges from the matrix", async () => {
-    const el = await account(stubApi(), () => true, 'member', {
+    const el = await account(stubApi(), () => true, 'home', {
       loadPlans: plansFrom(MATRIX),
       projectLimit: 5,
       planProjectLimit: 3,
@@ -436,7 +436,7 @@ describe('the plans on the account page', () => {
   })
 
   it('says nothing about a legacy plan when the account holds exactly what the matrix says', async () => {
-    const el = await account(stubApi(), () => true, 'member', {
+    const el = await account(stubApi(), () => true, 'home', {
       loadPlans: plansFrom(MATRIX),
       projectLimit: 3,
       planProjectLimit: 3,

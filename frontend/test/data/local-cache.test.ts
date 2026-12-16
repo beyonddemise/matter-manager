@@ -50,9 +50,9 @@ describe('caching what the server said', () => {
   it('round-trips the plan and the limit', async () => {
     const cache = localCache(memoryDatabase())
 
-    await cache.writeProfile({ ...PROFILE, plan: 'member', projectLimit: 5 })
+    await cache.writeProfile({ ...PROFILE, plan: 'home', projectLimit: 5 })
 
-    expect(await cache.readProfile()).toMatchObject({ plan: 'member', projectLimit: 5 })
+    expect(await cache.readProfile()).toMatchObject({ plan: 'home', projectLimit: 5 })
   })
 
   it('round-trips the plan waited for and when', async () => {
@@ -162,7 +162,7 @@ describe('caching the billing offer (#263)', () => {
     const cache = localCache(database)
     await cache.writePlanMatrix({ matrix: { free: { Projects: 1 } }, fetchedAt: 'then' })
 
-    await cache.writeBillingOffer({ plans: ['member', 'pro'], fetchedAt: 'then' })
+    await cache.writeBillingOffer({ plans: ['home', 'pro'], fetchedAt: 'then' })
     // A deployment that dropped Stripe: nothing for sale is an answer too.
     await cache.writeBillingOffer({ plans: [], fetchedAt: 'now' })
 

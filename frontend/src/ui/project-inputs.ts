@@ -26,6 +26,12 @@ import type { ListedProject } from './projects-model.js'
 export interface ProjectFacts {
   /** The local index: every project database this device holds. */
   readonly local: readonly LocalProjectEntry[]
+  /**
+   * Set when the index could not be read. The page shows {@link local} empty either way, but an
+   * unread index is not an empty one: nothing may be made on the strength of it (the default
+   * project, #389), because it may already hold what would be made.
+   */
+  readonly localUnreadable?: true
   /** The fresh list, or the last one heard, or `undefined` when none ever was. */
   readonly server: readonly ListedProject[] | undefined
   /** Whether {@link server} is the remembered list rather than this session's answer. */
@@ -36,6 +42,8 @@ export interface ProjectFacts {
   readonly reportedLimit?: number
   /** What the plan includes today, when the server ever said (ADR 0020). */
   readonly reportedPlanLimit?: number
+  /** The signed-in account's `sub`, when the profile was ever heard. */
+  readonly account?: string
   /** The signed-in account's email, when the profile was ever heard. */
   readonly email?: string
   /** The plan the account is waiting for, when the cached profile says it is (#224). */
@@ -132,8 +140,12 @@ export async function readProjectFacts(
   fresh: readonly ListedProject[] | undefined,
   signedIn: boolean,
 ): Promise<ProjectFacts> {
+  let localUnreadable = false
   const [local, profile, cachedList] = await Promise.all([
-    cache.readLocalProjects().catch(() => NOTHING.local),
+    cache.readLocalProjects().catch(() => {
+      localUnreadable = true
+      return NOTHING.local
+    }),
     cache.readProfile().catch(() => undefined),
     fresh === undefined ? cache.readProjects().catch(() => []) : Promise.resolve([]),
   ])
@@ -158,6 +170,7 @@ export async function readProjectFacts(
   const billing = cachedBilling(profile)
   return {
     local: visible,
+    ...(localUnreadable ? { localUnreadable: true as const } : {}),
     server,
     serverStale: fresh === undefined,
     plan: cachedPlan(profile),
@@ -165,6 +178,7 @@ export async function readProjectFacts(
     ...(profile?.planProjectLimit === undefined
       ? {}
       : { reportedPlanLimit: profile.planProjectLimit }),
+    ...(sub === undefined ? {} : { account: sub }),
     ...(profile?.email === undefined ? {} : { email: profile.email }),
     ...(request === undefined ? {} : { request }),
     ...(billing === undefined ? {} : { billing }),

@@ -28,6 +28,12 @@ const EXPECTED: ReadonlyArray<
   ['ID_SEPARATOR', 'string'],
   ['idRange', 'function'],
   ['uuidOf', 'function'],
+  ['newestSchemaOf', 'function'],
+  ['SCHEMA_MARKER_PREFIX', 'string'],
+  ['SCHEMA_VERSION', 'number'],
+  ['schemaMarker', 'function'],
+  ['schemaMarkerRange', 'function'],
+  ['schemaVersionOf', 'function'],
   ['DraftError', 'function'],
   ['DRAFT_PROBLEMS', 'object'],
   ['planNewDevice', 'function'],
@@ -41,6 +47,14 @@ const EXPECTED: ReadonlyArray<
   ['addRemark', 'function'],
   ['remarksNewestFirst', 'function'],
   ['browseDevices', 'function'],
+  // #394: narrowing the list by manufacturer, product and pairing method.
+  ['facetCounts', 'function'],
+  ['makerOf', 'function'],
+  ['pairingOf', 'function'],
+  ['PAIRING_FACETS', 'object'],
+  ['MAKER_NOT_LOOKED_UP', 'string'],
+  ['MAKER_NOT_LISTED', 'string'],
+  ['MAKER_UNKNOWN', 'string'],
   ['PROJECT_DOCUMENT_ID', 'string'],
   ['isProjectDocument', 'function'],
   ['PROJECT_KEY_PREFIX', 'string'],
@@ -182,7 +196,7 @@ describe('the public entry point', () => {
  */
 describe('the public entry point reaches the implementations', () => {
   it('orders the plans', () => {
-    expect(core.plansAbove('member')).toEqual(['pro'])
+    expect(core.plansAbove('home')).toEqual(['pro'])
   })
 
   it('decides when to ask the catalogue', () => {

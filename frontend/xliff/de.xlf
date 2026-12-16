@@ -130,10 +130,6 @@
   <source>Show disabled devices</source>
   <target>Deaktivierte Geräte anzeigen</target>
 </trans-unit>
-<trans-unit id="s93cbb1eaad49e46c">
-  <source>Every device you have is disabled. Tick "Show disabled devices" to see them.</source>
-  <target>Alle Ihre Geräte sind deaktiviert. Aktivieren Sie „Deaktivierte Geräte anzeigen“, um sie zu sehen.</target>
-</trans-unit>
 <trans-unit id="s707c598005cdf20d">
   <source>QR code for commissioning this device</source>
   <target>QR-Code zur Inbetriebnahme dieses Geräts</target>
@@ -662,33 +658,13 @@
   <source>Offline: new projects stay on this device for now.</source>
   <target>Offline: Neue Projekte bleiben vorerst auf diesem Gerät.</target>
 </trans-unit>
-<trans-unit id="sba9cf1a192309c34">
-  <source>Upgrade to keep your projects in sync across devices, and to have more than one.</source>
-  <target>Mit einem Upgrade bleiben Ihre Projekte auf allen Geräten synchron, und Sie können mehr als eines haben.</target>
-</trans-unit>
-<trans-unit id="sf6843c35304c4791">
-  <source>Create your project</source>
-  <target>Erstellen Sie Ihr Projekt</target>
-</trans-unit>
 <trans-unit id="s382a2aa3984474dd">
   <source>Create</source>
   <target>Erstellen</target>
 </trans-unit>
-<trans-unit id="sba3dfed50cb0be74">
-  <source>Name your project</source>
-  <target>Benennen Sie Ihr Projekt</target>
-</trans-unit>
-<trans-unit id="s8a5fa5ad06a2e960">
-  <source>Everything recorded on this device so far is in it.</source>
-  <target>Alles, was Sie bisher auf diesem Gerät erfasst haben, ist darin.</target>
-</trans-unit>
 <trans-unit id="s33f85f24c0f5f008">
   <source>Save</source>
   <target>Speichern</target>
-</trans-unit>
-<trans-unit id="s821edf5cd7d9bb15">
-  <source>Continue with “<x id="0" equiv-text="${row.name}"/>”</source>
-  <target>Weiter mit „<x id="0" equiv-text="${row.name}"/>“</target>
 </trans-unit>
 <trans-unit id="sf28d171a302d2b60">
   <source>New project</source>
@@ -1722,6 +1698,228 @@
 <trans-unit id="sd2b4462777cb42f7">
   <source>This was changed somewhere else while you saved. Everything you entered is still here — save again.</source>
   <target>Das wurde anderswo geändert, während Sie gespeichert haben. Alles, was Sie eingegeben haben, ist noch da – speichern Sie erneut.</target>
+</trans-unit>
+<trans-unit id="s201afb6c69f8288d">
+  <source>Keep “<x id="0" equiv-text="${row.name}"/>” on this device?</source>
+  <target>„<x id="0" equiv-text="${row.name}"/>“ auf diesem Gerät behalten?</target>
+</trans-unit>
+<trans-unit id="s2b2248168c8da459">
+  <source>A copy becomes your project on this device: editable, offline too. It no longer synchronizes.</source>
+  <target>Eine Kopie wird Ihr Projekt auf diesem Gerät: bearbeitbar, auch offline. Sie wird nicht mehr synchronisiert.</target>
+</trans-unit>
+<trans-unit id="s5c6a43e70f159543">
+  <source>The project on the server stays as it is: read-only, readable by its members until it is archived, and deleted later.</source>
+  <target>Das Projekt auf dem Server bleibt, wie es ist: nur lesbar, für seine Mitglieder lesbar, bis es archiviert und später gelöscht wird.</target>
+</trans-unit>
+<trans-unit id="s60aa67ef2006b758">
+  <source>Your plan’s projects on this device are already in use. Keeping this one as well is allowed: everything stays usable, but no new project can be created.</source>
+  <target>Die Projekte, die Ihr Tarif auf diesem Gerät umfasst, sind bereits belegt. Auch dieses zu behalten ist erlaubt: Alles bleibt nutzbar, aber neue Projekte können nicht angelegt werden.</target>
+</trans-unit>
+<trans-unit id="sd74a2c3653631172">
+  <source>The project could not be downloaded completely. Please try again.</source>
+  <target>Das Projekt konnte nicht vollständig heruntergeladen werden. Bitte versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="sa9b1f23dddaca4fe">
+  <source>This device cannot read the project’s setup codes yet, so nothing was changed. Please try again while online.</source>
+  <target>Dieses Gerät kann die Einrichtungscodes des Projekts noch nicht lesen, daher wurde nichts geändert. Bitte versuchen Sie es erneut, wenn Sie online sind.</target>
+</trans-unit>
+<trans-unit id="s8aafcc188eb75dbf">
+  <source>Keep on this device</source>
+  <target>Auf diesem Gerät behalten</target>
+</trans-unit>
+<trans-unit id="s977785dbf766b2c4">
+  <source>Everything stays usable, but no new project can be created.</source>
+  <target>Alles bleibt nutzbar, aber neue Projekte können nicht angelegt werden.</target>
+</trans-unit>
+<trans-unit id="sd3ff29d73fdf4ba4">
+  <source>Projects your plan includes on this device: <x id="0" equiv-text="${limit}"/>. Projects on this device: <x id="1" equiv-text="${owned}"/>.</source>
+  <target>Projekte, die Ihr Tarif auf diesem Gerät umfasst: <x id="0" equiv-text="${limit}"/>. Projekte auf diesem Gerät: <x id="1" equiv-text="${owned}"/>.</target>
+</trans-unit>
+<trans-unit id="s298cda396da2d128">
+  <source>Projects on the server, read-only on your plan: <x id="0" equiv-text="${readOnly}"/>.</source>
+  <target>Projekte auf dem Server, in Ihrem Tarif nur lesbar: <x id="0" equiv-text="${readOnly}"/>.</target>
+</trans-unit>
+<trans-unit id="s98d4ae32f80a77e9">
+  <source>They are archived, and deleted 90 days later.</source>
+  <target>Sie werden archiviert und 90 Tage später gelöscht.</target>
+</trans-unit>
+<trans-unit id="s6da437ab8933ba8c">
+  <source>They are archived on <x id="0" equiv-text="${dateText(until)}"/>, and deleted 90 days later.</source>
+  <target>Sie werden am <x id="0" equiv-text="${dateText(until)}"/> archiviert und 90 Tage später gelöscht.</target>
+</trans-unit>
+<trans-unit id="sc3ddfec4ef512771">
+  <source>To keep one, choose “<x id="0" equiv-text="${actionText('keep')}"/>”, “<x id="1" equiv-text="${actionText('download')}"/>” or “<x id="2" equiv-text="${actionText('export')}"/>” in its menu. Upgrade to keep them all in sync.</source>
+  <target>Um eines zu behalten, wählen Sie in seinem Menü „<x id="0" equiv-text="${actionText('keep')}"/>“, „<x id="1" equiv-text="${actionText('download')}"/>“ oder „<x id="2" equiv-text="${actionText('export')}"/>“. Wechseln Sie auf einen höheren Tarif, um alle synchron zu halten.</target>
+</trans-unit>
+<trans-unit id="sd4402771cee07537">
+  <source>The server still cannot be reached.</source>
+  <target>Der Server ist weiterhin nicht erreichbar.</target>
+</trans-unit>
+<trans-unit id="s3902c98c2b936f4c">
+  <source>Sign-in is still busy. Please try again in a moment.</source>
+  <target>Die Anmeldung ist weiterhin ausgelastet. Bitte versuchen Sie es gleich noch einmal.</target>
+</trans-unit>
+<trans-unit id="s4e0c238847b89610">
+  <source>Sign in to keep your projects with your account.</source>
+  <target>Melden Sie sich an, um Ihre Projekte in Ihrem Konto zu sichern.</target>
+</trans-unit>
+<trans-unit id="s9216e1c994355813">
+  <source>Sign-in pending</source>
+  <target>Anmeldung ausstehend</target>
+</trans-unit>
+<trans-unit id="scd1dd6ff53d0d01a">
+  <source>Try again</source>
+  <target>Erneut versuchen</target>
+</trans-unit>
+<trans-unit id="sf24a21839fe24934">
+  <source>Checking sign-in…</source>
+  <target>Anmeldung wird geprüft …</target>
+</trans-unit>
+<trans-unit id="s6dd78a390f7046ee">
+  <source>Sign in to Matter Manager</source>
+  <target>Bei Matter Manager anmelden</target>
+</trans-unit>
+<trans-unit id="sf54f1580da4a0cee">
+  <source>Sign-in is busy. Please try again in a moment.</source>
+  <target>Die Anmeldung ist gerade ausgelastet. Bitte versuchen Sie es gleich noch einmal.</target>
+</trans-unit>
+<trans-unit id="sb99b2a34a90e0753">
+  <source>Your devices are kept with your account and stay on this device for use offline.</source>
+  <target>Ihre Geräte werden in Ihrem Konto gespeichert und bleiben für die Offline-Nutzung auf diesem Gerät.</target>
+</trans-unit>
+<trans-unit id="sf9cd491d8a947311">
+  <source>Sign in once while online to start</source>
+  <target>Melden Sie sich zum Start einmal online an</target>
+</trans-unit>
+<trans-unit id="sd2d74a4e6dad8e4b">
+  <source>Matter Manager could not reach its server. After the first sign-in it works offline on this device; until then it needs a connection.</source>
+  <target>Matter Manager konnte seinen Server nicht erreichen. Nach der ersten Anmeldung funktioniert es auf diesem Gerät offline; bis dahin braucht es eine Verbindung.</target>
+</trans-unit>
+<trans-unit id="sc41d4d6a0b58a445">
+  <source>Sign-in isn't available on this server right now (error <x id="0" equiv-text="${status}"/>).</source>
+  <target>Die Anmeldung ist auf diesem Server derzeit nicht verfügbar (Fehler <x id="0" equiv-text="${status}"/>).</target>
+</trans-unit>
+<trans-unit id="s23e1f4ae62cdc3b8">
+  <source>Upgrade to unlock</source>
+  <target>Zum Freischalten upgraden</target>
+</trans-unit>
+<trans-unit id="sa9b938b648e981e1">
+  <source>My SmartHome</source>
+  <note from="lit-localize">The name of the project made for a new account (#389).</note>
+  <target>Mein Smart Home</target>
+</trans-unit>
+<trans-unit id="s7c8cffac23823437">
+  <source>Not looked up yet</source>
+  <target>Noch nicht nachgeschlagen</target>
+</trans-unit>
+<trans-unit id="sf1d1e2b2444bad18">
+  <source>Not in the CSA ledger</source>
+  <target>Nicht im CSA-Verzeichnis</target>
+</trans-unit>
+<trans-unit id="s7c95876637f6a9d7">
+  <source>Filter</source>
+  <target>Filter</target>
+</trans-unit>
+<trans-unit id="sfd0d415f062ad754">
+  <source>, active filters: <x id="0" equiv-text="${active}"/></source>
+  <target>, aktive Filter: <x id="0" equiv-text="${active}"/></target>
+</trans-unit>
+<trans-unit id="s6b0a14bda98f0c18">
+  <source>Pairing method</source>
+  <target>Kopplungsart</target>
+</trans-unit>
+<trans-unit id="s9f3be2129b566e4c">
+  <source>Manufacturer: <x id="0" equiv-text="${this.makerLabel(value)}"/></source>
+  <target>Hersteller: <x id="0" equiv-text="${this.makerLabel(value)}"/></target>
+</trans-unit>
+<trans-unit id="s6ffca2c5eaed9788">
+  <source>Product: <x id="0" equiv-text="${value}"/></source>
+  <target>Produkt: <x id="0" equiv-text="${value}"/></target>
+</trans-unit>
+<trans-unit id="s91951c396ca2a7f9">
+  <source>Pairing: <x id="0" equiv-text="${pairingLabel(value)}"/></source>
+  <target>Kopplung: <x id="0" equiv-text="${pairingLabel(value)}"/></target>
+</trans-unit>
+<trans-unit id="sac67b7e2d513f58f">
+  <source>Disabled devices shown</source>
+  <target>Deaktivierte Geräte sichtbar</target>
+</trans-unit>
+<trans-unit id="s8cda828dac449ea5">
+  <source>Clear all</source>
+  <target>Alle entfernen</target>
+</trans-unit>
+<trans-unit id="s724ce0bea627a1fe">
+  <source><x id="0" equiv-text="${shown}"/> of <x id="1" equiv-text="${total}"/> devices shown</source>
+  <target><x id="0" equiv-text="${shown}"/> von <x id="1" equiv-text="${total}"/> Geräten angezeigt</target>
+</trans-unit>
+<trans-unit id="s4c6c2d8110e62592">
+  <source>No devices match the chosen filters.</source>
+  <target>Keine Geräte entsprechen den gewählten Filtern.</target>
+</trans-unit>
+<trans-unit id="sb2cf682e084baea4">
+  <source>Every device you have is disabled. Tick "Show disabled devices" under Filter to see them.</source>
+  <target>Alle Ihre Geräte sind deaktiviert. Aktivieren Sie unter „Filter“ die Option „Deaktivierte Geräte anzeigen“, um sie zu sehen.</target>
+</trans-unit>
+<trans-unit id="s34a55e3393f05d6a">
+  <source>Export <x id="0" equiv-text="${shownCount}"/> shown as PDF</source>
+  <target><x id="0" equiv-text="${shownCount}"/> angezeigte als PDF exportieren</target>
+</trans-unit>
+<trans-unit id="sa3fb902615178a7f">
+  <source>Export <x id="0" equiv-text="${shownCount}"/> shown as Excel</source>
+  <target><x id="0" equiv-text="${shownCount}"/> angezeigte als Excel exportieren</target>
+</trans-unit>
+<trans-unit id="s0815167fb1d68b0c">
+  <source>Standard pairing</source>
+  <target>Standardkopplung</target>
+</trans-unit>
+<trans-unit id="sea4f08110bb8f15d">
+  <source>Remove</source>
+  <target>Entfernen</target>
+</trans-unit>
+<trans-unit id="s5fe6319c10835260">
+  <source>Export <x id="0" equiv-text="${single}"/> shown in this room</source>
+  <target><x id="0" equiv-text="${single}"/> angezeigte in diesem Raum exportieren</target>
+</trans-unit>
+<trans-unit id="s5ee6e2ff26bb55fc">
+  <source>Nothing matches “<x id="0" equiv-text="${query}"/>” with the chosen filters.</source>
+  <target>Mit den gewählten Filtern passt nichts zu „<x id="0" equiv-text="${query}"/>“.</target>
+</trans-unit>
+<trans-unit id="sb048cc93f8a6764a">
+  <source>Labels for <x id="0" equiv-text="${shownCount}"/> shown</source>
+  <target>Etiketten für <x id="0" equiv-text="${shownCount}"/> angezeigte</target>
+</trans-unit>
+<trans-unit id="s91a4365d1be7c4d3">
+  <source> (<x id="0" equiv-text="${shownIn(path)}"/> shown)</source>
+  <target> (<x id="0" equiv-text="${shownIn(path)}"/> angezeigt)</target>
+  <note from="lit-localize">Follows a room in the export menu when the list is filtered.</note>
+</trans-unit>
+<trans-unit id="s4627e9cb3b348a4a">
+  <source>Manufacturer unknown</source>
+  <target>Hersteller unbekannt</target>
+</trans-unit>
+<trans-unit id="sdbf8f1f6195706e8">
+  <source>Projects on this device: <x id="0" equiv-text="${owned}"/>.</source>
+  <target>Projekte auf diesem Gerät: <x id="0" equiv-text="${owned}"/>.</target>
+</trans-unit>
+<trans-unit id="s001a2201471e32b8">
+  <source>Labels for <x id="0" equiv-text="${labelCount}"/> selected</source>
+  <target>Etiketten für <x id="0" equiv-text="${labelCount}"/> ausgewählte</target>
+</trans-unit>
+<trans-unit id="se93811493aa3ed92">
+  <source>This project holds data from a newer version of Matter Manager. You can view it here, but to change it, update this app first, so nothing is lost.</source>
+  <target>Dieses Projekt enthält Daten aus einer neueren Version von Matter Manager. Sie können es hier ansehen, aber um es zu ändern, aktualisieren Sie zuerst diese App, damit nichts verloren geht.</target>
+</trans-unit>
+<trans-unit id="s8b0432eecbd8b034">
+  <source>Update</source>
+  <target>Aktualisieren</target>
+</trans-unit>
+<trans-unit id="sb0385b31dc5555ee">
+  <source>This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved. Updating reloads the app and clears what you typed here, so note anything you need first; a setup code is also on the device or its label.</source>
+  <target>Dieses Projekt wurde mit einer neueren Version von Matter Manager gespeichert, daher kann diese Version es nicht ändern. Nichts wurde gespeichert. Das Aktualisieren lädt die App neu und löscht Ihre Eingaben hier, notieren Sie also vorher, was Sie brauchen; ein Einrichtungscode steht auch auf dem Gerät oder seinem Etikett.</target>
+</trans-unit>
+<trans-unit id="sf79ea1f1b8a09461">
+  <source>Waiting for your account</source>
+  <target>Wartet auf Ihr Konto</target>
 </trans-unit>
 </body>
 </file>

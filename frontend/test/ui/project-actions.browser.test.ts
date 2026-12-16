@@ -33,7 +33,7 @@ import type { EscrowKeyInfo } from '../../src/ui/escrow-client.js'
 import {
   adoptLegacyCatalogue,
   createLocalProject,
-  detachOrphanedProject,
+  detachServerCopy,
   indexServerProject,
   type LocalProjectDependencies,
   renameLocalProject,
@@ -216,6 +216,11 @@ function world(
     onCreate: undefined as (() => Promise<void>) | undefined,
     /** How often `GET /escrowkey` was asked. */
     escrowFetches: 0,
+    /** Runs as a one-shot pull arrives: what the server sends this copy (#398). */
+    onPull: undefined as ((projectId: string) => Promise<void>) | undefined,
+    pullFails: false,
+    /** Whether this device can read a copy's codes once pulled (#398). */
+    readable: true,
   }
 
   const deps: ProjectActionDependencies = {
@@ -269,8 +274,17 @@ function world(
         await state.duringPush?.(pushes.length)
         if (state.pushFails || fails('push')) throw new Error('a document was refused')
       },
+      pullNow: async (projectId) => {
+        log.push(`pull ${projectId}`)
+        if (state.pullFails) throw new Error('the server could not be reached')
+        await state.onPull?.(projectId)
+      },
       suspend: (projectId) => log.push(`suspend ${projectId}`),
       resume: (projectId) => log.push(`resume ${projectId}`),
+    },
+    readable: async (dbName) => {
+      log.push(`readable ${dbName}`)
+      return state.readable
     },
     local,
     currentDatabase: () => state.current,
@@ -285,11 +299,11 @@ function world(
     },
   }
 
-  /** What the page would compute its model from now: the index, the server, a member online. */
+  /** What the page would compute its model from now: the index, the server, a Home account online. */
   const input = async (over: Partial<ProjectsInput> = {}): Promise<ProjectsInput> => ({
     local: await cache.readLocalProjects(),
     server: [...server],
-    plan: 'member',
+    plan: 'home',
     session: 'signed-in',
     online: state.online,
     syncStates: () => undefined,
@@ -297,8 +311,11 @@ function world(
   })
 
   /** The model the page would show now, and the row for one database. */
-  const view = async (dbName: string): Promise<{ model: ProjectsModel; row: Row }> => {
-    const model = projectsModel(await input())
+  const view = async (
+    dbName: string,
+    over: Partial<ProjectsInput> = {},
+  ): Promise<{ model: ProjectsModel; row: Row }> => {
+    const model = projectsModel(await input(over))
     const row = [...model.owned, ...model.shared].find((candidate) => candidate.dbName === dbName)
     if (row === undefined) throw new Error(`no row for ${dbName}`)
     return { model, row }
@@ -1233,7 +1250,7 @@ describe('an owner’s orphan, detached (#290)', () => {
     expect(before.row.actions.rename).toMatchObject({ allowed: false })
     expect(before.row.actions.promote).toMatchObject({ allowed: false })
 
-    const entry = await detachOrphanedProject(project.dbName, w.deps.local)
+    const entry = await detachServerCopy(project.dbName, w.deps.local)
 
     if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
     const { row } = await w.view(entry.dbName)
@@ -1248,7 +1265,7 @@ describe('an owner’s orphan, detached (#290)', () => {
   it('promotes as a new server project, whose devices arrive there', async () => {
     const w = world()
     const project = await orphaned(w)
-    const entry = await detachOrphanedProject(project.dbName, w.deps.local)
+    const entry = await detachServerCopy(project.dbName, w.deps.local)
     if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
 
     const { model, row } = await w.view(entry.dbName)
@@ -1347,5 +1364,189 @@ describe('coordination across tabs (#220)', () => {
     const [project] = w.server as [Project]
     expect((await w.database(project.dbName).allDocs()).rows).toHaveLength(4)
     await tabB.close().catch(() => undefined)
+  })
+})
+
+describe('keeping a project on this device (#398)', () => {
+  /** A Free owner's server project, as the downgrade left it: read-only, nothing here yet. */
+  const serverOnly = (w: ReturnType<typeof world>, name = 'Charlie'): Project => {
+    const project: Project = {
+      projectId: `kept-${counter}`,
+      dbName: `project_kept-${counter}`,
+      name,
+      role: 'owner',
+      owner: { ownerType: 'user', ownerId: 'me' },
+      archived: false,
+      readOnly: true,
+    }
+    w.server.push(project)
+    // What the pull brings: the server's copy of its devices.
+    w.state.onPull = async () => {
+      await w.database(project.dbName).bulkDocs([device('device:one'), device('device:two')])
+    }
+    return project
+  }
+  const FREE = { plan: 'free', reportedLimit: 1 } as const
+
+  it('downloads a server-only project and detaches it into an editable local project', async () => {
+    const w = world()
+    const charlie = serverOnly(w)
+    const before = structuredClone(w.server)
+    const { model, row } = await w.view(charlie.dbName, FREE)
+
+    await w.actions.keep(model, row)
+
+    const entries = await w.cache.readLocalProjects()
+    expect(entries).toHaveLength(1)
+    const kept = entries[0] as LocalProjectEntry
+    expect(kept).toMatchObject({ name: 'Charlie' })
+    expect(kept.projectId).toBeUndefined()
+    expect(kept.role).toBeUndefined()
+    expect(kept.dbName.startsWith('project_local_')).toBe(true)
+    // Every device came along, and the copy is the page's editable local project.
+    const devices = await w
+      .database(kept.dbName)
+      .allDocs({ startkey: 'device:', endkey: 'device:\uffff' })
+    expect(devices.rows.map((r) => r.id)).toEqual(['device:one', 'device:two'])
+    const after = await w.view(kept.dbName, FREE)
+    expect(after.row).toMatchObject({ location: 'local', editable: true })
+    // The server project is untouched: no request changed it, and its row is still listed.
+    expect(w.updated).toEqual([])
+    expect(w.server).toEqual(before)
+    expect(after.model.owned.map((r) => r.location).sort()).toEqual(['local', 'server'])
+    // Downloaded, pulled and checked before anything moved; held still while it moved.
+    expect(w.log.slice(0, 4)).toEqual([
+      'set',
+      `pull ${charlie.projectId}`,
+      `readable ${charlie.dbName}`,
+      `suspend ${charlie.projectId}`,
+    ])
+    expect(w.log).toContain(`destroy ${charlie.dbName}`)
+    expect(w.log.at(-1)).toBe(`resume ${charlie.projectId}`)
+    // The server-named copy is no longer replicated.
+    expect(w.sets.at(-1)?.some((p) => p.projectId === charlie.projectId)).toBe(false)
+    expect(w.state.refreshed).toBe(1)
+  })
+
+  it('keeps the copy already on this device, and moves the open project onto the kept one', async () => {
+    const w = world()
+    const bravo = await w.syncedProject()
+    w.state.current = bravo.dbName
+    const { model, row } = await w.view(bravo.dbName, FREE)
+
+    await w.actions.keep(model, row)
+
+    const [kept] = await w.cache.readLocalProjects()
+    expect(kept?.projectId).toBeUndefined()
+    expect(w.switched).toEqual([{ dbName: kept?.dbName, id: kept?.dbName, editable: true }])
+    expect(await w.database(kept?.dbName as string).get('device:copy')).toMatchObject({
+      name: 'device:copy',
+    })
+    // A copy already here is not indexed again: no `set` adds it before the pull.
+    expect(w.log[0]).toBe(`pull ${bravo.projectId}`)
+  })
+
+  it('is refused when this device cannot read the codes, and nothing is detached', async () => {
+    // A copy whose key never reached this device would be locked for good once detached: no
+    // server side would be left to recover the key from.
+    const w = world()
+    const charlie = serverOnly(w)
+    w.state.readable = false
+    const { model, row } = await w.view(charlie.dbName, FREE)
+
+    expect(await refusal(w.actions.keep(model, row))).toBe('locked')
+
+    // Downloaded, read-only, as a plain Download would have left it; nothing destroyed.
+    expect(await w.cache.readLocalProjects()).toEqual([
+      expect.objectContaining({ dbName: charlie.dbName, projectId: charlie.projectId }),
+    ])
+    expect(w.log.some((entry) => entry.startsWith('destroy'))).toBe(false)
+  })
+
+  it('is refused when the download does not finish, and nothing is detached', async () => {
+    const w = world()
+    const charlie = serverOnly(w)
+    w.state.pullFails = true
+    const { model, row } = await w.view(charlie.dbName, FREE)
+
+    expect(await refusal(w.actions.keep(model, row))).toBe('not-downloaded')
+    expect(w.log).not.toContain(`readable ${charlie.dbName}`)
+    // Nothing detached, and the part download undone: no copy here is left half pulled.
+    expect(await w.cache.readLocalProjects()).toEqual([])
+    expect(w.sets.at(-1)?.some((p) => p.projectId === charlie.projectId)).toBe(false)
+    expect((await w.view(charlie.dbName, FREE)).row.location).toBe('server')
+  })
+
+  it('is refused on a plan that syncs, before anything is touched', async () => {
+    const w = world()
+    const charlie = serverOnly(w)
+    const { model, row } = await w.view(charlie.dbName)
+
+    expect(await refusal(w.actions.keep(model, row))).toBe('not-applicable')
+    expect(w.log).toEqual([])
+  })
+})
+
+describe('downloading a server-only project to export it (#398)', () => {
+  it('downloads and pulls it, so the export reads every document', async () => {
+    const w = world()
+    const project: Project = {
+      projectId: `export-${counter}`,
+      dbName: `project_export-${counter}`,
+      name: 'Delta',
+      role: 'owner',
+      owner: { ownerType: 'user', ownerId: 'me' },
+      archived: false,
+    }
+    w.server.push(project)
+    w.state.onPull = async () => {
+      await w.database(project.dbName).put(device('device:one'))
+    }
+    const { model, row } = await w.view(project.dbName, { plan: 'free', reportedLimit: 1 })
+
+    await w.actions.downloadForExport(model, row)
+
+    expect(await w.cache.readLocalProjects()).toEqual([
+      expect.objectContaining({ dbName: project.dbName, projectId: project.projectId }),
+    ])
+    expect(w.log).toEqual(['set', `pull ${project.projectId}`, `readable ${project.dbName}`])
+    expect(await w.count(project.dbName)).toBe(1)
+  })
+
+  it('undoes a download whose pull fails, so a retry downloads it again in full', async () => {
+    const w = world()
+    const project: Project = {
+      projectId: `export-${counter}`,
+      dbName: `project_export-${counter}`,
+      name: 'Delta',
+      role: 'owner',
+      owner: { ownerType: 'user', ownerId: 'me' },
+      archived: false,
+    }
+    w.server.push(project)
+    // One batch lands, then the connection drops.
+    w.state.onPull = async () => {
+      await w.database(project.dbName).put(device('device:one'))
+      throw new Error('the connection dropped')
+    }
+    const free = { plan: 'free', reportedLimit: 1 } as const
+    const { model, row } = await w.view(project.dbName, free)
+
+    expect(await refusal(w.actions.downloadForExport(model, row))).toBe('not-downloaded')
+
+    expect(await w.cache.readLocalProjects()).toEqual([])
+    expect(await w.count(project.dbName)).toBe(0)
+    const again = await w.view(project.dbName, free)
+    expect(again.row.location).toBe('server')
+  })
+
+  it('does nothing for a copy already here: the export reads it as it is', async () => {
+    const w = world()
+    const bravo = await w.syncedProject()
+    const { model, row } = await w.view(bravo.dbName)
+
+    await w.actions.downloadForExport(model, row)
+
+    expect(w.log).toEqual([])
   })
 })

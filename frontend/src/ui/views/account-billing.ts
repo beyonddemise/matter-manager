@@ -32,11 +32,7 @@ import { planName } from '../upgrade-dialog.js'
 
 /** Why the last Checkout or portal request did not send the browser to Stripe. */
 export type BillingProblem =
-  | 'signed-out'
-  | 'already-subscribed'
-  | 'no-billing-account'
-  | 'rate-limited'
-  | 'unavailable'
+  'signed-out' | 'already-subscribed' | 'no-billing-account' | 'rate-limited' | 'unavailable'
 
 /**
  * The problem an outcome is, or `undefined` for a redirect. `not-offered` reads as unavailable:

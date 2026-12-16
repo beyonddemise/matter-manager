@@ -18,7 +18,7 @@
  * The server list comes in three states: **fresh** (this session's answer), **stale** (the
  * last one heard, cached in `mm-local`, while offline or after a failed request) and
  * **unheard** (`undefined`). A stale list is trusted for facts — counts, roles, archived — so an
- * offline member with five server projects cannot create a sixth; it is never trusted for acts:
+ * offline Home account with five server projects cannot create a sixth; it is never trusted for acts:
  * everything that needs the server is refused (`offline`, or `stale` when online). An unheard
  * list is refused the same way: without this session's answer the page cannot see server-only
  * projects, archived state or roles.
@@ -70,6 +70,12 @@
  *   (`autoArchived`), a copy here is a remnant like any other, and with no copy the owner still
  *   sees it listed, inert, until an upgrade restores it or the server deletes it.
  *
+ * - **A plan that does not sync** (Free, and an owner downgraded to it, #398) has every one of its
+ *   server projects read-only, so its limit counts only the projects on this device. Each owned
+ *   server project may still be downloaded — the copy opens read-only — exported, or **kept**:
+ *   detached into an editable local project, which then counts like any other. Keeping past the
+ *   limit is allowed, and said beforehand: everything stays usable, only creating is refused.
+ *
  * **No tier literal** (ADR 0009): every plan question goes through `domain/plan.ts`.
  *
  * @module
@@ -78,12 +84,15 @@
 import { isLocalOnlyDatabase, type LocalProjectEntry } from '../data/index.js'
 import {
   canOwnAnother,
+  emptySlotCount,
   exceedsLimit,
   isLegacyLimit,
   LAYOUTS,
   limitFor,
+  lockedSlotCount,
   type Plan,
   planSyncs,
+  plansAbove,
 } from '../domain/plan.js'
 import type { Project } from './projects.js'
 import type { SyncableProject } from './sync/manager.js'
@@ -169,8 +178,10 @@ export interface Permission<R extends string = Refusal> {
   /**
    * Allowed, but the confirmation must say more. `unpushed-may-be-lost`: the copy's project is
    * gone from the server's list, or archived, so changes made here and never pushed go with it.
+   * `over-limit`: keeping a project on this device (#398) puts the account over its limit, which
+   * leaves everything usable but refuses creating.
    */
-  readonly warn?: 'unpushed-may-be-lost'
+  readonly warn?: 'unpushed-may-be-lost' | 'over-limit'
 }
 
 /** Every action a row can offer. */
@@ -181,7 +192,11 @@ export interface RowActions {
   readonly rename: Permission
   /** Put a local-only project on the server. Already counted here, but refused over the limit. */
   readonly promote: Permission
-  /** Start keeping a local copy of a server-only project. */
+  /**
+   * Start keeping a local copy of a server-only project. On a plan that does not sync too (#398):
+   * the copy opens read-only ({@link Row.editable}), since the server refuses its writes, but the
+   * codes are on this device.
+   */
   readonly download: Permission
   /** Drop the local copy of a synchronized project, after a push that leaves nothing behind. */
   readonly removeLocal: Permission
@@ -193,7 +208,7 @@ export interface RowActions {
   readonly restore: Permission
   /**
    * Save this device's copy as a zip of JSON documents. Any role, offline too: it reads only
-   * what is here. Not for a server-only row, which has nothing here to read.
+   * what is here. A server-only row is downloaded first (#398), so it needs the server.
    */
   readonly export: Permission
   /**
@@ -209,6 +224,13 @@ export interface RowActions {
    * that the owner is over the limit, and within it the server refuses (409).
    */
   readonly makeReadOnly: Permission
+  /**
+   * Keep on this device (#398): download the project, then detach the copy into an editable
+   * local project, the plan's own. For the owner of a server project on a plan that does not sync,
+   * whose server projects are all read-only and on their way to deletion. The server project is
+   * untouched. `warn: 'over-limit'` when the local projects already fill the limit.
+   */
+  readonly keep: Permission
 }
 
 /** One project on the page. */
@@ -250,6 +272,12 @@ export type CreateRefusal =
   | 'limit'
   /** Online and signed in, but the server's list is unheard or stale, so a server create is blind. */
   | 'offline-server'
+  /**
+   * Signed in, but the account is not settled: its profile is not heard yet, so neither is its
+   * plan (it reads as the default, and a Home account's project would be made local-only), or
+   * its default project is being made, beside which a Create would make a second.
+   */
+  | 'account-pending'
 
 /** Everything the page needs. */
 export interface ProjectsModel {
@@ -282,12 +310,16 @@ export interface ProjectsModel {
   /** Which layout the plan sees. */
   readonly layout: (typeof LAYOUTS)[Plan]
   /**
-   * The owned local-only project that has no name yet, if any: the first-run catalogue, adopted
-   * before the reader was asked what to call it. The page asks for the name before anything
-   * else, since until then there is nothing to "continue with". Never a server project — the
-   * service names those, and the page cannot.
+   * The slot list's empty slots, where projects are created: one per project the limit still
+   * has room for, one when unlimited, none over the limit. Only the slot layout shows them.
    */
-  readonly needsName: Row | undefined
+  readonly emptySlots: number
+  /**
+   * Slots shown locked behind "Upgrade to unlock" (#388): what the next plan up would add, from
+   * the published matrix. Only for a plan that does not sync, so Free sees what Home gives; zero
+   * when the next plan's limit is unknown, because nothing is guessed (ADR 0020).
+   */
+  readonly lockedSlots: number
 }
 
 /** What the model is computed from. */
@@ -311,10 +343,21 @@ export interface ProjectsInput {
   readonly serverStale?: boolean
   /** The cached plan; `free` on a device that never signed in. */
   readonly plan: Plan
+  /**
+   * Signed in with the account not settled: no profile heard yet (`ProjectFacts.accountPending`),
+   * so {@link plan} is the default rather than the account's, or its default project (#389)
+   * still being made. Nothing is created by hand until it is.
+   */
+  readonly accountPending?: boolean
   /** The server's `projectLimit`, when heard: the account's own limit (ADR 0020). */
   readonly reportedLimit?: number
   /** The server's `planProjectLimit`, when heard: what the plan includes today. */
   readonly reportedPlanLimit?: number
+  /**
+   * Each plan's project limit as the published matrix states it (ADR 0020), for the plans it
+   * states; `-1` is unlimited. Only read for the locked slots (#388): never an entitlement.
+   */
+  readonly planLimits?: Readonly<Partial<Record<Plan, number>>>
   readonly session: Session
   readonly online: boolean
   /** `SyncManager.stateOf`. */
@@ -331,13 +374,7 @@ export interface ProjectsInput {
  * does not vanish from the page unexplained before the server deletes it.
  */
 type Kind =
-  | 'local-only'
-  | 'promoting'
-  | 'remnant'
-  | 'orphan'
-  | 'synced'
-  | 'server'
-  | 'grace-archived'
+  'local-only' | 'promoting' | 'remnant' | 'orphan' | 'synced' | 'server' | 'grace-archived'
 
 const LOCATIONS: Readonly<Record<Kind, Location>> = {
   'local-only': 'local',
@@ -397,14 +434,14 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
   const sources = join(input.local, input.server, fresh)
   const mine = (source: Source): boolean => source.role === undefined || source.role === 'owner'
   // Remnants and orphans are listed but not counted: the service does not count what it has put
-  // away, and what it no longer lists it does not count at all.
+  // away, and what it no longer lists it does not count at all. On a plan that does not sync the
+  // limit is about this device's projects alone (#398): the server's are read-only there, every
+  // one of them, so they hold no slot that a local project could be refused for.
+  const counted: readonly Kind[] = syncs
+    ? ['synced', 'server', 'local-only', 'promoting']
+    : ['local-only', 'promoting']
   const ownedCount = sources.filter(
-    (source) =>
-      mine(source) &&
-      (source.kind === 'synced' ||
-        source.kind === 'server' ||
-        source.kind === 'local-only' ||
-        source.kind === 'promoting'),
+    (source) => mine(source) && counted.includes(source.kind),
   ).length
   const limit = limitFor(input.reportedLimit)
   const overLimit = exceedsLimit(ownedCount, limit)
@@ -433,6 +470,12 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     [online, 'offline'],
     [fresh, 'stale'],
   ] as const
+
+  /** Keeping adds a local project: said beforehand when that goes past the limit. */
+  const keep = (permission: Permission): Permission =>
+    permission.allowed && !canOwnAnother(ownedCount, input.reportedLimit)
+      ? { allowed: true, warn: 'over-limit' }
+      : permission
 
   function row({ entry, project, kind, role }: Source): Row {
     const owner = role === undefined || role === 'owner'
@@ -490,11 +533,9 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           [syncs, 'plan'],
           [kind === 'promoting' || !overLimit, 'limit'],
         ),
-        // A shared project's owner pays for it, so the caller's own plan does not matter.
-        download: gate<Refusal>([kind === 'server', 'not-applicable'], ...needsServer, [
-          syncs || !owner,
-          'plan',
-        ]),
+        // Any plan (#398): on one that does not sync the copy opens read-only, and that is the
+        // point — the codes are then on this device, whatever happens to the server project.
+        download: gate<Refusal>([kind === 'server', 'not-applicable'], ...needsServer),
         // Online only: the push that proves nothing is pending needs the server (`pushNow`).
         removeLocal: gate<Refusal>([kind === 'synced', 'not-applicable'], ...needsServer),
         // A remnant warns too: archiving pushes first, but only as best it can, and once the
@@ -520,7 +561,11 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           [syncs, 'plan'],
           [canOwnAnother(ownedCount, input.reportedLimit), 'limit'],
         ),
-        export: gate<Refusal>([kind !== 'server' && !inert, 'not-applicable']),
+        // A server-only row is downloaded first (#398), which needs the server.
+        export:
+          kind === 'server'
+            ? gate<Refusal>(...needsServer)
+            : gate<Refusal>([!inert, 'not-applicable']),
         // Owner only, though the service answers a manager too (403 `not-the-owner`): which
         // projects keep the plan's writable slots is the owner's to decide. `not-applicable`
         // rather than `role`, as for putting a project back: a manager has nothing to ask for.
@@ -533,6 +578,7 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           [onServer && !readOnly && owner && lockedOwn.length > 0, 'not-applicable'],
           ...needsServer,
         ),
+        keep: keep(gate<Refusal>([onServer && owner && !syncs, 'not-applicable'], ...needsServer)),
       },
     }
   }
@@ -545,6 +591,7 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     .map(row)
     .sort(byName)
   const createTarget = signedIn && online && syncs ? 'synced' : 'local'
+  const emptySlots = overLimit ? 0 : emptySlotCount(ownedCount, limit)
 
   return {
     owned,
@@ -557,6 +604,9 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     graceUntil: deadlines.length === 0 ? undefined : Math.min(...deadlines),
     canCreate: gate<CreateRefusal>(
       [signedIn, input.session === 'checking' ? 'offline-server' : 'signed-out'],
+      // The plan decides the kind (local or synchronized), so it must be the account's; and
+      // beside its default in the making, a Create would be a second project.
+      [input.accountPending !== true, 'account-pending'],
       [canOwnAnother(ownedCount, input.reportedLimit), 'limit'],
       // A server create needs the server to have just answered: an unheard or stale list cannot
       // vouch for the count the service will check.
@@ -564,8 +614,24 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     ),
     createTarget,
     layout: LAYOUTS[plan],
-    needsName: owned.find((row) => row.projectId === undefined && row.name.trim() === ''),
+    emptySlots,
+    lockedSlots: lockedSlotsFor(plan, input.planLimits, ownedCount + emptySlots),
   }
+}
+
+/**
+ * The locked slots for `plan`: the next plan up's limit beyond the `shown` slots, for a plan
+ * that does not sync. The next plan is found by order (`plansAbove`), never by name (ADR 0009).
+ */
+function lockedSlotsFor(
+  plan: Plan,
+  planLimits: ProjectsInput['planLimits'],
+  shown: number,
+): number {
+  const next = plansAbove(plan)[0]
+  if (planSyncs(plan) || next === undefined) return 0
+  const upgradeLimit = planLimits?.[next]
+  return upgradeLimit === undefined ? 0 : lockedSlotCount(shown, upgradeLimit)
 }
 
 /**

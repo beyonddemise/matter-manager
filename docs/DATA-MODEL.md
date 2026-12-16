@@ -52,8 +52,8 @@ read this database, so profiles are served by `GET /profile` and cached client-s
   "email": "someone@example.com",
   "displayName": "Stephan",
   "locale": "auto",             // "auto" | "en" | "de"
-  "plan": "free",               // "free" | "member" | "pro"; absent means free (ADR 0009)
-  "planRequested": "pro",       // waitlist (#224): "member" | "pro"; a request, not a plan
+  "plan": "free",               // "free" | "home" | "pro"; absent means free (ADR 0009)
+  "planRequested": "pro",       // waitlist (#224): "home" | "pro"; a request, not a plan
   "requestedAt": "2026-10-09T08:00:00.000Z", // set and cleared together with planRequested
   "roles": [],                  // set by hand in Fauxton; only "customerservice" is read
   "refreshTokens": [{ "hash": "<sha256(jti)>", "exp": 1790000000, "createdAt": 1787400000 }],
@@ -180,7 +180,9 @@ not a lower-case v4 uuid.
 `client` is who the project is for, in the owner's words: trimmed, bounded like a name, absent
 rather than empty. It is accepted by `POST /projects` and `PATCH /projects/:id`, and a `null` on
 PATCH removes it. `archivedAt` is stamped once by the `archived: true` event (a repeat does not
-move it), removed by `archived: false`, and is what the 90-day hard delete (#208) will read.
+move it), removed by `archived: false`, and is what the 90-day hard delete reads
+(`ArchiveReaper`, matter-manager-backend #26). An archived summary carries the date as
+`deleteAfter`.
 `ProjectSummary` carries `client` when present and `archivedAt` when archived, and always
 carries `archived`. Archived projects do not count toward the plan limit.
 
@@ -264,7 +266,7 @@ Three properties to preserve:
 this device holds plus what the server said. When the server cannot be asked (offline, a failed
 request, or the token exchange not yet answered, the `checking` session) the page reads these
 `cache:project:*` documents instead and flags the list stale: counts, roles and archived state
-are taken from it, so an offline member with five server projects still cannot create a sixth,
+are taken from it, so an offline Home account with five server projects still cannot create a sixth,
 but every act that needs the server is refused. The list can be up to a session old.
 
 **`cache:escrowkey`** holds the escrow public key as `GET /escrowkey` last answered it,
@@ -428,6 +430,46 @@ after it when unarchiving (the `narrowsAccess` rule) — and a repeated PATCH he
 }
 ```
 
+`schemaVersion` here is not what a build checks: nothing writes `meta:project` today, and the
+schema a project holds is recorded by the markers below.
+
+### `schema:<n>` — what a project holds, for older builds (#373)
+
+```jsonc
+{ "_id": "schema:2", "type": "schema", "version": 2 }
+```
+
+A marker says that some client has written documents of schema `n` into this project. The
+numbering is the project archive's: 1 is devices as they have always been (no marker is written
+for it), 2 adds drafts (#358). The project's schema is the highest `n` present; an id under the
+prefix that is not a whole positive number reads as newer than any build.
+
+- **Written before the document that needs it**, by the repository, on the first save of a draft,
+  so the database it is written in never holds the draft without the marker. Replication does not
+  carry that order everywhere: a CouchDB with several shards keeps no global order in its changes
+  feed, so another replica can receive a draft before its marker. Until the marker arrives there,
+  a build there still writes, the conflict resolver included, and what it writes in that window
+  stands. Once the marker is present, the gate refuses every write that has not yet reached its
+  commit point; only a write already committing as it lands can still complete (see below).
+- **One document per version**, not a counter: two clients raising one counter would conflict,
+  and CouchDB's winner could be the lower value. Markers only accumulate, and two clients writing
+  the same one write the same content.
+- **A build that finds a marker above its own `SCHEMA_VERSION`** (`domain/documents/schema.ts`)
+  stops writing to the project. The repositories ask on every operation, and again at the commit
+  point, after every await, so a marker that replication delivers even while a save is under way
+  stops it: saves and deletes throw `ProjectNeedsUpdateError`, and reads, and the conflict watch,
+  answer the winning revision without resolving it, because resolution writes. The resolver asks
+  before its merge and before its prune as well. What remains is a write already committing when
+  the marker lands: PouchDB has no transaction that makes the check and the write one step, and
+  such a write is indistinguishable from one made a moment before the marker arrived. The views remove their editing controls and
+  the shell says why and offers the update. Replication keeps running: what it pulls is read, and
+  nothing this build writes is left to push.
+- Not the `project` document, which only the service may write, and outside every repository's
+  id range, so no list and no export reads one. A project copied by replication (promotion,
+  download) carries its markers with it.
+- Builds from before #373 do not read markers. They are the risk recorded under *Drafts*; every
+  build since is protected against the next schema.
+
 `ownerType`/`ownerId` are never compared directly. Every check goes through
 `isOwner(principal, project)` in `core`, which is what makes organisations a later addition
 rather than a later migration.
@@ -577,8 +619,10 @@ It is a `device:<uuid>` document like any other, not a type of its own, with one
   without a name or code (`winAnsiSafe(undefined)`). Its merge is plain last-write-wins (see
   *Conflicts*), so if it resolves a finished-versus-draft conflict first, it can keep the draft
   and prune the finished revision, along with a setup code entered when finishing.
-  `meta:project.schemaVersion` exists but nothing enforces it. A client-version gate before sync
-  is [#373](https://github.com/beyonddemise/matter-manager/issues/373).
+  Builds since [#373](https://github.com/beyonddemise/matter-manager/issues/373) record drafts
+  with a `schema:2` marker and stop writing to a project whose markers are newer than they
+  understand (see *`schema:<n>`*). That protects each build against the *next* schema; the builds
+  between #369 and #373 read no marker, so the risk above stays for them.
 
 #### Encrypted fields: `enc:v1:`
 
@@ -771,8 +815,9 @@ it.
 
 The "complete beats draft" rule holds only where every replica that resolves runs a build that
 has it. A build from before drafts resolves by plain last-write-wins, and a resolution it writes
-and prunes is final (see *Drafts*, and [#373](https://github.com/beyonddemise/matter-manager/issues/373)
-for the client-version gate that would close this).
+and prunes is final (see *Drafts*). Since [#373](https://github.com/beyonddemise/matter-manager/issues/373)
+a build never resolves conflicts in a project whose `schema:<n>` markers are newer than it
+understands, so the next change of shape cannot be merged away by a build that does not know it.
 
 Losing revisions are deleted after a successful merge, or `_conflicts` grows without bound
 and every read pays for it.
@@ -788,6 +833,7 @@ See [ADR 0010](adr/0010-embedded-remarks-conflict-merge.md).
   browser derives the same value for its own key.
 - Database names replace UUID hyphens with underscores: CouchDB database names are
   restricted to `[a-z][a-z0-9_$()+/-]*`, and underscores avoid ambiguity in URLs.
-- `schemaVersion` on `meta:project` drives migrations. Migrations must be able to run against
+- `schema:<n>` markers record which document shapes a project holds; a build that finds a newer
+  one stops writing (#373). `schemaVersion` on `meta:project` was meant to drive migrations. Migrations must be able to run against
   a replica that has been offline for months, so they must be idempotent and must never
   assume they run exactly once.

@@ -24,7 +24,7 @@ import {
   adoptLegacyCatalogue,
   createLocalProject,
   destroyLocalProject,
-  detachOrphanedProject,
+  detachServerCopy,
   indexServerProject,
   localProjectDefaults,
   renameLocalProject,
@@ -32,6 +32,7 @@ import {
   setLocalClient,
 } from '../../src/ui/local-projects.js'
 import type { Profile } from '../../src/ui/profile.js'
+import { projectActionRunning } from '../../src/ui/project-busy.js'
 import { ProjectCreationError } from '../../src/ui/projects.js'
 import { pouchRefreshTokenStore } from '../../src/ui/tokens.js'
 
@@ -128,6 +129,34 @@ describe('local projects', () => {
   })
 })
 
+describe('creating a local project holds the busy registry (#389)', () => {
+  it('from the first step to the index entry, so nothing reads the gap as an empty index', async () => {
+    // The account's default project is made only while no project action runs: a creation in
+    // flight, its entry not yet indexed, must not look like a device with no project.
+    const creating = createLocalProject({ name: 'Mine' })
+    expect(projectActionRunning()).toBe(true)
+
+    await creating
+
+    expect(projectActionRunning()).toBe(false)
+  })
+
+  it('lets go when the creation fails', async () => {
+    const failing = createLocalProject(
+      { name: 'Mine' },
+      {
+        ...localProjectDefaults,
+        account: async () => {
+          throw new ProjectCreationError('unreachable')
+        },
+      },
+    )
+    expect(projectActionRunning()).toBe(true)
+    await expect(failing).rejects.toThrow()
+    expect(projectActionRunning()).toBe(false)
+  })
+})
+
 describe('indexing a copy of a server project', () => {
   const server = {
     projectId: 'p7',
@@ -196,7 +225,7 @@ describe('detaching an orphaned copy (#290)', () => {
   it('moves the data into a new local-only database and lists it as a local project', async () => {
     await orphan()
 
-    const entry = await detachOrphanedProject('project_p1')
+    const entry = await detachServerCopy('project_p1')
 
     if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
     expect(entry).toMatchObject({ name: 'Beta', client: 'Acme' })
@@ -212,6 +241,35 @@ describe('detaching an orphaned copy (#290)', () => {
     expect('serverDb' in document).toBe(false)
     // Only once everything was provably in the copy was the source destroyed.
     expect(await documentCount('project_p1')).toBe(0)
+  })
+
+  it('keys a copy that had no keys, sealing its codes, so the kept project takes secret writes', async () => {
+    await orphan()
+
+    const entry = await detachServerCopy('project_p1')
+
+    if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
+    const copy = rawDatabase(entry.dbName)
+    const dek = await unlockProject(copy)
+    if (dek === null) throw new Error('the kept copy has no key for this device')
+    const raw = (await copy.get('device:one')) as unknown as { manualCode?: string }
+    expect(raw.manualCode).not.toBe('34970112332')
+    expect(await decryptField(dek, 'device:one', 'manualCode', raw.manualCode ?? '')).toBe(
+      '34970112332',
+    )
+  })
+
+  it('keeps the keys a copy already has, minting none beside them', async () => {
+    const source = await orphan()
+    await createProjectKeys(source, null)
+    const keyIds = async (database: PouchDB.Database) =>
+      (await database.allDocs(projectKeyRange())).rows.map((row) => row.id)
+    const before = await keyIds(source)
+
+    const entry = await detachServerCopy('project_p1')
+
+    if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
+    expect(await keyIds(rawDatabase(entry.dbName))).toEqual(before)
   })
 
   it('copies again what lands while the copy runs, so nothing is destroyed unsent', async () => {
@@ -233,7 +291,7 @@ describe('detaching an orphaned copy (#290)', () => {
       },
     })
 
-    const entry = await detachOrphanedProject('project_p1', {
+    const entry = await detachServerCopy('project_p1', {
       ...localProjectDefaults,
       database: (dbName) => (dbName === 'project_p1' ? racing : rawDatabase(dbName)),
     })
@@ -259,7 +317,7 @@ describe('detaching an orphaned copy (#290)', () => {
       },
     })
 
-    const entry = await detachOrphanedProject('project_p1', {
+    const entry = await detachServerCopy('project_p1', {
       ...localProjectDefaults,
       database: (dbName) => (dbName === 'project_p1' ? racing : rawDatabase(dbName)),
       uuid: () => 'fixed',
@@ -489,6 +547,54 @@ describe('adopting the legacy catalogue', () => {
     expect(await rawDatabase(PROJECT_DATABASE_NAME).get(PROJECT_DOCUMENT_ID)).toMatchObject({
       name: 'First',
     })
+  })
+})
+
+describe('adopting the legacy catalogue under the default name (#389)', () => {
+  it('names a catalogue an earlier build adopted without a name, now that nothing asks', async () => {
+    await adoptLegacyCatalogue('')
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([{ name: '' }])
+
+    await adoptLegacyCatalogue('My SmartHome')
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
+    expect(await rawDatabase(PROJECT_DATABASE_NAME).get(PROJECT_DOCUMENT_ID)).toMatchObject({
+      name: 'My SmartHome',
+    })
+  })
+
+  it('names one an earlier build wrote nameless but never indexed: it crashed in between', async () => {
+    // The project document, then the index entry: a run that died between the two left the
+    // document's blank name behind, and the retry must not carry it into the index.
+    await adoptLegacyCatalogue('')
+    await localProfileCache().removeLocalProject(PROJECT_DATABASE_NAME)
+
+    await adoptLegacyCatalogue('My SmartHome')
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
+    expect(await rawDatabase(PROJECT_DATABASE_NAME).get(PROJECT_DOCUMENT_ID)).toMatchObject({
+      name: 'My SmartHome',
+    })
+  })
+
+  it('leaves an empty catalogue alone when told to, for the signed-in default to replace', async () => {
+    await adoptLegacyCatalogue('My SmartHome', localProjectDefaults, { adoptEmpty: false })
+
+    expect(await localProfileCache().readLocalProjects()).toEqual([])
+  })
+
+  it('still adopts one holding devices when told to leave an empty one: data is never left out', async () => {
+    await projectDatabase().devices.save(device('device:lamp'))
+
+    await adoptLegacyCatalogue('My SmartHome', localProjectDefaults, { adoptEmpty: false })
+
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'My SmartHome' },
+    ])
   })
 })
 
@@ -806,7 +912,7 @@ describe('adopting on a device with nothing to adopt', () => {
   })
 
   it('creates and indexes nothing on a device that has heard of server projects', async () => {
-    // A signed-in member who removed their last local copy: their projects are on the server,
+    // A signed-in Home account that removed their last local copy: their projects are on the server,
     // and an empty project they never made would count against their plan.
     await localProfileCache().writeProjects(
       [{ projectId: 'p1', dbName: 'project_p1', name: 'Beta', role: 'owner' }],

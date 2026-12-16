@@ -90,16 +90,16 @@ afterEach(async () => {
 
 describe('subscribing', () => {
   it('offers each plan for sale above the account’s, the next one loudest', async () => {
-    const { el } = await account({ plan: 'free', offer: ['member', 'pro'] })
+    const { el } = await account({ plan: 'free', offer: ['home', 'pro'] })
     const subscribe = buttons(el, '[data-subscribe]')
-    expect(subscribe.map((b) => b.getAttribute('data-subscribe'))).toEqual(['member', 'pro'])
+    expect(subscribe.map((b) => b.getAttribute('data-subscribe'))).toEqual(['home', 'pro'])
     expect(subscribe.map(text)).toEqual(['Subscribe to Home', 'Subscribe to Pro'])
     expect(subscribe.map((b) => b.getAttribute('appearance'))).toEqual(['accent', 'outlined'])
     expect(el.querySelector('[data-manage-billing]')).toBeNull()
   })
 
   it('offers only what the deployment sells, and nothing at or below the plan', async () => {
-    const { el } = await account({ plan: 'member', offer: ['member', 'pro'] })
+    const { el } = await account({ plan: 'home', offer: ['home', 'pro'] })
     expect(buttons(el, '[data-subscribe]').map((b) => b.getAttribute('data-subscribe'))).toEqual([
       'pro',
     ])
@@ -107,7 +107,7 @@ describe('subscribing', () => {
 
   it('starts a Checkout and sends the browser to the page it answers', async () => {
     const billing = actions()
-    const { el, redirect } = await account({ offer: ['member', 'pro'], actions: billing })
+    const { el, redirect } = await account({ offer: ['home', 'pro'], actions: billing })
     ;(el.querySelector('[data-subscribe="pro"]') as HTMLElement).click()
     await waitUntil(() => redirect.mock.calls.length === 1, 'never redirected')
     expect(billing.checkout).toHaveBeenCalledWith('pro')
@@ -160,7 +160,7 @@ describe('an account with a subscription', () => {
   }
 
   it('says the next billing date and offers Manage billing, not a second Checkout', async () => {
-    const { el } = await account({ plan: 'member', offer: ['member', 'pro'], billing: ACTIVE })
+    const { el } = await account({ plan: 'home', offer: ['home', 'pro'], billing: ACTIVE })
     expect(text(el.querySelector('[data-billing-next]'))).toBe('Next billing date: Dec 24, 2026')
     expect(el.querySelector('[data-subscribe]')).toBeNull()
     const manage = el.querySelector('[data-manage-billing]') as HTMLElement
@@ -172,7 +172,7 @@ describe('an account with a subscription', () => {
   it('says when a cancelled subscription ends instead of a billing date', async () => {
     const { el } = await account({
       plan: 'pro',
-      offer: ['member', 'pro'],
+      offer: ['home', 'pro'],
       billing: { ...ACTIVE, cancelAtPeriodEnd: true },
     })
     expect(text(el.querySelector('[data-billing-ends]'))).toBe(
@@ -195,8 +195,8 @@ describe('an account with a subscription', () => {
   it('opens the portal and sends the browser there', async () => {
     const billing = actions()
     const { el, redirect } = await account({
-      plan: 'member',
-      offer: ['member', 'pro'],
+      plan: 'home',
+      offer: ['home', 'pro'],
       billing: ACTIVE,
       actions: billing,
     })
@@ -209,7 +209,7 @@ describe('an account with a subscription', () => {
   it('offers a new Checkout beside the portal once the subscription has ended', async () => {
     const { el } = await account({
       plan: 'free',
-      offer: ['member', 'pro'],
+      offer: ['home', 'pro'],
       billing: { status: 'canceled', cancelAtPeriodEnd: false },
     })
     expect(buttons(el, '[data-subscribe]')).toHaveLength(2)
@@ -234,7 +234,7 @@ describe('an account with a subscription', () => {
   })
 
   it('gives the buttons back when Back restores the page from the bfcache', async () => {
-    const { el, redirect } = await account({ plan: 'member', offer: ['pro'], billing: ACTIVE })
+    const { el, redirect } = await account({ plan: 'home', offer: ['pro'], billing: ACTIVE })
     ;(el.querySelector('[data-manage-billing]') as HTMLElement).click()
     await waitUntil(() => redirect.mock.calls.length === 1, 'never redirected')
     await el.updateComplete
@@ -368,7 +368,7 @@ describe('what Stripe’s answers say', () => {
 
 describe('offline', () => {
   it('keeps the actions in view but disabled, and says why', async () => {
-    const { el } = await account({ offer: ['member', 'pro'], online: false })
+    const { el } = await account({ offer: ['home', 'pro'], online: false })
     const subscribe = buttons(el, '[data-subscribe]')
     expect(subscribe).toHaveLength(2)
     expect(subscribe.every((b) => b.hasAttribute('disabled'))).toBe(true)
@@ -403,8 +403,8 @@ describe('in German', () => {
   it('speaks formally', async () => {
     await activateLocale('de')
     const { el } = await account({
-      plan: 'member',
-      offer: ['member', 'pro'],
+      plan: 'home',
+      offer: ['home', 'pro'],
       billing: {
         status: 'active',
         currentPeriodEnd: '2026-12-24T12:00:00Z',
@@ -419,7 +419,7 @@ describe('in German', () => {
 
   it('names each plan to subscribe to', async () => {
     await activateLocale('de')
-    const { el } = await account({ plan: 'free', offer: ['member', 'pro'] })
+    const { el } = await account({ plan: 'free', offer: ['home', 'pro'] })
     expect(buttons(el, '[data-subscribe]').map(text)).toEqual(['Home abonnieren', 'Pro abonnieren'])
   })
 })

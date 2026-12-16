@@ -25,6 +25,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { openGate } from './support/startup-gate.js'
 
 // See `mintDeviceKeyUpFront`: the cold device keygen must not land in a `waitUntil` budget.
 mintDeviceKeyUpFront()
@@ -52,7 +53,7 @@ const shell = async () => {
     customElements.whenDefined('wa-icon'),
   ])
   const element = await fixture(
-    html`<app-shell .projectStore=${isolatedProjectStore()}></app-shell>`,
+    html`<app-shell .gate=${openGate()} .projectStore=${isolatedProjectStore()}></app-shell>`,
   )
   const page = element.querySelector('wa-page') as (HTMLElement & Updatable) | null
   await page?.updateComplete
@@ -315,7 +316,7 @@ async function shellWith(network: ReturnType<typeof fakeNetwork>) {
     customElements.whenDefined('wa-callout'),
   ])
   const element = await fixture(
-    html`<app-shell .connectivity=${network} .projectStore=${isolatedProjectStore()}></app-shell>`,
+    html`<app-shell .connectivity=${network} .gate=${openGate()} .projectStore=${isolatedProjectStore()}></app-shell>`,
   )
   const page = element.querySelector('wa-page') as (HTMLElement & Updatable) | null
   await page?.updateComplete
@@ -563,7 +564,7 @@ const driven = async (
       .makeSync=${makeSync}
       .signOutOf=${signOutOf}
       .signInMethodsApi=${signInMethods}
-      .projectStore=${store}
+      .gate=${openGate()} .projectStore=${store}
     ></app-shell>
   `)) as HTMLElement & { updateComplete: Promise<unknown> }
   await element.updateComplete
@@ -632,7 +633,7 @@ it('dismisses the notice', async () => {
   const { element, play } = await driven()
   await play({ kind: 'ended' })
   await waitUntil(() => element.querySelector('[data-session-ended]') !== null, 'no notice')
-  ;(element.querySelector('[data-session-ended] wa-button') as HTMLElement).click()
+  ;(element.querySelector('[data-dismiss-session-ended]') as HTMLElement).click()
   await waitUntil(() => element.querySelector('[data-session-ended]') === null, 'still shown')
 })
 
@@ -657,6 +658,47 @@ it('stops the refresher when the user signs out, before the sign-out runs', asyn
   ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
   await waitUntil(() => signOutOf.mock.calls.length > 0, 'never signed out')
   expect(stop).toHaveBeenCalledOnce()
+})
+
+it('returns to the landing page once signed out', async () => {
+  // Signing out removes what the account put on this browser, so the page it was on (the
+  // account, a synced project's devices) has nothing left to show. `/` always has something.
+  window.location.hash = '#/account'
+  const { element, play, signOutOf } = await driven()
+  await play({ kind: 'refreshed', expiresIn: 300 })
+  await waitUntil(() => element.querySelector('[data-sign-out]') !== null, 'not signed in')
+  ;(element.querySelector('[data-sign-out]') as HTMLElement).click()
+  await waitUntil(() => element.querySelector('[data-confirm-sign-out]') !== null, 'no dialog')
+  ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
+  await waitUntil(() => signOutOf.mock.calls.length > 0, 'never signed out')
+  await waitUntil(() => window.location.hash === '#/', `still on ${window.location.hash}`)
+})
+
+it('leaves a navigation made while the post-sign-out refresh runs where it went', async () => {
+  // The redirect is for the page sign-out finished on. Someone who has already moved on
+  // (a link, Back) while the projects were being re-read must not be pulled to `/`.
+  window.location.hash = '#/account'
+  const { element, play, signOutOf } = await driven()
+  await play({ kind: 'refreshed', expiresIn: 300 })
+  await waitUntil(() => element.querySelector('[data-sign-out]') !== null, 'not signed in')
+  let release = (): void => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const shell = element as unknown as { projects: { refresh: (pull: boolean) => Promise<void> } }
+  const refresh = shell.projects.refresh.bind(shell.projects)
+  shell.projects.refresh = async (pull) => {
+    await held
+    await refresh(pull)
+  }
+  ;(element.querySelector('[data-sign-out]') as HTMLElement).click()
+  await waitUntil(() => element.querySelector('[data-confirm-sign-out]') !== null, 'no dialog')
+  ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
+  await waitUntil(() => signOutOf.mock.calls.length > 0, 'never signed out')
+  window.location.hash = '#/devices'
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(window.location.hash).toBe('#/devices')
 })
 
 it('stops the refresher when the shell is removed', async () => {

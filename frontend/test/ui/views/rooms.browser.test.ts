@@ -5,7 +5,7 @@ import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ProjectRepositories } from '../../../src/data/index.js'
+import { ProjectNeedsUpdateError, type ProjectRepositories } from '../../../src/data/index.js'
 import {
   type DeviceDocument,
   roomPathKey,
@@ -268,6 +268,43 @@ describe('a project locked on this device', () => {
     } finally {
       await encrypted.destroy()
     }
+  })
+})
+
+describe('a project that a newer build wrote to (#373)', () => {
+  /** The test database, with device saves refused from the `from`-th on, as a newer marker does. */
+  const refusingFrom = (from: number): ProjectRepositories => {
+    const { devices } = database.repositories
+    let calls = 0
+    return {
+      ...database.repositories,
+      devices: {
+        ...devices,
+        save: async (document) => {
+          calls += 1
+          if (calls >= from) throw new ProjectNeedsUpdateError('saving')
+          return devices.save(document)
+        },
+      },
+    }
+  }
+
+  it('says to update when the first write of a rename is refused', async () => {
+    await database.repositories.devices.save(device('device:one', 'Kitchen'))
+    const element = await view(refusingFrom(1))
+    await rename(element, 'kitchen', 'Cocina')
+    await waitUntil(() => element.querySelector('[data-rooms-needs-update]') !== null, 'no refusal')
+    expect(element.querySelector('[data-rooms-failed]')).toBeNull()
+  })
+
+  it('reports a rename refused part-way as partial, never as "nothing was saved"', async () => {
+    await database.repositories.devices.save(device('device:one', 'Kitchen'))
+    await database.repositories.devices.save(device('device:two', 'Kitchen', 'Fan'))
+    const element = await view(refusingFrom(2))
+    await rename(element, 'kitchen', 'Cocina')
+    await waitUntil(() => element.querySelector('[data-rooms-failed]') !== null, 'no message')
+    expect(element.querySelector('[data-rooms-needs-update]')).toBeNull()
+    expect(Object.values(await filed())).toContain('Cocina')
   })
 })
 

@@ -47,14 +47,7 @@ export interface CryptoKey {
 
 /** The platform's `KeyUsage` union, spelled out for the same reason {@link CryptoKey} is. */
 type KeyUsage =
-  | 'decrypt'
-  | 'deriveBits'
-  | 'deriveKey'
-  | 'encrypt'
-  | 'sign'
-  | 'unwrapKey'
-  | 'verify'
-  | 'wrapKey'
+  'decrypt' | 'deriveBits' | 'deriveKey' | 'encrypt' | 'sign' | 'unwrapKey' | 'verify' | 'wrapKey'
 
 /** The one AES algorithm this module speaks. */
 type AesGcm = { name: 'AES-GCM'; length: 256 }

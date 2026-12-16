@@ -1,6 +1,9 @@
 import { msg, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, type PropertyValues, type TemplateResult } from 'lit'
 import { keyed } from 'lit/directives/keyed.js'
+import { isLocalOnlyDatabase } from '../data/local-cache.js'
+import { PROJECT_KEY_PREFIX } from '../domain/documents/keys.js'
+import { PROJECT_DOCUMENT_ID } from '../domain/documents/project.js'
 import { DEFAULT_PLAN, type Plan, plansForSale } from '../domain/plan.js'
 import type { AuthMethods, AuthMethodsApi } from './auth-methods.js'
 import {
@@ -27,23 +30,26 @@ import {
   profile,
   requestTokens,
   signInMethods as signInMethodsClient,
+  signInProbe,
   type TokenOutcome,
   waitlist as waitlistClient,
 } from './composition.js'
 import { browserConnectivity, type ConnectivitySource, watchConnectivity } from './connectivity.js'
-import { PROJECT_CHANGED } from './current-project.js'
-import { localDatabase } from './db/project-database.js'
+import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from './current-project.js'
+import { localDatabase, projectNeedsUpdate } from './db/project-database.js'
 import type { EmailSignIn, StartOutcome, VerifyOutcome } from './email-signin.js'
 import { negotiateLocale } from './i18n/locale.js'
 import { activateLocale, getLocale } from './i18n/localization.js'
 import { followedAddress, type LeaveGuard, leaveGuardIn, samePage } from './leave-guard.js'
 import { type LocalProjectDependencies, localProjectDefaults } from './local-projects.js'
+import { renderNewerSchemaNotice } from './newer-schema-notice.js'
 import type { PasskeySignIn, PasskeySignInOutcome } from './passkey-signin.js'
 import { type PlanMatrix, type PlansApi, resolvePlanMatrix } from './plans.js'
 import { cachedProfileOf, type PlanRequest, type Profile } from './profile.js'
 import { beginProjectAction } from './project-busy.js'
-import type { Project } from './projects.js'
+import type { NewProject, Project } from './projects.js'
 import { ProjectsController } from './projects-controller.js'
+import type { ProjectsInput } from './projects-model.js'
 import { matchRoute, type Route, type RouteMatch } from './router/match.js'
 import { NAV_ROUTES, ROUTES } from './router/routes.js'
 import {
@@ -65,11 +71,25 @@ import {
 import {
   announcementFor,
   renderNetworkStatus,
+  renderSignInPending,
   renderSyncStatus,
   type StatusSnapshot,
 } from './shell-status.js'
 import { renderSignInDialog, type SignInActions, type SignInStep } from './sign-in-dialog.js'
 import type { SignInMethodsApi } from './sign-in-methods.js'
+import {
+  afterProbe,
+  afterRefresh,
+  initialStartup,
+  knownUserOf,
+  knowsSomeone,
+  type Probe,
+  presentableTokenStore,
+  type Startup,
+  type StartupFacts,
+  tokenStateOf,
+} from './startup.js'
+import { renderStartupScreen, unavailableText } from './startup-screens.js'
 import type { SyncManager } from './sync/manager.js'
 import type { SyncState } from './sync/replication.js'
 import { startRefresher } from './token-refresher.js'
@@ -154,7 +174,10 @@ export const VIEWS: Readonly<
  * itself, and a retry on going offline would only fail.
  */
 function startRealRefresher(onOutcome: (outcome: TokenOutcome) => void): { stop(): void } {
-  const store = pouchRefreshTokenStore(localDatabase())
+  // An expired token is withheld (ADR 0024): presenting it could only be refused, and the
+  // refusal would clear the name of the known user with it. The exchange then still completes a
+  // Google or GitHub return, whose handoff cookie travels either way.
+  const store = presentableTokenStore(pouchRefreshTokenStore(localDatabase()))
   return startRefresher({
     request: (signal) => requestTokens(store, fetch, signal),
     onOutcome,
@@ -180,6 +203,57 @@ function startRealRefresher(onOutcome: (outcome: TokenOutcome) => void): { stop(
       })
     },
   })
+}
+
+/**
+ * Where startup reads this browser's facts and asks whether the API is there (ADR 0024).
+ * Injected by tests, so they decide the startup state without a stored token or a network.
+ */
+export interface StartupGate {
+  /** The stored refresh token, or `undefined`. */
+  readRefreshToken(): Promise<string | undefined>
+  /** `GET /auth/methods`, told apart: see `probeAuthMethods`. */
+  probe(): Promise<Probe>
+  /** The clock in seconds, for the token's `exp`. */
+  now?(): number
+}
+
+/**
+ * What `read` resolves to, or `fallback` if it fails. That includes a synchronous throw:
+ * opening a PouchDB throws at once where IndexedDB is unusable, before any `.catch` attached
+ * to its promise could see it.
+ */
+async function orElse<T>(read: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await read()
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * Whether a project database holds anything a person made: a document other than its keys, its
+ * design documents and its `project` document, all of which the application writes itself.
+ */
+async function holdsSomethingMade(database: PouchDB.Database): Promise<boolean> {
+  const { rows } = await database.allDocs()
+  return rows.some(
+    (row) =>
+      row.id !== PROJECT_DOCUMENT_ID &&
+      !row.id.startsWith(PROJECT_KEY_PREFIX) &&
+      !row.id.startsWith('_design/'),
+  )
+}
+
+/**
+ * Which screen a startup state shows, for telling a change of screen from a re-render: the busy
+ * and the refused sign-in screens are the same `kind` as the ordinary one, but different screens
+ * with different first controls.
+ */
+function screenOf(startup: Startup | undefined): string | undefined {
+  if (startup?.kind !== 'sign-in') return startup?.kind
+  if (startup.unavailable !== undefined) return 'sign-in-unavailable'
+  return startup.busy ? 'sign-in-busy' : 'sign-in'
 }
 
 /**
@@ -229,6 +303,7 @@ export class AppShell extends LitElement implements ViewHost {
     waitlistLeft: { state: true },
     waitlist: { attribute: false },
     planMatrix: { state: true },
+    planLimits: { state: true },
     plans: { attribute: false },
     billingOffer: { state: true },
     checkoutReturn: { state: true },
@@ -262,8 +337,14 @@ export class AppShell extends LitElement implements ViewHost {
     takeUpdate: { attribute: false },
     projectStore: { attribute: false },
     signOutPushTimeoutMs: { attribute: false },
+    defaultProjectStorage: { attribute: false },
+    createSynced: { attribute: false },
     routes: { attribute: false },
     reloadPage: { attribute: false },
+    gate: { attribute: false },
+    startup: { state: true },
+    retryingStartup: { state: true },
+    gateNotice: { state: true },
   }
 
   declare hash: string
@@ -279,6 +360,35 @@ export class AppShell extends LitElement implements ViewHost {
    * out, is worse than offering nothing for that moment.
    */
   declare session: SessionState | undefined
+
+  /**
+   * What startup shows (ADR 0024): the application, or a screen that holds it. `undefined` for
+   * the moment the device's own facts are read, which renders nothing.
+   */
+  declare startup: Startup | undefined
+  /** Injected by tests; the stored token and the real API otherwise. */
+  declare gate?: StartupGate
+  /** The gate's Try again is asking the API; its button shows it. */
+  declare retryingStartup: boolean
+  /** What the busy and offline screens' status region says after a retry. */
+  declare gateNotice: string
+  /** What startup knew about this browser when it last read it. */
+  private startupFacts: StartupFacts | undefined
+  /**
+   * Whether startup has had its first answer. Before it, a refusal is the sign-in *screen*;
+   * after it, the person may be in the middle of something, and it is a *prompt* instead.
+   */
+  private startupSettled = false
+  /**
+   * Moves whenever startup's question changes: a boot, a session the server confirmed, a
+   * sign-out. A probe answers the question of the generation that asked it, and its answer is
+   * dropped once another has begun: a session that arrived meanwhile has already decided.
+   */
+  private startupGeneration = 0
+  /** Counts boots; see {@link boot}. */
+  private bootRun = 0
+  /** The device's facts being read; `getUpdateComplete` waits for it. */
+  private booting: Promise<void> | undefined
 
   /** The sign-out confirmation's step, or `undefined` while it is closed. */
   declare signingOut: SignOutStep | undefined
@@ -300,6 +410,11 @@ export class AppShell extends LitElement implements ViewHost {
    * what renders the built-in tables instead.
    */
   declare planMatrix: PlanMatrix | undefined
+  /**
+   * Each plan's project limit, served beside the matrix (backend #101) and loaded with it: the
+   * projects page's locked slots (#388). `undefined` until the cache or the server answers.
+   */
+  declare planLimits: Readonly<Partial<Record<Plan, number>>> | undefined
   /** Fetches the matrix; injected by tests, the real API otherwise. */
   declare plans?: PlansApi
   /**
@@ -377,6 +492,14 @@ export class AppShell extends LitElement implements ViewHost {
   declare projectStore?: LocalProjectDependencies
   /** How long signing out waits for each push; injected by tests, the controller's default otherwise. */
   declare signOutPushTimeoutMs?: number
+  /** Where the default project (#389) is remembered as given; injected by tests. */
+  declare defaultProjectStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
+  /** The default project's synchronized creation; injected by tests. */
+  declare createSynced?: (
+    input: ProjectsInput,
+    request: NewProject,
+    refresh: () => Promise<void>,
+  ) => Promise<void>
   declare signIn?: () => void
   declare signOutOf?: (includeLocalCatalogue: boolean) => Promise<readonly string[]>
   /** What the browser last said about the network. See `connectivity.ts` on trusting it. */
@@ -431,8 +554,17 @@ export class AppShell extends LitElement implements ViewHost {
    * nobody is looking at) and a new one starts over the new project, when signed in and online.
    */
   private readonly onProjectChanged = (): void => {
+    // The newer-schema notice (#373) follows the open project, and it is read, not held.
+    this.requestUpdate()
     this.stopBackfill()
     if (this.session === 'signed-in' && this.online) this.triggerBackfill()
+  }
+  /**
+   * The open project's documents changed: what flips the newer-schema notice (#373), since a
+   * marker arriving by replication is the same project, not a switch. Re-rendered, nothing more.
+   */
+  private readonly onProjectDataChanged = (): void => {
+    this.requestUpdate()
   }
 
   /**
@@ -601,13 +733,18 @@ export class AppShell extends LitElement implements ViewHost {
       this.billingOfferOwed = true
       return this.billingOfferLoad
     }
-    this.billingOfferLoad = resolveBillingOffer(
-      this.billing ?? billingClient(),
-      (this.projectStore ?? localProjectDefaults).cache(),
-      (plans) => {
-        this.billingOffer = plans
-      },
-    )
+    // Opened inside the chain: a store that cannot open throws synchronously, and from here it
+    // would abort `connectedCallback` before startup is decided.
+    this.billingOfferLoad = Promise.resolve()
+      .then(() =>
+        resolveBillingOffer(
+          this.billing ?? billingClient(),
+          (this.projectStore ?? localProjectDefaults).cache(),
+          (plans) => {
+            this.billingOffer = plans
+          },
+        ),
+      )
       .catch(() => {})
       .finally(() => {
         this.billingOfferLoad = undefined
@@ -761,6 +898,9 @@ export class AppShell extends LitElement implements ViewHost {
    * start another load (a redirecting view, or a test switching routes mid-flight).
    */
   protected override async getUpdateComplete(): Promise<boolean> {
+    // The first decision comes from this device alone, so everything that awaits the shell
+    // gets the application or the screen, not the empty moment before either.
+    await this.booting
     let settled = await super.getUpdateComplete()
     while (this.viewLoads.size > 0) {
       await Promise.allSettled(this.viewLoads.values())
@@ -819,6 +959,7 @@ export class AppShell extends LitElement implements ViewHost {
     this.upgrading = false
     this.refreshing = false
     this.planMatrix = undefined
+    this.planLimits = undefined
     this.billingOffer = undefined
     this.checkoutReturn = undefined
     this.checkoutRereads = [0, 3000, 10000]
@@ -828,6 +969,9 @@ export class AppShell extends LitElement implements ViewHost {
     this.waitlistProblem = undefined
     this.waitlistLeft = false
     this.sessionEndedNotice = false
+    this.startup = undefined
+    this.retryingStartup = false
+    this.gateNotice = ''
     this.hash = window.location.hash
     this.announcement = ''
     this.passkeySupport = () => typeof PublicKeyCredential !== 'undefined'
@@ -847,7 +991,11 @@ export class AppShell extends LitElement implements ViewHost {
     this.takeCheckoutReturn()
     // The cache's answer now, for the header; the server is asked once a session is confirmed.
     void this.loadBillingOffer()
+    // The projects page's locked slots need Home's limit before anyone opens the dialog (#388).
+    // Public and cache-first, and the dialog's own open joins this load rather than racing it.
+    this.planMatrixLoad ??= this.loadPlanMatrix()
     window.addEventListener(PROJECT_CHANGED, this.onProjectChanged)
+    window.addEventListener(PROJECT_DATA_CHANGED, this.onProjectDataChanged)
     window.addEventListener(BACKFILL_WANTED, this.onBackfillWanted)
     this.stopWatchingNetwork = watchConnectivity(
       this.connectivity ?? browserConnectivity(),
@@ -861,15 +1009,165 @@ export class AppShell extends LitElement implements ViewHost {
         if (regained && this.session === 'signed-in') this.triggerBackfill()
         // What the deployment sells may have been unknowable offline.
         if (regained && this.session === 'signed-in') void this.loadBillingOffer()
+        // A gate waiting for the API asks again: the network is back, perhaps the API too.
+        if (regained && this.awaitsApi()) void this.runProbe()
       },
     )
 
-    // Not awaited, and nothing waits for it. The application is local-first: every view works
-    // without a session, so holding the shell back on a network request would delay the whole
-    // interface to answer a question that changes one button.
+    this.booting = this.boot()
+  }
+
+  /**
+   * Session-first startup (ADR 0024). The device's own facts decide the first thing shown: a
+   * browser that knows its user opens on its local data at once; one that does not waits for
+   * the API's answer, and only that browser is ever held.
+   *
+   * The refresher starts either way and nothing waits for it. For a token valid by `exp` its
+   * first answer is also the reachability check. For none or an expired one it presents no token
+   * (`presentableTokenStore`), which is still the exchange that completes a Google or GitHub
+   * return, and `GET /auth/methods` says whether the API is there.
+   */
+  private async boot(): Promise<void> {
+    const run = ++this.bootRun
+    const facts = await this.readStartupFacts()
+    // A reconnect while the facts were read starts another boot: only the newest may install
+    // its facts, its refresher and its probe, or a stale read would undo a confirmed session.
+    if (!this.isConnected || run !== this.bootRun) return
+    this.startupFacts = facts
+    this.startupGeneration += 1
+    this.startupSettled = false
+    this.startup = initialStartup(facts)
+    // Belt and braces: a refresher left from an earlier boot never runs beside this one.
+    this.tokenRefresher?.stop()
     this.tokenRefresher = (this.refresher ?? startRealRefresher)((outcome) =>
       this.onTokenOutcome(outcome),
     )
+    if (facts.token !== 'valid') void this.runProbe()
+  }
+
+  /**
+   * What this device says about its user: the stored token and its state, the known user, and
+   * whether legacy data from signed-out use is here. Never throws: a store that cannot be read
+   * reads as empty, and the worst outcome is a sign-in screen, never a wrongly opened account.
+   */
+  private async readStartupFacts(): Promise<StartupFacts> {
+    const store = this.projectStore ?? localProjectDefaults
+    const readToken =
+      this.gate?.readRefreshToken ?? (() => pouchRefreshTokenStore(localDatabase()).read())
+    const [token, profile, entries] = await Promise.all([
+      orElse(() => readToken(), undefined),
+      orElse(() => store.cache().readProfile(), undefined),
+      orElse(() => store.cache().readLocalProjects(), []),
+    ])
+    const now = this.gate?.now ?? (() => Math.floor(Date.now() / 1000))
+    // Local-only projects nobody's account put here were made signed out. The old catalogue
+    // counts by what a person put in it: since C-R7 a fresh device adopts it empty, keyed and
+    // with a `project` document, and that is the application's doing, nobody's data.
+    const legacyData =
+      entries.some(
+        (entry) =>
+          entry.account === undefined &&
+          isLocalOnlyDatabase(entry.dbName) &&
+          entry.dbName !== 'project_local',
+      ) || (await orElse(() => holdsSomethingMade(store.database('project_local')), false))
+    return {
+      token: tokenStateOf(token, now()),
+      user: knownUserOf({
+        token,
+        ...(profile === undefined ? {} : { profile }),
+        indexAccounts: entries.flatMap((entry) =>
+          entry.account === undefined ? [] : [entry.account],
+        ),
+      }),
+      legacyData,
+    }
+  }
+
+  /** Whether the gate is waiting for the API to answer: offline, or told it is busy. */
+  private awaitsApi(): boolean {
+    const startup = this.startup
+    if (startup === undefined || this.session === 'signed-in') return false
+    return (
+      startup.kind === 'sign-in-once' ||
+      (startup.kind === 'sign-in' && startup.busy) ||
+      (startup.kind === 'open' && startup.pending)
+    )
+  }
+
+  /** The one probe in flight; a retry while it runs joins it. */
+  private probing: Promise<Startup | undefined> | undefined
+  /** The generation {@link probing} answers. */
+  private probingGeneration = 0
+
+  /**
+   * Asks `GET /auth/methods` and acts on the answer. Single-flight. The methods it hears are kept
+   * for the chooser, which then offers exactly what this deployment serves.
+   *
+   * @returns what startup shows now, or `undefined` when the answer was not used
+   */
+  private runProbe(): Promise<Startup | undefined> {
+    const asked = this.startupGeneration
+    // Joins a probe in flight only if it answers the same question: one from before a sign-out
+    // will be dropped, and joining it would leave the new question unanswered.
+    if (this.probing !== undefined && this.probingGeneration === asked) return this.probing
+    const probing = (async () => {
+      try {
+        const probe = await (this.gate?.probe ?? (() => signInProbe()))()
+        // Overtaken: a session that arrived meanwhile (the handoff exchange) has already
+        // decided, even if the server has ended it since; that is the session-ended notice.
+        const facts = this.startupFacts
+        if (!this.isConnected || this.session === 'signed-in' || facts === undefined) return
+        if (asked !== this.startupGeneration) return
+        if (probe.kind === 'reachable') this.signInMethods = probe.methods
+        this.applyStartup(afterProbe(facts, probe))
+        return this.startup
+      } finally {
+        // A newer question's probe may have started meanwhile: that one stays.
+        if (this.probingGeneration === asked) this.probing = undefined
+      }
+    })()
+    this.probing = probing
+    this.probingGeneration = asked
+    return probing
+  }
+
+  /**
+   * Shows `next`, unless that would take the application away from somebody using it.
+   *
+   * The application stays when a view holds unsaved input, or when startup has already settled
+   * and this browser knows its user: the person is in the middle of something, so sign-in is
+   * asked for with a prompt, never by pulling the view away (ADR 0024).
+   */
+  private applyStartup(next: Startup): void {
+    const facts = this.startupFacts
+    const holding =
+      this.startup?.kind === 'open' &&
+      (next.kind === 'sign-in' || next.kind === 'sign-in-once') &&
+      (leaveGuardIn(this)?.holdsInput() === true ||
+        (this.startupSettled && facts !== undefined && knowsSomeone(facts)))
+    this.startup = holding
+      ? { kind: 'open', pending: next.kind === 'sign-in-once', prompt: next.kind === 'sign-in' }
+      : next
+    this.startupSettled = true
+  }
+
+  /** The gate's Try again: asks the API, and says so when nothing has changed. */
+  private onRetryStartup = async (): Promise<void> => {
+    if (this.retryingStartup) return
+    const before = this.startup
+    this.retryingStartup = true
+    this.gateNotice = ''
+    try {
+      const now = await this.runProbe()
+      if (now === undefined || screenOf(now) !== screenOf(before)) return
+      // The status region is on the page already, so this is announced (WCAG 4.1.3).
+      this.gateNotice =
+        now.kind === 'sign-in-once'
+          ? msg('The server still cannot be reached.')
+          : msg('Sign-in is still busy. Please try again in a moment.')
+    } finally {
+      this.retryingStartup = false
+    }
   }
 
   private tokenRefresher: { stop(): void } | undefined
@@ -884,10 +1182,13 @@ export class AppShell extends LitElement implements ViewHost {
    * arrives again before every expiry and a second manager built each time would leak the first.
    */
   private onTokenOutcome(outcome: TokenOutcome): void {
+    this.settleStartup(outcome)
     switch (outcome.kind) {
       case 'refreshed': {
         const wasSignedIn = this.session === 'signed-in'
         this.session = 'signed-in'
+        // Signed in again: an earlier "session ended" has been answered.
+        this.sessionEndedNotice = false
         if (!wasSignedIn) {
           this.startSyncing()
           // Once after sign-in, on the transition only: `refreshed` repeats before every expiry.
@@ -937,10 +1238,34 @@ export class AppShell extends LitElement implements ViewHost {
         // session must offer Sign out — the user who most needs it, on a shared machine, is the
         // one the network has abandoned (#215). Without a token the session stays unknown and
         // the header offers nothing, because offline a Sign in could not succeed either.
-        if (this.session === undefined && outcome.tokenStored === true)
+        // An expired token is withheld from the exchange (`presentableTokenStore`), so the
+        // outcome cannot see it; startup's facts can.
+        if (
+          this.session === undefined &&
+          (outcome.tokenStored === true || this.startupFacts?.token === 'expired')
+        )
           this.session = 'offline-held'
         return
     }
+  }
+
+  /**
+   * What a refresh answer means for startup (ADR 0024). A session opens the application at any
+   * time, whichever screen is up: a Google or GitHub return lands here, as does every sign-in.
+   * Otherwise only the *first* answer for a token valid by `exp` decides anything; later ones
+   * are mid-session, where an `ended` is the notice and never a screen.
+   */
+  private settleStartup(outcome: TokenOutcome): void {
+    if (outcome.kind === 'refreshed') {
+      this.startupGeneration += 1
+      this.startup = { kind: 'open', pending: false, prompt: false }
+      this.startupSettled = true
+      return
+    }
+    if (this.startupSettled || this.startupFacts?.token !== 'valid') return
+    const next = afterRefresh(outcome)
+    if (next === undefined) void this.runProbe()
+    else this.applyStartup(next)
   }
 
   /**
@@ -960,7 +1285,11 @@ export class AppShell extends LitElement implements ViewHost {
    * here, before rendering, so the change and its announcement arrive in one render.
    */
   protected override willUpdate(): void {
-    const status: StatusSnapshot = { online: this.online, sync: this.projects.currentSync() }
+    const status: StatusSnapshot = {
+      online: this.online,
+      sync: this.projects.currentSync(),
+      signInPending: this.signInPending(),
+    }
     const announcement = announcementFor(this.lastStatus, status)
     if (announcement !== undefined) this.announcement = announcement
     this.lastStatus = status
@@ -988,33 +1317,58 @@ export class AppShell extends LitElement implements ViewHost {
    * `show()` never records a trigger to return to, and closing removes it from the page, so its
    * own return never runs either; without this, focus falls to the page.
    *
-   * Back to Upgrade while it is offered; otherwise to the scheme toggle, the header control that
-   * took Upgrade's place in the focus order. A button rather than a landmark, so moving focus
+   * Back to the locked slot that opened it (#388) while it is still on the page; else to Upgrade
+   * while it is offered; otherwise to the scheme toggle, the header control that took Upgrade's
+   * place in the focus order. A button rather than a landmark, so moving focus
    * speaks one label and does not talk over "You left the waitlist." in the live region.
    */
   protected override updated(changed: PropertyValues<this>): void {
+    this.observeFooter()
+    // Startup opening is when the first run may adopt the catalogue or make the account's
+    // default project (`ProjectsHost.startupOpen`): the reads before it made nothing.
+    if (changed.has('startup')) {
+      const was = changed.get('startup') as Startup | undefined
+      if (this.startup?.kind === 'open' && was?.kind !== 'open') void this.projects.refresh(false)
+    }
+    // A gate screen arriving puts focus on its first control (WCAG 2.4.3): the first sign-in
+    // method, or Try again. Only on arrival, so a re-render never steals it back.
+    if (changed.has('startup')) {
+      const was = changed.get('startup') as Startup | undefined
+      const now = this.startup
+      if (now !== undefined && screenOf(now) !== screenOf(was)) {
+        if (now.kind === 'sign-in' && !now.busy && now.unavailable === undefined)
+          void this.focusSignInStep('chooser')
+        else if (now.kind === 'sign-in-once' || (now.kind === 'sign-in' && now.busy))
+          void this.focusWhenReady('[data-gate-retry]')
+        else if (now.kind === 'sign-in') void this.focusWhenReady('[data-gate-heading]')
+      }
+    }
     if (changed.get('upgrading') === true && !this.upgrading) {
-      const target =
-        this.querySelector<HTMLElement>('[data-upgrade]') ??
-        this.querySelector<HTMLElement>('[data-scheme-toggle]')
-      target?.focus()
+      const opener = this.upgradeOpener?.isConnected ? this.upgradeOpener : undefined
+      this.upgradeOpener = undefined
+      void this.focusWhenReady(
+        opener ??
+          this.querySelector<HTMLElement>('[data-upgrade]') ??
+          this.querySelector<HTMLElement>('[data-scheme-toggle]'),
+      )
     }
     // The sign-in dialog's close, same WCAG 2.4.3 duty: back to the account control while there
     // is one — after a successful sign-in it is gone, and the scheme toggle is what remains of
     // the header's focus order.
     if (changed.has('signingIn') && changed.get('signingIn') !== undefined && !this.signingIn) {
-      const target =
-        this.querySelector<HTMLElement>('[data-sign-in]') ??
-        this.querySelector<HTMLElement>('[data-scheme-toggle]')
-      target?.focus()
+      void this.focusWhenReady(
+        this.querySelector('[data-sign-in]') === null ? '[data-scheme-toggle]' : '[data-sign-in]',
+      )
     }
     // A session arriving takes the sign-in control away; if it held focus — it is where the
     // dialog's close put it a moment earlier — focus falls to the page. Re-home it to the
     // scheme toggle, the control that takes its place in the header's order.
     if (changed.has('session') && this.session === 'signed-in') {
       const active = document.activeElement
+      // Ready first: since startup decides before the page renders, the page and the session
+      // can arrive in one render, before the toggle's button inside it exists.
       if (active === null || active === document.body)
-        this.querySelector<HTMLElement>('[data-scheme-toggle]')?.focus()
+        void this.focusWhenReady('[data-scheme-toggle]')
     }
     // Focus moves with each step (#224): the clicked button is removed with its step, and
     // without this focus falls to the document. The dialog's own autofocus covers the first
@@ -1024,6 +1378,19 @@ export class AppShell extends LitElement implements ViewHost {
       if (was !== undefined && was.step !== this.signingIn.step)
         void this.focusSignInStep(this.signingIn.step)
     }
+  }
+
+  /**
+   * Focuses `selector` (or the element itself) once its inner element is ready: a button not yet
+   * upgraded has none.
+   */
+  private async focusWhenReady(selector: string | HTMLElement | null): Promise<void> {
+    const target = (typeof selector === 'string' ? this.querySelector(selector) : selector) as
+      | (HTMLElement & { updateComplete?: Promise<unknown> })
+      | null
+    if (target === null) return
+    await target.updateComplete
+    target.focus()
   }
 
   /** The step's first control, focused once its inner element is ready (`focusWaitlist`'s way). */
@@ -1036,10 +1403,7 @@ export class AppShell extends LitElement implements ViewHost {
         : step === 'email'
           ? '[data-email-input]'
           : '[data-code-input]'
-    const target = this.querySelector<HTMLElement & { updateComplete?: Promise<unknown> }>(selector)
-    if (target === null) return
-    await target.updateComplete
-    target.focus()
+    await this.focusWhenReady(selector)
   }
 
   /** What decides whether Upgrade is offered: the cached plan and request. */
@@ -1048,16 +1412,23 @@ export class AppShell extends LitElement implements ViewHost {
     return { plan: facts?.plan ?? DEFAULT_PLAN, request: facts?.request }
   }
 
-  /** Watches the sticky footer's height; see {@link firstUpdated}. */
+  /** Watches the sticky footer's height; see {@link observeFooter}. */
   private footerObserver: ResizeObserver | undefined
+  /** The footer element being watched: a gate screen replaces the page, and with it the footer. */
+  private observedFooter: Element | null = null
 
   /**
    * Keeps the page's scroll padding equal to the sticky footer's height, so a control that takes
    * focus is scrolled clear of the footer rather than under it (WCAG 2.4.11). Measured, because
-   * the footer's height changes with the language, the font size and the width.
+   * the footer's height changes with the language, the font size and the width. Re-attached
+   * whenever the footer is a new element: startup may show a screen first, and the page later.
    */
-  protected override firstUpdated(): void {
+  private observeFooter(): void {
     const footer = this.querySelector('footer[slot="footer"]')
+    if (footer === this.observedFooter) return
+    this.footerObserver?.disconnect()
+    this.footerObserver = undefined
+    this.observedFooter = footer
     if (footer === null) return
     const root = document.documentElement
     this.footerObserver = new ResizeObserver(() => {
@@ -1072,8 +1443,10 @@ export class AppShell extends LitElement implements ViewHost {
     this.stopResendTicker()
     this.footerObserver?.disconnect()
     this.footerObserver = undefined
+    this.observedFooter = null
     document.documentElement.style.removeProperty('--app-footer-height')
     window.removeEventListener(PROJECT_CHANGED, this.onProjectChanged)
+    window.removeEventListener(PROJECT_DATA_CHANGED, this.onProjectDataChanged)
     window.removeEventListener(BACKFILL_WANTED, this.onBackfillWanted)
     this.stopBackfill()
     // Replication is ended by the projects controller, which is disconnected with the shell.
@@ -1104,6 +1477,15 @@ export class AppShell extends LitElement implements ViewHost {
           window.location.reload()
         }))
     take(waiting)
+  }
+
+  /**
+   * The newer-schema notice's Update (#373): the waiting update if there is one, otherwise a
+   * reload, which fetches the newest deployed shell because it is served network-first.
+   */
+  private readonly onUpdateForSchema = (): void => {
+    if (this.updateReady !== undefined) this.onTakeUpdate()
+    else (this.reloadPage ?? (() => window.location.reload()))()
   }
 
   /** Advances the preference one step around light → dark → system → light. */
@@ -1142,6 +1524,7 @@ export class AppShell extends LitElement implements ViewHost {
       .input=${this.projects.input()}
       .sync=${this.projects.sync}
       .refresh=${this.refreshFromPage}
+      .upgrade=${this.onUpgradeFromPage}
     ></projects-view>`
   }
 
@@ -1184,8 +1567,9 @@ export class AppShell extends LitElement implements ViewHost {
     await resolvePlanMatrix(
       this.plans ?? plansClient(),
       (this.projectStore ?? localProjectDefaults).cache(),
-      (matrix) => {
+      (matrix, limits) => {
         this.planMatrix = matrix
+        this.planLimits = limits
         onMatrix(matrix)
       },
     )
@@ -1230,6 +1614,11 @@ export class AppShell extends LitElement implements ViewHost {
       },
     )
     this.projects.start()
+  }
+
+  /** Whether startup has opened the application; see `ProjectsHost.startupOpen`. */
+  get startupOpen(): boolean {
+    return this.startup?.kind === 'open'
   }
 
   /** The projects: their facts, the open project, and replication. */
@@ -1624,6 +2013,9 @@ export class AppShell extends LitElement implements ViewHost {
     this.tokenRefresher = undefined
 
     try {
+      // A default project being made (#389) is waited for, so it exists before what this
+      // account put here is removed, and goes with it if asked.
+      await this.projects.defaultProjectSettled()
       await (this.signOutOf ?? endSession)(this.removeLocalProjects)
       this.session = 'signed-out'
     } finally {
@@ -1637,9 +2029,40 @@ export class AppShell extends LitElement implements ViewHost {
    * it is held is skipped). The account's copies are gone from this browser, so the open project
    * falls back to the first local one (or a freshly adopted catalogue); leaving the views on a
    * destroyed copy would show an empty list that looks exactly like having lost everything.
+   *
+   * Then to the landing page. The page signing out started on (the account, a synced project's
+   * devices) is about what the account had, and that is gone. Through the address, not
+   * `follow`, so it is an ordinary navigation: the leave guard still asks if a view holds input.
    */
   private async afterSignOut(): Promise<void> {
+    // Taken before the refresh: a navigation the person makes while it runs (a link, Back)
+    // is theirs to keep, so the redirect applies only to the page sign-out finished on.
+    const signedOutOn = window.location.hash
     await this.projects.refresh(false)
+    const stayed = samePage(window.location.hash, signedOutOn)
+    if (stayed && !samePage(signedOutOn, '#/')) window.location.hash = '#/'
+    // Decided again from what is left (ADR 0024): a browser that still knows its user (its
+    // local-only projects stayed) keeps the application with a sign-in prompt; one that does
+    // not shows the sign-in screen.
+    this.startupFacts = await this.readStartupFacts()
+    this.startupGeneration += 1
+    await this.runProbe()
+  }
+
+  /** Whether the status bar says "Sign-in pending": a known user, out of session, out of reach. */
+  private signInPending(): boolean {
+    return this.startup?.kind === 'open' && this.startup.pending && this.session !== 'signed-in'
+  }
+
+  /**
+   * The address the header and drawer name: the cached profile's; out of session, else the
+   * stored token's (ADR 0024). A signed-in session is named by its profile alone: the token
+   * read at startup may be someone else's, who signed in here before.
+   */
+  private knownEmail(): string | undefined {
+    const profile = this.projects.facts?.email
+    if (this.session === 'signed-in') return profile
+    return profile ?? this.startupFacts?.user?.email
   }
 
   /**
@@ -1668,6 +2091,24 @@ export class AppShell extends LitElement implements ViewHost {
     if (this.planMatrixLoad === undefined) this.planMatrixLoad = this.loadPlanMatrix()
   }
 
+  /**
+   * A locked slot's "Upgrade to unlock" (#388): the header Upgrade's path, whichever it is now —
+   * the account page, where Subscribe starts Checkout, when a plan above is for sale; the
+   * waitlist dialog otherwise. The slot is remembered so the dialog's close gives focus back to
+   * it rather than to the header (WCAG 2.4.3).
+   */
+  private onUpgradeFromPage = (opener: HTMLElement): void => {
+    if (this.subscribes()) {
+      window.location.hash = '#/account'
+      return
+    }
+    this.upgradeOpener = opener
+    this.onUpgrade()
+  }
+
+  /** The control outside the header that opened the upgrade dialog, if one did. */
+  private upgradeOpener: HTMLElement | undefined
+
   /** The one matrix load in flight; see {@link onUpgrade}. */
   private planMatrixLoad: Promise<void> | undefined
 
@@ -1683,10 +2124,14 @@ export class AppShell extends LitElement implements ViewHost {
       await resolvePlanMatrix(
         this.plans ?? plansClient(),
         (this.projectStore ?? localProjectDefaults).cache(),
-        (matrix) => {
+        (matrix, limits) => {
           this.planMatrix = matrix
+          this.planLimits = limits
         },
       )
+    } catch {
+      // Only opening the store can still throw here (IndexedDB unusable): `resolvePlanMatrix`
+      // absorbs its own failures. Nobody awaits this load, so the page keeps what it shows.
     } finally {
       this.planMatrixLoad = undefined
     }
@@ -1811,6 +2256,20 @@ export class AppShell extends LitElement implements ViewHost {
   }
 
   override render() {
+    if (this.startup === undefined) return html``
+    const screen = renderStartupScreen(this.startup, {
+      brandMark,
+      step: this.signingIn ?? this.chooserStep(),
+      notice:
+        this.startup.kind === 'sign-in' && !this.startup.busy ? this.signInNotice : this.gateNotice,
+      online: this.online,
+      actions: this.signInActions,
+      onRetry: this.onRetryStartup,
+      retrying: this.retryingStartup,
+      siteLinks: this.renderSiteLinks(),
+    })
+    if (screen !== undefined) return screen
+
     const match = matchRoute(this.hash, this.routes ?? ROUTES)
 
     return html`
@@ -1868,7 +2327,7 @@ export class AppShell extends LitElement implements ViewHost {
                 label=${this.schemeToggleLabel()}
               ></wa-icon>
             </wa-button>
-            ${renderAccount(this.session, this.projects.facts?.email, this.online, this.onSignIn)}
+            ${renderAccount(this.session, this.knownEmail(), this.online, this.onSignIn)}
             ${
               // Beside the upgrade dialog's render: presence in the template is the state. Gone
               // once the session is in, whichever path answered it.
@@ -1904,9 +2363,10 @@ export class AppShell extends LitElement implements ViewHost {
           ${
             // The header has no room for the account at phone width, so the drawer carries it,
             // beside the sign-out it belongs with.
-            this.session === 'signed-in' && this.projects.facts?.email !== undefined
+            (this.session === 'signed-in' || this.session === 'offline-held') &&
+            this.knownEmail() !== undefined
               ? html`<span data-nav-email class="wa-mobile-only app-nav-email">
-                  ${this.projects.facts.email}
+                  ${this.knownEmail()}
                 </span>`
               : ''
           }
@@ -1941,16 +2401,61 @@ export class AppShell extends LitElement implements ViewHost {
                   </wa-callout>
                 `
           }
+          ${projectNeedsUpdate() ? renderNewerSchemaNotice(this.onUpdateForSchema) : ''}
           ${
             this.sessionEndedNotice
               ? html`<wa-callout variant="warning" data-session-ended>
                   <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
                   <div class="wa-split wa-gap-m">
                     <span>${msg('Your session has ended. Please sign in again.')}</span>
-                    <wa-button size="s" appearance="plain" @click=${this.onDismissSessionEnded}>
-                      ${msg('Dismiss')}
+                    <div class="wa-cluster wa-gap-xs">
+                      ${
+                        this.online
+                          ? html`<wa-button data-session-ended-sign-in size="s" variant="brand" @click=${this.onSignIn}>
+                              ${msg('Sign in')}
+                            </wa-button>`
+                          : ''
+                      }
+                      <wa-button
+                        data-dismiss-session-ended
+                        size="s"
+                        appearance="plain"
+                        @click=${this.onDismissSessionEnded}
+                      >
+                        ${msg('Dismiss')}
+                      </wa-button>
+                    </div>
+                  </div>
+                </wa-callout>`
+              : ''
+          }
+          ${
+            // Startup's non-blocking prompt (ADR 0024): legacy data, a busy sign-in service, or
+            // a refusal that arrived while the person was in the middle of something. Never a
+            // navigation; the view below stays exactly as it was.
+            this.startup.kind === 'open' &&
+            this.startup.prompt &&
+            !this.sessionEndedNotice &&
+            this.session !== 'signed-in'
+              ? html`<wa-callout variant="brand" data-sign-in-prompt>
+                  <wa-icon slot="icon" name="user"></wa-icon>
+                  <div class="wa-split wa-gap-m">
+                    <span>${msg('Sign in to keep your projects with your account.')}</span>
+                    <wa-button data-prompt-sign-in size="s" variant="brand" @click=${this.onSignIn}>
+                      ${msg('Sign in')}
                     </wa-button>
                   </div>
+                </wa-callout>`
+              : ''
+          }
+          ${
+            // The API refuses sign-in for a reason a retry cannot fix: said once, never blocking.
+            this.startup.kind === 'open' &&
+            this.startup.unavailable !== undefined &&
+            this.session !== 'signed-in'
+              ? html`<wa-callout variant="warning" data-sign-in-unavailable>
+                  <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                  ${unavailableText(this.startup.unavailable)}
                 </wa-callout>`
               : ''
           }
@@ -1967,6 +2472,7 @@ export class AppShell extends LitElement implements ViewHost {
         <footer slot="footer" class="wa-split wa-gap-s app-footer">
           <div class="wa-cluster wa-gap-xs" data-status-bar>
             ${renderNetworkStatus(this.online)}
+            ${renderSignInPending(this.signInPending())}
             ${renderSyncStatus(this.projects.currentSync())}
             <!-- The one live region: the tags change silently, and only what is worth
                  interrupting for is written here. Always present, so it is registered before

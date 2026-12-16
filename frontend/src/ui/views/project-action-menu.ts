@@ -8,7 +8,9 @@
  * **What is confirmed, and how.** Promoting and downloading put data in a second place and lose
  * nothing, so they run at once; so does putting a removed project back on the server, which undoes
  * a removal and loses nothing either; and so do the owner's two read-only-grace choices (#284),
- * which only move a writable slot from one project to another. Every removal asks first, saying
+ * which only move a writable slot from one project to another. Keeping a project on this device
+ * (#398) asks first, though it removes nothing: the copy stops syncing, and the confirmation says
+ * what becomes of the server project. Every removal asks first, saying
  * what is lost and what is kept; deleting a project from this device — the one act that may destroy data that is nowhere
  * else — is confirmed by typing its name.
  *
@@ -29,6 +31,8 @@ import { actionText, type MenuAction, menuReasonText } from './projects-text.js'
 /** The menu's actions, in the order offered. */
 const MENU_ACTIONS: readonly MenuAction[] = [
   'promote',
+  // A Free owner's way to keep a server project's codes (#398): first, as the one that matters.
+  'keep',
   'download',
   'restore',
   // The owner's swap during the read-only grace (#284): safe, reversible, so above the removals.
@@ -48,6 +52,14 @@ export type ConfirmedAction = Exclude<
 
 /** Whether an action asks before it runs. */
 export function needsConfirmation(action: MenuAction): action is ConfirmedAction {
+  return isRemoval(action) || action === 'keep'
+}
+
+/**
+ * Whether an action removes something: shown in the danger colour, below a divider. Keeping a
+ * project on this device (#398) asks first too, since the copy stops syncing, but removes nothing.
+ */
+function isRemoval(action: MenuAction): boolean {
   return action === 'removeLocal' || action === 'deleteLocal' || action === 'removeServer'
 }
 
@@ -73,7 +85,9 @@ export function nameConfirmed(row: Row, typed: string): boolean {
  * no action applies.
  *
  * @param hidden actions the layout leaves out even when they apply: the free plan's card offers
- *   no sync controls, since its upgrade hint already says what syncing takes (ruling C-R14)
+ *   no sync controls, since its upgrade hint already says what syncing takes (ruling C-R14).
+ *   Download is not one of them there (#398): on Free it makes a read-only copy, a way to keep
+ *   the codes rather than to sync
  */
 export function renderActionsMenu(
   row: Row,
@@ -99,11 +113,10 @@ export function renderActionsMenu(
       </wa-button>
       ${offered.map((action, index) => {
         const { allowed, reason } = row.actions[action]
-        const destructive = needsConfirmation(action)
+        const destructive = isRemoval(action)
         // A divider where the safe actions end and the removals begin, so a removal is never
         // the item next to the one the reader meant.
-        const divider =
-          destructive && index > 0 && !needsConfirmation(offered[index - 1] as MenuAction)
+        const divider = destructive && index > 0 && !isRemoval(offered[index - 1] as MenuAction)
         return html`
           ${divider ? html`<wa-divider></wa-divider>` : nothing}
           <wa-dropdown-item
@@ -163,6 +176,25 @@ function wording({ action, row }: Confirmation): {
   confirm: string
 } {
   switch (action) {
+    case 'keep':
+      return {
+        title: msg(str`Keep “${row.name}” on this device?`),
+        body: html`
+          <p>${msg('A copy becomes your project on this device: editable, offline too. It no longer synchronizes.')}</p>
+          <p data-server-stays>
+            ${msg('The project on the server stays as it is: read-only, readable by its members until it is archived, and deleted later.')}
+          </p>
+          ${
+            row.actions.keep.warn === 'over-limit'
+              ? html`<wa-callout variant="neutral" data-warn="over-limit">
+                  <wa-icon slot="icon" name="circle-info"></wa-icon>
+                  ${msg('Your plan’s projects on this device are already in use. Keeping this one as well is allowed: everything stays usable, but no new project can be created.')}
+                </wa-callout>`
+              : nothing
+          }
+        `,
+        confirm: actionText(action),
+      }
     case 'removeLocal':
       return {
         title: msg('Remove the local copy?'),
@@ -274,7 +306,7 @@ export function renderConfirmDialog(
       <wa-button
         slot="footer"
         data-confirm
-        variant="danger"
+        variant=${confirmation !== undefined && !isRemoval(confirmation.action) ? 'brand' : 'danger'}
         ?disabled=${!ready}
         @click=${options.onConfirm}
       >

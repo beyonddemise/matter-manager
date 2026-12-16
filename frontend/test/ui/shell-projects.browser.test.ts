@@ -16,10 +16,10 @@ import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, fixtureCleanup, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
-import type { CachedProfile, LocalProjectEntry } from '../../src/data/index.js'
+import type { CachedProfile, LocalCache, LocalProjectEntry } from '../../src/data/index.js'
 import { PROJECT_DOCUMENT_ID } from '../../src/domain/documents/project.js'
 import type { Plan } from '../../src/domain/plan.js'
-import type { AppShell } from '../../src/ui/app-shell.js'
+import type { AppShell, StartupGate } from '../../src/ui/app-shell.js'
 import '../../src/ui/app-shell.js'
 import {
   CURRENT_PROJECT_KEY,
@@ -34,13 +34,21 @@ import {
 import { SOURCE_LOCALE } from '../../src/ui/i18n/locale.js'
 import { activateLocale } from '../../src/ui/i18n/localization.js'
 import type { LocalProjectDependencies } from '../../src/ui/local-projects.js'
-import type { PlanMatrix, PlansApi } from '../../src/ui/plans.js'
+import {
+  matrixOf,
+  type PlanMatrix,
+  type PlansApi,
+  type PublishedPlans,
+} from '../../src/ui/plans.js'
+import { CreatedLocallyError } from '../../src/ui/project-actions.js'
 import { beginProjectAction, projectActionRunning } from '../../src/ui/project-busy.js'
-import type { Project } from '../../src/ui/projects.js'
+import type { NewProject, Project } from '../../src/ui/projects.js'
+import { type ProjectsInput, projectsModel } from '../../src/ui/projects-model.js'
 import type { SyncableProject } from '../../src/ui/sync/manager.js'
 import '../../src/ui/styles/app.css'
 import type { BillingApi } from '../../src/ui/billing.js'
 import type { Profile } from '../../src/ui/profile.js'
+import type { Probe } from '../../src/ui/startup.js'
 import type { ProjectsView } from '../../src/ui/views/projects.js'
 import type { WaitlistApi, WaitlistOutcome } from '../../src/ui/waitlist.js'
 import {
@@ -54,6 +62,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { gate, openGate } from './support/startup-gate.js'
 
 /**
  * Phase C, task 8: the shell lands on the projects page and hands it everything it needs, and
@@ -85,7 +94,7 @@ const project = (over: Partial<Project> = {}): Project => ({
 const profile = (over: Partial<CachedProfile> = {}): CachedProfile => ({
   sub: 'google|1',
   email: 'ada@example.org',
-  plan: 'member',
+  plan: 'home',
   projectLimit: 5,
   fetchedAt: '2026-10-03T08:00:00.000Z',
   ...over,
@@ -211,7 +220,39 @@ interface Options {
   readonly billing?: BillingApi
   /** Where the shell sends the browser for Stripe; a stub, so a test never navigates. */
   readonly redirect?: (url: string) => void
+  /**
+   * Where the default project (#389) is remembered. By default one that says every account
+   * already had it, so a test about something else never finds a project it did not make; the
+   * first-run tests pass {@link memoryStorage}.
+   */
+  readonly defaultProjectStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
+  /** The startup gate; one that opens at once (`openGate`) by default. */
+  readonly gate?: StartupGate
+  /** The default project's synchronized creation; one that records and resolves by default. */
+  readonly createSynced?: (
+    input: ProjectsInput,
+    request: NewProject,
+    refresh: () => Promise<void>,
+  ) => Promise<void>
 }
+
+/** A `localStorage` stand-in that starts empty and remembers what it is told. */
+function memoryStorage(): () => Pick<Storage, 'getItem' | 'setItem'> {
+  const items = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      items.set(key, value)
+    },
+  }
+  return () => storage
+}
+
+/** A store in which every account the tests use has had its default project already. */
+const DEFAULT_ALREADY_GIVEN = (): Pick<Storage, 'getItem' | 'setItem'> => ({
+  getItem: () => JSON.stringify(['google|1']),
+  setItem: () => {},
+})
 
 /** A billing API that knows nothing: the answer the real one gives without a token. */
 const NO_BILLING: BillingApi = {
@@ -263,8 +304,10 @@ async function mount(options: Options = {}) {
       .redirect=${options.redirect ?? (() => {})}
       .checkoutRereads=${[0, 0, 0]}
       .backfill=${backfill}
-      .projectStore=${store}
+      .gate=${options.gate ?? openGate()} .projectStore=${store}
       .signOutPushTimeoutMs=${options.signOutPushTimeoutMs}
+      .defaultProjectStorage=${options.defaultProjectStorage ?? DEFAULT_ALREADY_GIVEN}
+      .createSynced=${options.createSynced ?? (async () => {})}
     ></app-shell>
   `)) as AppShell
   await element.updateComplete
@@ -454,7 +497,7 @@ describe('a project the server refuses', () => {
           report = onState
           return sync.manager
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
@@ -496,7 +539,7 @@ describe('a project the server refuses', () => {
             },
           }
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
@@ -550,17 +593,17 @@ describe('a project the server refuses', () => {
 })
 
 describe('the first run', () => {
-  it('adopts the catalogue on this device, so there is a project to name', async () => {
-    // Ruling C-R7.
+  it('adopts the catalogue on a signed-out device as My SmartHome (#389)', async () => {
+    // Ruling C-R7: a device that never knew a project has one to open.
     const { element, store } = await mount({ session: 'signed-out' })
 
-    await waitUntil(() => element.querySelector('[data-name-project]') !== null, 'nothing to name')
+    await inputSettles(element, (i) => i.local.length === 1, 'nothing adopted')
     expect(await store.cache().readLocalProjects()).toMatchObject([
-      { dbName: 'project_local', name: '' },
+      { dbName: 'project_local', name: 'My SmartHome' },
     ])
   })
 
-  it('is not a member removing their last local copy', async () => {
+  it('is not a Home account removing its last local copy', async () => {
     // Ruling C-R7, refined: their projects are on the server, and an empty project nobody
     // made would count against their plan.
     const store = isolatedProjectStore()
@@ -579,7 +622,476 @@ describe('the first run', () => {
     await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
 
     expect(await store.cache().readLocalProjects()).toEqual([])
-    expect(element.querySelector('[data-name-project]')).toBeNull()
+  })
+})
+
+describe('creating before the profile is heard', () => {
+  it('offers no Create until the plan is known, so a Home project is never made local', async () => {
+    // A fresh sign-in forgets the cached profile; until GET /profile answers, the plan reads as
+    // the default, Free, and Create would make a local-only project for a Home account.
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    let answer: () => Promise<void> = async () => {}
+    const { element } = await mount({
+      store,
+      list: async () => [],
+      // As `resolveProfileLocale` does, once GET /profile answers: the cache, then the word.
+      followLocale: async (_onLocale: unknown, onProfile?: () => void) => {
+        answer = async () => {
+          await store.cache().writeProfile(profile({ plan: 'home', projectLimit: 3 }))
+          onProfile?.()
+        }
+      },
+    })
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    const view = projectsView(element) as ProjectsView
+
+    expect(projectsModel(view.input).canCreate).toEqual({
+      allowed: false,
+      reason: 'account-pending',
+    })
+
+    await answer()
+    await inputSettles(element, (i) => i.plan === 'home', 'the plan never arrived')
+    expect(projectsModel(view.input).canCreate).toEqual({ allowed: true })
+    expect(projectsModel(view.input).createTarget).toBe('synced')
+  })
+})
+
+describe('the first run, while startup decides (ADR 0024)', () => {
+  it('adopts no empty catalogue when the sign-in check fails: it may be signed in', async () => {
+    // Found by review. A failed check is unknown, not signed out: adopting the empty catalogue
+    // would make a project for a signed-in Pro account before its server list is known.
+    const store = {
+      ...isolatedProjectStore(),
+      signedIn: async () => {
+        throw new Error('the token store could not be read')
+      },
+    }
+    const { element } = await mount({ store })
+    await inputSettles(element, () => true, 'never read')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('adopts nothing until startup opens: the browser may be about to sign in', async () => {
+    // No token yet, the methods probe unanswered: startup is deciding. A Google return's token
+    // may land any moment, and an empty catalogue adopted now would be a project its account
+    // never asked for — on Pro, one it has no use for.
+    let answer: (probe: Probe) => void = () => {}
+    const deciding: StartupGate = {
+      readRefreshToken: async () => undefined,
+      probe: () =>
+        new Promise<Probe>((resolve) => {
+          answer = resolve
+        }),
+      now: () => 1_800_000_000,
+    }
+    const { store } = await mount({ session: 'unanswered', gate: deciding })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await store.cache().readLocalProjects()).toEqual([])
+
+    // A deployment without sign-in: startup opens, and the first run adopts as it always did.
+    answer({ kind: 'no-sign-in' })
+    await waitUntil(
+      async () => (await store.cache().readLocalProjects()).length === 1,
+      'never adopted once open',
+    )
+    expect(await store.cache().readLocalProjects()).toMatchObject([{ name: 'My SmartHome' }])
+  })
+})
+
+describe('the default project, My SmartHome (#389)', () => {
+  /** A shell for an account with no project anywhere, remembering into a fresh store. */
+  async function firstRun(over: Options = {}) {
+    const storage = memoryStorage()
+    const createSynced = vi.fn(async (_input: ProjectsInput, _request: NewProject) => {})
+    const mounted = await mount({
+      // A stored session: signed in, the empty catalogue is left for the default to replace.
+      store: { ...isolatedProjectStore(), signedIn: async () => true },
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      defaultProjectStorage: storage,
+      createSynced,
+      ...over,
+    })
+    return { ...mounted, storage, createSynced }
+  }
+
+  it('makes a new Free account a local My SmartHome, once the server says it has none', async () => {
+    const { element, store, storage, createSynced } = await firstRun()
+
+    await inputSettles(element, (i) => i.local.length === 1, 'no default project')
+    expect(await store.cache().readLocalProjects()).toMatchObject([
+      { name: 'My SmartHome', account: 'google|1' },
+    ])
+    // The catalogue itself, the database this browser already has open: a device recorded
+    // before the list arrived is in My SmartHome, and nothing is switched under an open form.
+    expect((await store.cache().readLocalProjects())[0]?.dbName).toBe('project_local')
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(storage().getItem('mm-default-project')).toBe(JSON.stringify(['google|1']))
+  })
+
+  it('makes a Home account a synchronized one, through the page’s own creation', async () => {
+    const { element, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+    })
+
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never created')
+    expect(createSynced.mock.calls[0]?.[1]).toEqual({ name: 'My SmartHome' })
+    const [input] = createSynced.mock.calls[0] ?? []
+    expect(input?.plan).toBe('home')
+    // And only once, however often the page is read again meanwhile.
+    await projectsView(element)?.refresh?.()
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no Create while the default is being made, so a click cannot make a second', async () => {
+    // Found by review. The registry a creation holds refuses nothing: a manual Create beside
+    // the default in flight would index too, and the browser would keep two projects.
+    let release: () => void = () => {}
+    const createSynced = vi.fn(
+      (_input: ProjectsInput, _request: NewProject) =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        }),
+    )
+    const { element } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never started the default')
+    const view = projectsView(element) as ProjectsView
+
+    await waitUntil(
+      () => projectsModel(view.input).canCreate.allowed === false,
+      'Create stayed offered while the default was being made',
+    )
+    expect(projectsModel(view.input).canCreate).toEqual({
+      allowed: false,
+      reason: 'account-pending',
+    })
+
+    release()
+    await waitUntil(() => projectsModel(view.input).canCreate.allowed, 'Create never came back')
+  })
+
+  it('makes one for this account beside another account’s project on the same browser', async () => {
+    // Found by review. Another account's entry is hidden from this one, so the default is
+    // due; the catalogue is not adopted beside a known project, and a new one must be made
+    // rather than the default recorded as given with nothing to show for it.
+    const theirs: LocalProjectEntry = {
+      dbName: 'project_local_theirs',
+      name: 'Their flat',
+      account: 'google|2',
+      createdAt: '2026-12-01T08:00:00.000Z',
+    }
+    const { element, store, storage } = await firstRun({ local: [theirs] })
+
+    await inputSettles(element, (i) => i.local.length === 1, 'no default project')
+    const mine = (await store.cache().readLocalProjects()).filter((e) => e.account === 'google|1')
+    expect(mine).toMatchObject([{ name: 'My SmartHome' }])
+    expect(await store.cache().readLocalProjects()).toContainEqual(theirs)
+    expect(storage().getItem('mm-default-project')).toBe(JSON.stringify(['google|1']))
+  })
+
+  it('remembers a Home default kept local by an offline promotion as given', async () => {
+    const createSynced = vi.fn(async () => {
+      throw new CreatedLocallyError(entry({ name: 'My SmartHome' }), new Error('offline'))
+    })
+    const { storage } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+
+    await waitUntil(
+      () => storage().getItem('mm-default-project') !== null,
+      'the local default was not remembered',
+    )
+    expect(createSynced).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a Home default synchronized: its refresh asks the server, so it is no orphan', async () => {
+    // The promotion's own refresh, as the page's Create gets it. Read against the list from
+    // before the creation, the new server copy would match nothing in it and be detached.
+    let listed: readonly Project[] = []
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    const created = entry({
+      dbName: 'project_new',
+      name: 'My SmartHome',
+      projectId: 'new',
+      role: 'owner',
+    })
+    const { element } = await firstRun({
+      store,
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      list: async () => listed,
+      createSynced: async (_input, _request, refresh) => {
+        // What a promotion leaves, held busy as the real action is: the server-named copy
+        // indexed, the server listing it, and the action's refresh before it lets go.
+        const end = beginProjectAction()
+        try {
+          await store.cache().addLocalProject({ ...created, account: 'google|1' })
+          listed = [project({ projectId: 'new', dbName: 'project_new', name: 'My SmartHome' })]
+          await refresh()
+        } finally {
+          end()
+        }
+      },
+    })
+
+    await inputSettles(element, (i) => i.server?.length === 1, 'the new project was never listed')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toMatchObject([
+      { dbName: 'project_new', projectId: 'new' },
+    ])
+  })
+
+  it('lets a sign-out end the session only once the default being made exists', async () => {
+    // Otherwise its index entry could land after a sign-out removed this account's projects,
+    // and outlive the choice to remove them.
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const createSynced = vi.fn(() => gate)
+    const { element, signOutOf } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      createSynced,
+    })
+    await waitUntil(() => createSynced.mock.calls.length === 1, 'never started')
+
+    await waitUntil(() => element.querySelector('nav [data-sign-out]') !== null, 'not in the menu')
+    ;(element.querySelector('nav [data-sign-out]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-confirm-sign-out]') !== null, 'no dialog')
+    ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(signOutOf).not.toHaveBeenCalled()
+
+    release()
+    await waitUntil(
+      () => (signOutOf as ReturnType<typeof vi.fn>).mock.calls.length > 0,
+      'never signed out',
+    )
+  })
+
+  it('makes none while the local index cannot be read: it may hold their project', async () => {
+    const base = isolatedProjectStore()
+    const cache = base.cache()
+    const store = {
+      ...base,
+      signedIn: async () => true,
+      cache: () => ({
+        ...cache,
+        readLocalProjects: async (): Promise<LocalProjectEntry[]> => {
+          throw new Error('storage refused the read')
+        },
+      }),
+    }
+    const { element, storage } = await firstRun({ store })
+
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(storage().getItem('mm-default-project')).toBeNull()
+    expect(await cache.readLocalProjects()).toEqual([])
+  })
+
+  it('makes none while a project is being created by hand: it would be a second one', async () => {
+    // A creation holds the busy registry until its entry is indexed (createLocalProject). A
+    // fresh read landing in that gap sees no project, and must not take that for "none".
+    const end = beginProjectAction()
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    let ended = false
+    try {
+      const { element, storage } = await firstRun({ store })
+      await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+      await projectsView(element)?.refresh?.()
+      expect(storage().getItem('mm-default-project')).toBeNull()
+
+      // The creation by hand lands, and lets go: the idle refresh finds that project.
+      await store.cache().addLocalProject(entry({ name: 'Mine', account: 'google|1' }))
+      end()
+      ended = true
+      await inputSettles(element, (i) => i.local.length === 1, 'the project never showed')
+      await projectsView(element)?.refresh?.()
+      expect((await store.cache().readLocalProjects()).map((e) => e.name)).toEqual(['Mine'])
+    } finally {
+      if (!ended) end()
+    }
+  })
+
+  it('does not retry a failed default on its own, only on the next list from the server', async () => {
+    // A creation ends like any action, and the idle refresh after it reads again: a failure
+    // that retried there would retry for ever, each attempt scheduling the next.
+    let attempts = 0
+    const store = {
+      ...isolatedProjectStore(),
+      signedIn: async () => true,
+      projectKeys: async (): Promise<never> => {
+        attempts += 1
+        throw new Error('the keys could not be written')
+      },
+    }
+    const { element, storage } = await firstRun({ store })
+    await waitUntil(() => attempts === 1, 'never tried')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(attempts).toBe(1)
+    expect(storage().getItem('mm-default-project')).toBeNull()
+
+    // The page's refresh asks the server again: a new verdict, so one more attempt.
+    await projectsView(element)?.refresh?.()
+    await waitUntil(() => attempts === 2, 'never tried again')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(attempts).toBe(2)
+  })
+
+  it('makes none while the browser waits at the sign-in screen (ADR 0024)', async () => {
+    // No session and a reachable API: startup decides on the sign-in screen. Nothing is the
+    // account's yet, so nothing is made for it, whatever the stored facts say.
+    const { element, store, storage } = await firstRun({
+      session: 'signed-out',
+      gate: gate({
+        kind: 'reachable',
+        methods: { google: true, github: false, email: true, passkeys: false },
+      }),
+    })
+
+    await waitUntil(
+      () => element.querySelector('[data-gate-heading]') !== null,
+      'no sign-in screen',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await store.cache().readLocalProjects()).toEqual([])
+    expect(storage().getItem('mm-default-project')).toBeNull()
+  })
+
+  it('gives a Home account with a project on another device no second one', async () => {
+    const { element, store, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
+      list: async () => [project()],
+    })
+
+    await inputSettles(element, (i) => i.server?.length === 1, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('gives Pro nothing: it starts empty, with Add project', async () => {
+    const { element, store, createSynced } = await firstRun({
+      cachedProfile: profile({ plan: 'pro', projectLimit: -1 }),
+    })
+
+    await inputSettles(element, (i) => i.plan === 'pro' && i.server !== undefined, 'no list')
+    await projectsView(element)?.refresh?.()
+    expect(createSynced).not.toHaveBeenCalled()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('does not make it again once this browser gave it, even after it was deleted', async () => {
+    const storage = memoryStorage()
+    storage().setItem('mm-default-project', JSON.stringify(['google|1']))
+    const { element, store } = await firstRun({ defaultProjectStorage: storage })
+
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+
+  it('waits for a fresh list: offline, nothing is made from what the browser does not know', async () => {
+    const { element, store } = await firstRun({ network: fakeNetwork(false) })
+
+    await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
+    await projectsView(element)?.refresh?.()
+    expect(await store.cache().readLocalProjects()).toEqual([])
+  })
+})
+
+describe('the locked slots, from the limits GET /plans serves (#388, backend #101)', () => {
+  const PUBLISHED: PublishedPlans = {
+    free: { Projects: 1 },
+    home: { Projects: 3 },
+    pro: { Projects: 'Unlimited*' },
+    limits: {
+      free: { projects: 1, members: 0 },
+      home: { projects: 3, members: 5 },
+      pro: { projects: null, members: null },
+    },
+  }
+  const locked = (element: Element) => element.querySelectorAll('[data-slot-locked]').length
+  // One project of Free's one, so the page is the slot list and no slot is left empty.
+  const local = [entry()]
+
+  it('shows Free what Home adds, without the dialog ever opening', async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: { read: async () => PUBLISHED },
+    })
+
+    await inputSettles(element, (i) => i.planLimits?.home === 3, 'the limits never arrived')
+    expect(projectsView(element)?.input.planLimits).toEqual({ free: 1, home: 3, pro: -1 })
+    // Home's three, less the one project Free already holds.
+    await waitUntil(() => locked(element) === 2, 'no locked slots')
+  })
+
+  it('shows one locked slot when Home is unlimited (null): there is no count to draw', async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: {
+        read: async () => ({
+          ...matrixOf(PUBLISHED),
+          limits: { free: { projects: 1, members: 0 }, home: { projects: null, members: null } },
+        }),
+      },
+    })
+
+    await inputSettles(element, (i) => i.planLimits?.home === -1, 'the limits never arrived')
+    await waitUntil(() => locked(element) === 1, 'not one locked slot')
+  })
+
+  it("shows none when the server cannot state Home's limit (projects absent)", async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: {
+        read: async () => ({
+          ...matrixOf(PUBLISHED),
+          limits: { free: { projects: 1, members: 0 }, home: { members: 5 } },
+        }),
+      },
+    })
+
+    await inputSettles(element, (i) => i.planLimits?.free === 1, 'the limits never arrived')
+    await waitUntil(() => element.querySelector('[data-row]') !== null, 'no slot list')
+    expect(projectsView(element)?.input.planLimits).toEqual({ free: 1 })
+    expect(locked(element)).toBe(0)
+  })
+
+  it('shows none from a server that does not serve the limits yet', async () => {
+    const { element } = await mount({
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: { read: async () => matrixOf(PUBLISHED) },
+    })
+    await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
+    await waitUntil(() => element.querySelector('[data-row]') !== null, 'no slot list')
+
+    expect(locked(element)).toBe(0)
+  })
+
+  it('shows them offline from the cache, limits and all', async () => {
+    const store = isolatedProjectStore()
+    await store.cache().writePlanMatrix({ matrix: PUBLISHED, fetchedAt: 'then' })
+    const { element } = await mount({
+      store,
+      local,
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      plans: { read: async () => undefined },
+    })
+
+    await waitUntil(() => locked(element) === 2, 'no locked slots from the cache')
   })
 })
 
@@ -752,6 +1264,99 @@ describe('which project is open', () => {
 })
 
 describe('a project the server deleted for good (#290)', () => {
+  it('classifies orphans only by a list as new as the epoch it is checked against', async () => {
+    // Found by review. A read classifies with the list it captured; a newer list landing
+    // while it reads moved the epoch it was checked against, so a list from before an action
+    // passed as if it came after — and a project that list predates read as an orphan.
+    localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
+    const base = isolatedProjectStore()
+    let hold: Promise<void> | undefined
+    // Barriers rather than waits: the held read has captured its list (it reads the profile
+    // after), and the newer list is stored (the controller takes it up in the same task).
+    let held: () => void = () => {}
+    const readIsHeld = new Promise<void>((resolve) => {
+      held = resolve
+    })
+    let stored: () => void = () => {}
+    const newerListStored = new Promise<void>((resolve) => {
+      stored = resolve
+    })
+    const store: LocalProjectDependencies = {
+      ...base,
+      cache: () => ({
+        ...base.cache(),
+        readProfile: async () => {
+          const cached = await base.cache().readProfile()
+          if (hold !== undefined) held()
+          await hold
+          return cached
+        },
+        writeProjects: async (...args: Parameters<LocalCache['writeProjects']>) => {
+          await base.cache().writeProjects(...args)
+          if (args[0].length > 0) stored()
+        },
+      }),
+    }
+    let listed: Project[] = []
+    // The first list, asked for inside an action, does not yet name the project.
+    const end = beginProjectAction()
+    const { element } = await mount({
+      store,
+      local: [copy],
+      cachedProfile: profile(),
+      list: async () => listed,
+    })
+    await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+    // Drain the startup reads: each chains behind the last, so once this is done, the next
+    // read to reach the profile is the one the action's end queues.
+    await projectsView(element)?.refresh?.()
+
+    // The action ends; the read it queues starts with that older list, and is held.
+    let release: () => void = () => {}
+    hold = new Promise((resolve) => {
+      release = resolve
+    })
+    listed = [project()]
+    end()
+    await readIsHeld
+    // A newer list naming the project lands while that read is held.
+    const later = projectsView(element)?.refresh?.()
+    await newerListStored
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    release()
+    hold = undefined
+    // The page's refresh reads behind the held one: once it is done, so is the detach.
+    await later
+
+    const entries = await base.cache().readLocalProjects()
+    expect(entries.map((candidate) => candidate.dbName)).toEqual(['project_p1'])
+  })
+
+  it('detaches nothing while an action holds the shell, even on a list fetched inside it', async () => {
+    // Found by review. A list asked for during an action carries that action's epoch, so the
+    // epoch alone lets it through, and the copy an action is promoting could be taken for an
+    // orphan. The shell changes nothing while an action holds it (project-busy.ts).
+    localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
+    const store = isolatedProjectStore()
+    await store.database('project_p1').put({ _id: 'device:one', type: 'device', name: 'One' })
+    const end = beginProjectAction()
+    try {
+      const { element } = await mount({
+        store,
+        local: [copy],
+        cachedProfile: profile(),
+        list: async () => [],
+      })
+      await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+      await new Promise((resolve) => setTimeout(resolve, 500))
+
+      const entries = await store.cache().readLocalProjects()
+      expect(entries.map((candidate) => candidate.dbName)).toEqual(['project_p1'])
+    } finally {
+      end()
+    }
+  })
+
   it('detaches the owner’s copy into a plain local project, and keeps it open', async () => {
     localStorage.setItem(CURRENT_PROJECT_KEY, 'p1')
     const store = isolatedProjectStore()
@@ -795,6 +1400,112 @@ describe('a project the server deleted for good (#290)', () => {
     await waitUntil(() => currentProjectDatabaseName() === dbName, 'not kept open')
     expect(projectIsEditable()).toBe(true)
     expect(localStorage.getItem(CURRENT_PROJECT_KEY)).toBe(dbName)
+  })
+
+  it('does not take a copy an action listed after the list was fetched for an orphan', async () => {
+    // Creating a synchronized project indexes its copy once `POST /projects` answers; the idle
+    // refresh at the action's end re-reads the index against the list fetched *before* it, which
+    // cannot name the project. That list proves nothing about the copy, and detaching it would
+    // leave the new server project behind and the reader's data in a second, local project.
+    const store = isolatedProjectStore()
+    let listed: Project[] = []
+    await mount({ store, local: [], cachedProfile: profile(), list: async () => listed })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const end = beginProjectAction()
+    await store.cache().addLocalProject(copy)
+    listed = [project()]
+    end()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    // The copy stays the project's copy; nothing was detached into a local project.
+    const names = (await store.cache().readLocalProjects()).map((listed) => listed.dbName)
+    expect(names).toContain('project_p1')
+    expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
+  })
+
+  it('does not take a copy for an orphan on facts read from a list older than the one stored', async () => {
+    // A read takes the list it reads against when it starts. A newer list stored while it runs
+    // (one fetched after an action, which names that action's project) must not vouch for facts
+    // read from the older one, which cannot name it.
+    const store = isolatedProjectStore()
+    const network = fakeNetwork(true)
+    let listed: Project[] = []
+    const { list } = await mount({
+      store,
+      network,
+      local: [],
+      cachedProfile: profile(),
+      list: async () => listed,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    // The idle read after the action reads the index twice: adoption's check, then the facts.
+    // The second waits until the test lets it go, with the older list already taken.
+    const cache = store.cache()
+    const readIndex = cache.readLocalProjects.bind(cache)
+    let calls: number | undefined
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    cache.readLocalProjects = async () => {
+      const entries = await readIndex()
+      if (calls !== undefined) {
+        calls += 1
+        if (calls === 2) await gate
+      }
+      return entries
+    }
+
+    const end = beginProjectAction()
+    await store.cache().addLocalProject(copy)
+    listed = [project()]
+    calls = 0
+    end()
+    await waitUntil(() => (calls ?? 0) >= 2, 'the idle read never read the facts')
+    // The connection comes back: a list fetched now names the project, and is stored.
+    const asked = list.mock.calls.length
+    network.go(false)
+    network.go(true)
+    await waitUntil(() => list.mock.calls.length > asked, 'the list was never fetched again')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    const names = (await store.cache().readLocalProjects()).map((entry) => entry.dbName)
+    expect(names).toContain('project_p1')
+    expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
+  })
+
+  it('detaches nothing while an action runs: its copy may be indexed after the list was asked', async () => {
+    const store = isolatedProjectStore()
+    const network = fakeNetwork(true)
+    const { list } = await mount({
+      store,
+      network,
+      local: [],
+      cachedProfile: profile(),
+      list: async () => [],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    // An action indexes a copy whose server project the list fetched now does not name yet.
+    const end = beginProjectAction()
+    try {
+      await store.cache().addLocalProject(copy)
+      const asked = list.mock.calls.length
+      network.go(false)
+      network.go(true)
+      await waitUntil(() => list.mock.calls.length > asked, 'the list was never fetched again')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+
+      const names = (await store.cache().readLocalProjects()).map((entry) => entry.dbName)
+      expect(names).toContain('project_p1')
+      expect(names.filter((name) => name.startsWith('project_local_'))).toEqual([])
+    } finally {
+      end()
+    }
   })
 
   it('retries a failed detach only when the next fresh list arrives', async () => {
@@ -967,7 +1678,7 @@ describe('refreshing', () => {
   }
 
   it('sits in the header, before Upgrade, labelled for a screen reader', async () => {
-    const { element } = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
+    const { element } = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
     await waitUntil(() => element.querySelector('[data-upgrade]') !== null, 'no Upgrade')
 
     const button = refreshButton(element)
@@ -1172,7 +1883,7 @@ describe('the status bar', () => {
           report = onState
           return recordingSync().manager
         }}
-        .projectStore=${store}
+        .gate=${openGate()} .projectStore=${store}
       ></app-shell>
     `)) as AppShell
     if (options.session !== 'signed-out') {
@@ -1644,8 +2355,8 @@ describe('upgrading', () => {
 
   it('compares the three plans in upgrade order, the account’s own highlighted', async () => {
     await page.viewport(1280, 800)
-    const { element } = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    const { element } = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     await pageView(element, 'desktop')
     const dialog = await openUpgrade(element)
     const table = dialog.querySelector('[data-plan-table]') as HTMLElement
@@ -1659,13 +2370,13 @@ describe('upgrading', () => {
       [...table.querySelectorAll('th[data-plan-column]')].map((th) =>
         th.getAttribute('data-plan-column'),
       ),
-    ).toEqual(['free', 'member', 'pro'])
+    ).toEqual(['free', 'home', 'pro'])
     expect(texts(table, 'th[data-plan-column]')).toEqual(['Free', 'Home Your plan', 'Pro'])
     expect(
       [...table.querySelectorAll('.app-plan-current')].every(
         (cell) =>
-          cell.getAttribute('data-plan') === 'member' ||
-          cell.getAttribute('data-plan-column') === 'member',
+          cell.getAttribute('data-plan') === 'home' ||
+          cell.getAttribute('data-plan-column') === 'home',
       ),
     ).toBe(true)
     expect(table.querySelectorAll('.app-plan-current')).toHaveLength(5)
@@ -1699,7 +2410,7 @@ describe('upgrading', () => {
     const cards = [...dialog.querySelectorAll('wa-card[data-plan-card]')] as HTMLElement[]
     expect(cards.map((card) => card.getAttribute('data-plan-card'))).toEqual([
       'free',
-      'member',
+      'home',
       'pro',
     ])
     expect(cards[0]?.classList.contains('app-plan-current')).toBe(true)
@@ -1716,8 +2427,8 @@ describe('upgrading', () => {
 
   it('speaks German, formally', async () => {
     await activateLocale('de')
-    const { element } = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    const { element } = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     const dialog = await openUpgrade(element)
 
     expect(text(dialog)).toContain('Ihr Plan')
@@ -1743,19 +2454,22 @@ describe('upgrading', () => {
     pro: { Projects: 'Unlimited*', Price: 'Announced at launch' },
   }
   const publishing = (matrix: PlanMatrix): PlansApi => ({ read: async () => matrix })
+  // The matrix is told from the built-in tables by its Projects row, which only it has (ADR
+  // 0020): since #384 both draw a `home` column, so waiting on that would pass before the
+  // matrix arrived.
 
   it('compares the published plans in the server’s order, values verbatim', async () => {
     await page.viewport(1280, 800)
     // A marketing plan this build has no tier for still compares; it just belongs to nobody.
     const matrix: PlanMatrix = { ...MATRIX, beyond: { Projects: 'Teams', Price: 'On request' } }
     const { element } = await mount({
-      cachedProfile: profile({ plan: 'member', projectLimit: 5 }),
+      cachedProfile: profile({ plan: 'home', projectLimit: 5 }),
       plans: publishing(matrix),
     })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     await pageView(element, 'desktop')
     const dialog = await openUpgrade(element)
-    await waitUntil(() => dialog.querySelector('[data-plan-column="home"]') !== null, 'no matrix')
+    await waitUntil(() => dialog.querySelector('[data-row="Projects"]') !== null, 'no matrix')
     const table = dialog.querySelector('[data-plan-table]') as HTMLElement
 
     expect(
@@ -1763,7 +2477,7 @@ describe('upgrading', () => {
         th.getAttribute('data-plan-column'),
       ),
     ).toEqual(['free', 'home', 'pro', 'beyond'])
-    // "Your plan" sits on the marketing column whose tier is the account's: `home` is `member`.
+    // "Your plan" sits on the marketing column whose tier is the account's: the tier is `home` itself.
     expect(texts(table, 'th[data-plan-column]')).toEqual([
       'free',
       'home Your plan',
@@ -1796,7 +2510,7 @@ describe('upgrading', () => {
       ),
     ).toBe(true)
     expect(table.querySelectorAll('[data-your-plan]')).toHaveLength(1)
-    // The waitlist stays tier-driven (ADR 0009): a member account can still only wait for pro.
+    // The waitlist stays tier-driven (ADR 0009): a Home account can still only wait for pro.
     expect(
       [...dialog.querySelectorAll('[data-join]')].map((button) => button.getAttribute('data-join')),
     ).toEqual(['pro'])
@@ -1816,7 +2530,7 @@ describe('upgrading', () => {
     const dialog = await openUpgrade(element)
 
     await waitUntil(
-      () => dialog.querySelector('[data-plan-column="home"]') !== null,
+      () => dialog.querySelector('[data-row="Projects"]') !== null,
       'no cached matrix',
     )
     const table = dialog.querySelector('[data-plan-table]') as HTMLElement
@@ -1877,7 +2591,7 @@ describe('upgrading', () => {
     expect(reads).toBe(1)
     release(MATRIX)
     await waitUntil(
-      () => reopened.querySelector('[data-plan-column="home"]') !== null,
+      () => reopened.querySelector('[data-row="Projects"]') !== null,
       'the joined load never reached the reopened dialog',
     )
   })
@@ -1885,13 +2599,17 @@ describe('upgrading', () => {
   it('stacks one card per published plan at 360 px, nothing scrolling sideways', async () => {
     await page.viewport(360, 740)
     const { element } = await mount({
-      cachedProfile: profile({ plan: 'member', projectLimit: 5 }),
+      cachedProfile: profile({ plan: 'home', projectLimit: 5 }),
       plans: publishing(MATRIX),
     })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     await pageView(element, 'mobile')
     const dialog = await openUpgrade(element)
-    await waitUntil(() => dialog.querySelector('[data-plan-card="home"]') !== null, 'no cards')
+    // The Projects row, not the `home` card: the built-in tables draw that card too (#384).
+    await waitUntil(
+      () => dialog.querySelector('[data-plan-card] [data-row="Projects"]') !== null,
+      'no cards',
+    )
 
     const cards = [...dialog.querySelectorAll('wa-card[data-plan-card]')] as HTMLElement[]
     expect(cards.map((card) => card.getAttribute('data-plan-card'))).toEqual([
@@ -1912,12 +2630,15 @@ describe('upgrading', () => {
   it('keeps the dialog’s own words German while the matrix copy stays as published', async () => {
     await activateLocale('de')
     const { element } = await mount({
-      cachedProfile: profile({ plan: 'member', projectLimit: 5 }),
+      cachedProfile: profile({ plan: 'home', projectLimit: 5 }),
       plans: publishing(MATRIX),
     })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     const dialog = await openUpgrade(element)
-    await waitUntil(() => dialog.querySelector('[data-plan-card="home"]') !== null, 'no matrix')
+    await waitUntil(
+      () => dialog.querySelector('[data-plan-card] [data-row="Projects"]') !== null,
+      'no matrix',
+    )
 
     // The chrome is localized; the matrix is the operator's published copy, shown verbatim.
     expect(text(dialog)).toContain('Ihr Plan')
@@ -1965,7 +2686,7 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    expect(joinButtons(dialog)).toEqual(['member', 'pro'])
+    expect(joinButtons(dialog)).toEqual(['home', 'pro'])
     expect(texts(dialog, '[data-join]')).toEqual([
       'Join the waitlist for Home',
       'Join the waitlist for Pro',
@@ -1973,9 +2694,9 @@ describe('upgrading', () => {
     expect(dialog.querySelector('[data-leave-waitlist]')).toBeNull()
   })
 
-  it('offers no join for the plan a member has, or below it', async () => {
-    const { element } = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
-    await inputSettles(element, (i) => i.plan === 'member', 'plan never read')
+  it('offers no join for the plan a Home account has, or below it', async () => {
+    const { element } = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
+    await inputSettles(element, (i) => i.plan === 'home', 'plan never read')
     const dialog = await openUpgrade(element)
 
     expect(joinButtons(dialog)).toEqual(['pro'])
@@ -1986,14 +2707,12 @@ describe('upgrading', () => {
     const free = await mount({ cachedProfile: profile({ plan: 'free', projectLimit: 1 }) })
     await inputSettles(free.element, (i) => i.plan === 'free', 'plan never read')
     let dialog = await openUpgrade(free.element)
-    expect(filledBrand(dialog).map((button) => button.getAttribute('data-join'))).toEqual([
-      'member',
-    ])
+    expect(filledBrand(dialog).map((button) => button.getAttribute('data-join'))).toEqual(['home'])
     fixtureCleanup()
 
-    const member = await mount({ cachedProfile: profile({ plan: 'member', projectLimit: 5 }) })
-    await inputSettles(member.element, (i) => i.plan === 'member', 'plan never read')
-    dialog = await openUpgrade(member.element)
+    const home = await mount({ cachedProfile: profile({ plan: 'home', projectLimit: 5 }) })
+    await inputSettles(home.element, (i) => i.plan === 'home', 'plan never read')
+    dialog = await openUpgrade(home.element)
     expect(filledBrand(dialog).map((button) => button.getAttribute('data-join'))).toEqual(['pro'])
     fixtureCleanup()
 
@@ -2032,7 +2751,7 @@ describe('upgrading', () => {
     expect(text(dialog.querySelector('[data-waiting]'))).toBe(
       'You are on the waitlist for Pro (since Oct 9, 2026).',
     )
-    expect(joinButtons(dialog)).toEqual(['member'])
+    expect(joinButtons(dialog)).toEqual(['home'])
     expect(texts(dialog, '[data-join]')).toEqual(['Change to Home'])
     expect(text(dialog.querySelector('[data-leave-waitlist]'))).toBe('Leave the waitlist')
     // Not focusable until a change lands on it: the dialog's own first focus must not pick it.
@@ -2043,9 +2762,9 @@ describe('upgrading', () => {
     // An operator set the plan after the request: the request stays until the user leaves.
     const { element } = await mount({
       cachedProfile: profile({
-        plan: 'member',
+        plan: 'home',
         projectLimit: 5,
-        planRequested: 'member',
+        planRequested: 'home',
         requestedAt: AT,
       }),
     })
@@ -2155,7 +2874,7 @@ describe('upgrading', () => {
       HTMLElement & { disabled: boolean }
     >
     expect(actions.map((button) => button.getAttribute('data-join') ?? 'leave')).toEqual([
-      'member',
+      'home',
       'leave',
     ])
     expect(actions.every((button) => button.disabled)).toBe(true)
@@ -2196,7 +2915,7 @@ describe('upgrading', () => {
     await waitUntil(() => dialog.querySelector('[data-join]') !== null, 'no joins')
 
     expect(dialog.querySelector('[data-sign-in-waitlist]')).toBeNull()
-    expect(joinButtons(dialog)).toEqual(['member', 'pro'])
+    expect(joinButtons(dialog)).toEqual(['home', 'pro'])
     const buttons = [...dialog.querySelectorAll('[data-join]')] as Array<
       HTMLElement & { disabled: boolean }
     >
@@ -2207,7 +2926,7 @@ describe('upgrading', () => {
   it('corrects the plan it shows when the server says the plan is already held', async () => {
     // The cache still says free; the server knows better, and its profile is read again.
     const waitlist = fakeWaitlist(() => ({ kind: 'already-on-plan' }))
-    const readProfile = vi.fn(async () => serverProfile({ plan: 'member', projectLimit: 5 }))
+    const readProfile = vi.fn(async () => serverProfile({ plan: 'home', projectLimit: 5 }))
     const { element, store } = await mount({
       cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
       waitlist: waitlist.api,
@@ -2221,14 +2940,14 @@ describe('upgrading', () => {
       )
     expect(current()).toEqual(['free'])
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
-    await waitUntil(() => current()[0] === 'member', 'the highlight never moved')
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
+    await waitUntil(() => current()[0] === 'home', 'the highlight never moved')
 
     expect(readProfile).toHaveBeenCalledTimes(1)
     expect(text(dialog.querySelector('[data-waitlist-problem]'))).toBe(
       'You already have this plan.',
     )
-    expect(await store.cache().readProfile()).toMatchObject({ plan: 'member' })
+    expect(await store.cache().readProfile()).toMatchObject({ plan: 'home' })
   })
 
   it('keeps the problem, and stays quiet, when that read fails', async () => {
@@ -2244,7 +2963,7 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => readProfile.mock.calls.length === 1, 'never read again')
     await waitUntil(() => !element.waitlistBusy, 'still busy')
 
@@ -2264,7 +2983,7 @@ describe('upgrading', () => {
         }),
     )
     const waitlist = fakeWaitlist((call) =>
-      call.kind === 'join' && call.plan === 'member'
+      call.kind === 'join' && call.plan === 'home'
         ? { kind: 'already-on-plan' }
         : { kind: 'done', profile: serverProfile({ planRequested: 'pro', requestedAt: AT }) },
     )
@@ -2276,7 +2995,7 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => readProfile.mock.calls.length === 1, 'never read again')
     await waitUntil(() => !element.waitlistBusy, 'still busy')
     ;(dialog.querySelector('[data-join="pro"]') as HTMLElement).click()
@@ -2304,7 +3023,7 @@ describe('upgrading', () => {
     })
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => waitlist.calls.length === 1, 'never asked')
 
     await waitUntil(() => element.querySelector('nav [data-sign-out]') !== null, 'not in the menu')
@@ -2313,7 +3032,7 @@ describe('upgrading', () => {
     ;(element.querySelector('[data-confirm-sign-out]') as HTMLElement).click()
     await waitUntil(() => element.session === 'signed-out', 'never signed out')
 
-    answer({ kind: 'done', profile: serverProfile({ planRequested: 'member', requestedAt: AT }) })
+    answer({ kind: 'done', profile: serverProfile({ planRequested: 'home', requestedAt: AT }) })
     await waitUntil(() => !element.waitlistBusy, 'still busy')
 
     expect(await store.cache().readProfile()).not.toHaveProperty('planRequested')
@@ -2335,10 +3054,13 @@ describe('upgrading', () => {
     const status = dialog.querySelector('[data-waitlist-status]') as HTMLElement
 
     ;(dialog.querySelector('[data-leave-waitlist]') as HTMLElement).click()
-    await waitUntil(() => dialog.querySelector('[data-waiting]') === null, 'never left')
+    // Wait on the outcome, not the request marker. Any read already queued picks up the cached
+    // profile and drops `[data-waiting]` before the leave's own refresh settles and the words are
+    // set, so the words can land a render later (CI flakes on #410 and #425).
+    await waitUntil(() => text(status) === 'You left the waitlist.', 'never said it left')
 
+    expect(dialog.querySelector('[data-waiting]')).toBeNull()
     expect(dialog.querySelector('[data-waitlist-status]')).toBe(status)
-    expect(text(status)).toBe('You left the waitlist.')
     // Said once: the shell's region speaks only when the dialog goes away.
     expect(text(element.querySelector('[data-status-announcement]'))).toBe('')
 
@@ -2351,7 +3073,7 @@ describe('upgrading', () => {
   it('joins, then shows the request and caches it', async () => {
     const waitlist = fakeWaitlist(() => ({
       kind: 'done',
-      profile: serverProfile({ planRequested: 'member', requestedAt: AT }),
+      profile: serverProfile({ planRequested: 'home', requestedAt: AT }),
     }))
     const { element, store } = await mount({
       cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
@@ -2360,10 +3082,10 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => dialog.querySelector('[data-waiting]') !== null, 'the join never showed')
 
-    expect(waitlist.calls).toEqual([{ kind: 'join', plan: 'member' }])
+    expect(waitlist.calls).toEqual([{ kind: 'join', plan: 'home' }])
     expect(text(dialog.querySelector('[data-waiting]'))).toContain('Home')
     // Focus lands on what changed, not on the page behind the dialog (WCAG 2.4.3). Waited for:
     // the line renders a moment before the shell moves focus to it.
@@ -2372,7 +3094,7 @@ describe('upgrading', () => {
       'focus never reached the waiting line',
     )
     expect(await store.cache().readProfile()).toMatchObject({
-      planRequested: 'member',
+      planRequested: 'home',
       requestedAt: AT,
     })
   })
@@ -2395,7 +3117,7 @@ describe('upgrading', () => {
     await waitUntil(() => dialog.querySelector('[data-waiting]') === null, 'never left')
 
     expect(waitlist.calls).toEqual([{ kind: 'leave' }])
-    expect(joinButtons(dialog)).toEqual(['member', 'pro'])
+    expect(joinButtons(dialog)).toEqual(['home', 'pro'])
     expect(await store.cache().readProfile()).not.toHaveProperty('planRequested')
   })
 
@@ -2518,7 +3240,7 @@ describe('upgrading', () => {
   it('says what changed in one status region that was there before the change', async () => {
     const waitlist = fakeWaitlist(() => ({
       kind: 'done',
-      profile: serverProfile({ planRequested: 'member', requestedAt: AT }),
+      profile: serverProfile({ planRequested: 'home', requestedAt: AT }),
     }))
     const { element } = await mount({
       cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
@@ -2529,7 +3251,7 @@ describe('upgrading', () => {
     const status = dialog.querySelector('[data-waitlist-status]')
     expect(status?.getAttribute('role')).toBe('status')
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => dialog.querySelector('[data-waiting]') !== null, 'the join never showed')
 
     // The same element: a live region created with its content is not announced.
@@ -2623,7 +3345,7 @@ describe('upgrading', () => {
   it('says so when the server took the change but this device could not store it', async () => {
     const waitlist = fakeWaitlist(() => ({
       kind: 'done',
-      profile: serverProfile({ planRequested: 'member', requestedAt: AT }),
+      profile: serverProfile({ planRequested: 'home', requestedAt: AT }),
     }))
     const { element, store } = await mount({
       cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
@@ -2635,7 +3357,7 @@ describe('upgrading', () => {
     const cache = store.cache() as { writeProfile: (...args: unknown[]) => Promise<void> }
     cache.writeProfile = () => Promise.reject(new Error('QuotaExceededError'))
 
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(() => dialog.querySelector('[data-waitlist-problem]') !== null, 'no notice')
 
     const notice = dialog.querySelector('[data-waitlist-problem]') as HTMLElement
@@ -2701,7 +3423,7 @@ describe('upgrading', () => {
     expect(text(dialog.querySelector('[data-waiting]'))).toBe(
       'Sie stehen auf der Warteliste für Pro (seit 09.10.2026).',
     )
-    ;(dialog.querySelector('[data-join="member"]') as HTMLElement).click()
+    ;(dialog.querySelector('[data-join="home"]') as HTMLElement).click()
     await waitUntil(
       () => dialog.querySelector('[data-waitlist-problem]') !== null,
       'no problem shown',
@@ -2726,9 +3448,9 @@ describe('upgrading', () => {
     await inputSettles(element, (i) => i.plan === 'free', 'plan never read')
     const dialog = await openUpgrade(element)
 
-    const member = dialog.querySelector('[data-join="member"]') as HTMLElement
-    member.click()
-    member.click()
+    const homeJoin = dialog.querySelector('[data-join="home"]') as HTMLElement
+    homeJoin.click()
+    homeJoin.click()
     await element.updateComplete
 
     expect(waitlist.calls).toHaveLength(1)
@@ -2737,7 +3459,7 @@ describe('upgrading', () => {
     >
     expect(buttons.every((button) => button.disabled)).toBe(true)
 
-    release({ kind: 'done', profile: serverProfile({ planRequested: 'member', requestedAt: AT }) })
+    release({ kind: 'done', profile: serverProfile({ planRequested: 'home', requestedAt: AT }) })
     await waitUntil(() => dialog.querySelector('[data-waiting]') !== null, 'never answered')
   })
 
@@ -2770,10 +3492,10 @@ describe('the account page plans (#263)', () => {
     // "Projects your plan includes: 3. Yours: 5 (legacy plan)."
     window.location.hash = '#/account'
     const readProfile = vi.fn(async () =>
-      serverProfile({ plan: 'member', projectLimit: 5, planProjectLimit: 3 }),
+      serverProfile({ plan: 'home', projectLimit: 5, planProjectLimit: 3 }),
     )
     const { element } = await mount({
-      cachedProfile: profile({ plan: 'member', projectLimit: 5, planProjectLimit: 5 }),
+      cachedProfile: profile({ plan: 'home', projectLimit: 5, planProjectLimit: 5 }),
       plans: { read: async () => MATRIX },
       readProfile,
     })
@@ -2790,7 +3512,7 @@ describe('the account page plans (#263)', () => {
 
 describe('billing through Stripe (#263, phase 2)', () => {
   const selling = (over: Partial<BillingApi> = {}): BillingApi => ({
-    offer: vi.fn(async () => ({ kind: 'offer', plans: ['member', 'pro'] }) as const),
+    offer: vi.fn(async () => ({ kind: 'offer', plans: ['home', 'pro'] }) as const),
     checkout: vi.fn(
       async () => ({ kind: 'redirect', url: 'https://checkout.stripe.com/c/1' }) as const,
     ),
@@ -2816,6 +3538,48 @@ describe('billing through Stripe (#263, phase 2)', () => {
     expect(element.querySelector('[data-upgrade-dialog]')).toBeNull()
   })
 
+  it('takes a locked slot to the account page while a plan above is for sale (#388)', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      billing: selling(),
+    })
+    await waitUntil(
+      () => element.querySelector('[data-upgrade]')?.getAttribute('href') === '#/account',
+      'the plan above never went on sale',
+    )
+    const view = projectsView(element)
+    if (view?.upgrade === undefined) throw new Error('the page was given no upgrade path')
+
+    view.upgrade(document.createElement('wa-button'))
+    await element.updateComplete
+
+    expect(window.location.hash).toBe('#/account')
+    expect(element.querySelector('[data-upgrade-dialog]')).toBeNull()
+  })
+
+  it('opens the waitlist from a locked slot without Stripe, and gives focus back to it (#388)', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      billing: selling({ offer: async () => ({ kind: 'none' }) }),
+    })
+    await waitUntil(() => projectsView(element)?.upgrade !== undefined, 'no projects page')
+    const view = projectsView(element) as ProjectsView
+    // Any focusable control in the page stands in for the slot: the shell is handed the opener.
+    const slot = document.createElement('button')
+    view.append(slot)
+
+    view.upgrade?.(slot)
+    await waitUntil(
+      () => element.querySelector('[data-upgrade-dialog][open]') !== null,
+      'no dialog',
+    )
+    expect(element.querySelector('[data-waitlist]')).not.toBeNull()
+    ;(element.querySelector('[data-close-upgrade]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-upgrade-dialog]') === null, 'still open')
+
+    expect(document.activeElement).toBe(slot)
+  })
+
   it('keeps the waitlist dialog on a deployment without Stripe', async () => {
     const billing = selling({ offer: async () => ({ kind: 'none' }) })
     const { element } = await mount({
@@ -2834,7 +3598,7 @@ describe('billing through Stripe (#263, phase 2)', () => {
       async () => (await store.cache().readBillingOffer()) !== undefined,
       'never cached',
     )
-    expect((await store.cache().readBillingOffer())?.plans).toEqual(['member', 'pro'])
+    expect((await store.cache().readBillingOffer())?.plans).toEqual(['home', 'pro'])
     expect(billing.offer).toHaveBeenCalled()
   })
 
@@ -2864,7 +3628,7 @@ describe('billing through Stripe (#263, phase 2)', () => {
     let billed = false
     const readProfile = vi.fn(async () =>
       billed
-        ? serverProfile({ plan: 'member', billing: { status: 'active', cancelAtPeriodEnd: false } })
+        ? serverProfile({ plan: 'home', billing: { status: 'active', cancelAtPeriodEnd: false } })
         : serverProfile({ plan: 'free' }),
     )
     const { element } = await mount({
@@ -2878,10 +3642,10 @@ describe('billing through Stripe (#263, phase 2)', () => {
       readProfile,
     })
     await waitUntil(
-      () => account(element)?.querySelector('[data-subscribe="member"]') !== null,
+      () => account(element)?.querySelector('[data-subscribe="home"]') !== null,
       'no Subscribe',
     )
-    ;(element.querySelector('account-view [data-subscribe="member"]') as HTMLElement).click()
+    ;(element.querySelector('account-view [data-subscribe="home"]') as HTMLElement).click()
     await waitUntil(
       () => account(element)?.querySelector('[data-manage-billing]') !== null,
       'Manage billing never appeared',

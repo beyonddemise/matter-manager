@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   announcementFor,
+  renderSignInPending,
   renderSyncStatus,
   type StatusSnapshot,
   syncStatusOf,
@@ -86,5 +87,18 @@ describe('announcementFor', () => {
   it('leaves out an empty name', () => {
     const unnamed: StatusSnapshot = { online: true, sync: { status: 'denied', name: '' } }
     expect(announcementFor(at(true, 'synced'), unnamed)).toBe('No permission to sync')
+  })
+
+  it('says sign-in is pending when it starts, together with the network, and not when it ends', () => {
+    const pending: StatusSnapshot = { online: false, sync: undefined, signInPending: true }
+    expect(announcementFor(at(true), pending)).toBe('Offline. Sign-in pending')
+    expect(announcementFor(at(false), pending)).toBe('Sign-in pending')
+    expect(announcementFor(pending, at(false))).toBeUndefined()
+  })
+})
+
+describe('renderSignInPending', () => {
+  it('renders nothing while nothing is pending', () => {
+    expect(renderSignInPending(false)).toBe('')
   })
 })

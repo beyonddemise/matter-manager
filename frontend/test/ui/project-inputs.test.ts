@@ -35,6 +35,26 @@ beforeEach(() => {
   cache = localCache(memoryDatabase())
 })
 
+describe('a local index that cannot be read', () => {
+  it('reads as empty for the page, and says it was unreadable', async () => {
+    const broken: LocalCache = {
+      ...cache,
+      readLocalProjects: async () => {
+        throw new Error('storage refused the read')
+      },
+    }
+
+    const facts = await readProjectFacts(broken, [], true)
+
+    expect(facts.local).toEqual([])
+    expect(facts.localUnreadable).toBe(true)
+  })
+
+  it('says nothing of the kind when it was read', async () => {
+    expect((await readProjectFacts(cache, [], true)).localUnreadable).toBeUndefined()
+  })
+})
+
 describe('whose local projects are listed', () => {
   const stamped = (dbName: string, name: string, account?: string) => ({
     dbName,
@@ -252,19 +272,19 @@ describe('the facts the page is computed from', () => {
     await cache.writeProfile({
       sub: 'google|1',
       email: 'ada@example.org',
-      plan: 'member',
+      plan: 'home',
       projectLimit: 7,
       fetchedAt: FETCHED,
     })
     const facts = await readProjectFacts(cache, undefined, false)
-    expect(facts).toMatchObject({ plan: 'member', reportedLimit: 7, email: 'ada@example.org' })
+    expect(facts).toMatchObject({ plan: 'home', reportedLimit: 7, email: 'ada@example.org' })
     expect(facts.reportedPlanLimit).toBeUndefined()
   })
 
   it('takes what the plan includes today, when the profile says (ADR 0020)', async () => {
     await cache.writeProfile({
       sub: 'google|1',
-      plan: 'member',
+      plan: 'home',
       projectLimit: 5,
       planProjectLimit: 3,
       fetchedAt: FETCHED,
@@ -291,6 +311,8 @@ describe('the facts the page is computed from', () => {
     const facts = await readProjectFacts(broken, undefined, false)
     expect(facts).toEqual({
       local: [],
+      // Shown empty, but known to be unread: nothing is made on the strength of it (#389).
+      localUnreadable: true,
       server: undefined,
       serverStale: true,
       plan: 'free',
@@ -304,13 +326,13 @@ describe('the waitlist request in the facts', () => {
     await cache.writeProfile({
       sub: 'google|1',
       plan: 'free',
-      planRequested: 'member',
+      planRequested: 'home',
       requestedAt: '2026-10-09T08:00:00.000Z',
       fetchedAt: FETCHED,
     })
 
     expect((await readProjectFacts(cache, undefined, false)).request).toEqual({
-      plan: 'member',
+      plan: 'home',
       at: '2026-10-09T08:00:00.000Z',
     })
   })

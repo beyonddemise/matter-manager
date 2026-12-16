@@ -5,12 +5,7 @@ import '@awesome.me/webawesome-pro/dist/components/details/details.js'
 import '@awesome.me/webawesome-pro/dist/components/textarea/textarea.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, type PropertyValues, type TemplateResult } from 'lit'
-import {
-  isConflict,
-  isLockedDocument,
-  ProjectLockedError,
-  type ProjectRepositories,
-} from '../../data/index.js'
+import { isConflict, isLockedDocument, type ProjectRepositories } from '../../data/index.js'
 import {
   addRemark,
   DraftError,
@@ -28,11 +23,18 @@ import {
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
 import { projectDatabase, projectIsEditable } from '../db/project-database.js'
 import { shownManufacturer } from '../i18n/manufacturer.js'
-import { codePendingDetail, codePendingTitle, lockedProjectMessage } from '../i18n/problems.js'
+import {
+  codePendingDetail,
+  codePendingTitle,
+  refusedChangeMessage,
+  type WriteRefusal,
+  writeRefusalOf,
+} from '../i18n/problems.js'
 import { currentAuthor } from '../identity.js'
 import { qrSvg } from '../qr/render.js'
 import { fieldValue } from './device-form.js'
 import { draftTag, finishAddress, shownName } from './draft-marker.js'
+import { pairingTags } from './pairing-tags.js'
 import { roomBreadcrumb } from './room-breadcrumb.js'
 
 /**
@@ -117,7 +119,7 @@ export class DeviceView extends LitElement {
     busy: { state: true },
     failure: { state: true },
     remarkError: { state: true },
-    refusedLocked: { state: true },
+    refused: { state: true },
   }
 
   /**
@@ -168,7 +170,7 @@ export class DeviceView extends LitElement {
    * catch that sets them, so it always describes the refusal on screen. It changes the sentence,
    * not the place: "try again" is wrong for a write that cannot work until the key arrives.
    */
-  declare refusedLocked: boolean
+  declare refused: WriteRefusal | undefined
 
   constructor() {
     super()
@@ -181,7 +183,7 @@ export class DeviceView extends LitElement {
     this.busy = false
     this.failure = undefined
     this.remarkError = undefined
-    this.refusedLocked = false
+    this.refused = undefined
   }
 
   /**
@@ -321,8 +323,8 @@ export class DeviceView extends LitElement {
       this.failed = false
       // A refusal for the lock is over once a read arrives unlocked (#303): the key is here,
       // and "after the next sync" would be a stale instruction about a write that now works.
-      if (this.refusedLocked && device !== undefined && !isLockedDocument(device)) {
-        this.refusedLocked = false
+      if (this.refused === 'locked' && device !== undefined && !isLockedDocument(device)) {
+        this.refused = undefined
         this.failure = undefined
         if (this.remarkError === 'storage') this.remarkError = undefined
       }
@@ -485,7 +487,7 @@ export class DeviceView extends LitElement {
   /** Records which action was refused, and whether the project's lock is why (#303). */
   private refuse(action: 'toggle' | 'delete', error: unknown): void {
     this.failure = action
-    this.refusedLocked = error instanceof ProjectLockedError
+    this.refused = writeRefusalOf(error)
   }
 
   /**
@@ -585,8 +587,8 @@ export class DeviceView extends LitElement {
                 <wa-callout variant="danger" data-action-failed>
                   <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
                   ${
-                    this.refusedLocked
-                      ? lockedProjectMessage('change')
+                    this.refused !== undefined
+                      ? refusedChangeMessage(this.refused)
                       : msg('Could not save that change. The device is unchanged; try again.')
                   }
                 </wa-callout>
@@ -702,8 +704,8 @@ export class DeviceView extends LitElement {
                   <wa-callout variant="warning" data-delete-failed>
                     <wa-icon slot="icon" name="circle-exclamation"></wa-icon>
                     ${
-                      this.refusedLocked
-                        ? lockedProjectMessage('change')
+                      this.refused !== undefined
+                        ? refusedChangeMessage(this.refused)
                         : msg(
                             'Could not delete this device. It is still in the catalogue; try again.',
                           )
@@ -785,7 +787,7 @@ export class DeviceView extends LitElement {
       // Not logged: the document carries the setup passcode.
       if (token === this.request) {
         this.remarkError = 'storage'
-        this.refusedLocked = error instanceof ProjectLockedError
+        this.refused = writeRefusalOf(error)
       }
     } finally {
       if (token === this.request) this.busy = false
@@ -849,8 +851,8 @@ export class DeviceView extends LitElement {
                     ${
                       this.remarkError === 'blank'
                         ? msg('There is nothing to record yet. Write the remark first.')
-                        : this.refusedLocked
-                          ? lockedProjectMessage('change')
+                        : this.refused !== undefined
+                          ? refusedChangeMessage(this.refused)
                           : msg(
                               'Could not save that remark. What you wrote is still here; try again.',
                             )
@@ -956,29 +958,10 @@ export class DeviceView extends LitElement {
   /**
    * How the device is found and whether it needs more than the usual pairing.
    *
-   * These are facts, not statuses, so per DESIGN.md's One Status Vocabulary Rule they are
-   * neutral, small and without an icon; icons and coloured variants are reserved for status.
+   * The tags are {@link pairingTags}, shared with the device list's cards (#393).
    */
   private renderPairing(device: StoredDevice): TemplateResult | '' {
-    // Each tag written out in full: an attribute *name* cannot be a Lit binding, so a helper
-    // taking `data-discovery` vs `data-flow` as a parameter would need `unsafeStatic`.
-    const tags = [
-      device.discovery?.ble === true
-        ? html`<wa-tag size="s" variant="neutral" data-discovery="ble">${msg('BLE')}</wa-tag>`
-        : '',
-      device.discovery?.softAp === true
-        ? html`<wa-tag size="s" variant="neutral" data-discovery="soft-ap">${msg('Wi-Fi')}</wa-tag>`
-        : '',
-      device.discovery?.onNetwork === true
-        ? html`<wa-tag size="s" variant="neutral" data-discovery="on-network">${msg('On network')}</wa-tag>`
-        : '',
-      device.commissioningFlow === 'custom'
-        ? html`<wa-tag size="s" variant="neutral" data-flow="custom">${msg('Needs the manufacturer’s app')}</wa-tag>`
-        : '',
-      device.commissioningFlow === 'userActionRequired'
-        ? html`<wa-tag size="s" variant="neutral" data-flow="user-action">${msg('Needs a step on the device first')}</wa-tag>`
-        : '',
-    ].filter((entry) => entry !== '')
+    const tags = pairingTags(device)
     if (tags.length === 0) return ''
     // A group named by its label, so a screen reader announces "Pairing" on entering the tags
     // rather than reading a caption and then tags that seem unrelated to it (WCAG 2.2 1.3.1).
