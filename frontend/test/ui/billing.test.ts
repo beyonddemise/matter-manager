@@ -6,6 +6,7 @@ import {
   canCharge,
   isBilling,
   type OfferOutcome,
+  pendingChangeOf,
   resolveBillingOffer,
 } from '../../src/ui/billing.js'
 import { forgetTokens, rememberAccessToken } from '../../src/ui/tokens.js'
@@ -280,5 +281,44 @@ describe('resolveBillingOffer', () => {
       (p) => heard.push(p),
     )
     expect(heard).toEqual([['pro'], ['pro']])
+  })
+})
+
+describe('a plan change ahead (#397)', () => {
+  const billing = (pendingChange: unknown) => ({
+    status: 'active' as const,
+    cancelAtPeriodEnd: true,
+    currentPeriodEnd: '2027-01-15T12:00:00Z',
+    pendingChange,
+  })
+
+  it('reads the plan and the instant, as seconds since the epoch', () => {
+    expect(pendingChangeOf(billing({ plan: 'free', at: '2027-01-15T12:00:00Z' }))).toEqual({
+      plan: 'free',
+      at: Date.parse('2027-01-15T12:00:00Z') / 1000,
+    })
+  })
+
+  it('reads the retired tier name as the plan it now is', () => {
+    expect(pendingChangeOf(billing({ plan: 'member', at: '2027-01-15T12:00:00Z' }))?.plan).toBe(
+      'home',
+    )
+  })
+
+  it.each([
+    ['absent', undefined],
+    ['null', null],
+    ['an unknown plan', { plan: 'gold', at: '2027-01-15T12:00:00Z' }],
+    ['no instant', { plan: 'free' }],
+    ['an instant that is not one', { plan: 'free', at: 'next tuesday' }],
+    ['not an object', 'free'],
+  ])('is nothing when %s', (_label, value) => {
+    expect(pendingChangeOf(billing(value))).toBeUndefined()
+    // The rest of the subscription is still a subscription.
+    expect(isBilling(billing(value))).toBe(true)
+  })
+
+  it('is nothing without a subscription', () => {
+    expect(pendingChangeOf(undefined)).toBeUndefined()
   })
 })

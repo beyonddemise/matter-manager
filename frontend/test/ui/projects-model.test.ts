@@ -143,6 +143,8 @@ describe('the page for every plan × session × connection × server list × loc
               keepActive: na,
               makeReadOnly: na,
               keep: na,
+              chooseWritable: na,
+              unchooseWritable: na,
             })
           })
 
@@ -169,6 +171,8 @@ describe('the page for every plan × session × connection × server list × loc
               // Free only (#398): the copy becomes the Free project, on this device. Alpha is
               // already one, so keeping this one goes over the limit, which is allowed and said.
               keep: syncs ? na : (server() ?? { allowed: true, warn: 'over-limit' }),
+              chooseWritable: na,
+              unchooseWritable: na,
             })
           })
 
@@ -227,6 +231,8 @@ describe('the page for every plan × session × connection × server list × loc
                 keepActive: na,
                 makeReadOnly: na,
                 keep: syncs ? na : (server() ?? { allowed: true, warn: 'over-limit' }),
+                chooseWritable: na,
+                unchooseWritable: na,
               })
             })
 
@@ -249,6 +255,8 @@ describe('the page for every plan × session × connection × server list × loc
                 keepActive: na,
                 makeReadOnly: na,
                 keep: na,
+                chooseWritable: na,
+                unchooseWritable: na,
               })
             })
 
@@ -269,6 +277,8 @@ describe('the page for every plan × session × connection × server list × loc
                 keepActive: na,
                 makeReadOnly: na,
                 keep: na,
+                chooseWritable: na,
+                unchooseWritable: na,
               })
             })
 
@@ -671,6 +681,8 @@ describe('a promotion that stopped half way', () => {
       keepActive: na,
       makeReadOnly: na,
       keep: na,
+      chooseWritable: na,
+      unchooseWritable: na,
     })
   })
 
@@ -1040,6 +1052,182 @@ describe('keep on this device (#398)', () => {
 
   it('a downloaded copy on Free opens read-only: the server refuses its writes', () => {
     expect(byKey(free(), 'project_bravo').editable).toBe(false)
+  })
+})
+
+describe('a plan change ahead (#397)', () => {
+  const AT = 1_800_000_000
+  /** A Home account of four owned server projects, one shared, one archived copy. */
+  const home = (over: Partial<ProjectsInput> = {}) =>
+    projectsModel(
+      input({
+        server: [
+          server('p1', { name: 'One', keepOnDowngrade: true }),
+          server('p2', { name: 'Two', keepOnDowngrade: false }),
+          server('p3', { name: 'Three', keepOnDowngrade: true }),
+          server('p4', { name: 'Four', keepOnDowngrade: false }),
+          server('echo', { role: 'write', owner: { ownerType: 'user', ownerId: 'them' } }),
+          server('delta', { archived: true }),
+        ],
+        // The owner's copy of the archived one is listed; the archive itself is not.
+        local: [local({ dbName: 'project_delta', projectId: 'delta', name: 'Delta' })],
+        reportedLimit: 5,
+        ...over,
+      }),
+    )
+
+  it('is nothing while no change is scheduled', () => {
+    expect(home().pendingChange).toBeUndefined()
+  })
+
+  it('counts the owner’s active server projects, and those chosen to stay writable', () => {
+    const model = home({ pendingChange: { plan: 'home', at: AT }, planLimits: { home: 3 } })
+    expect(model.pendingChange).toEqual({
+      plan: 'home',
+      at: AT,
+      syncs: true,
+      limit: 3,
+      owned: 4,
+      chosen: 2,
+      readOnlyAfter: 1,
+    })
+    expect(byKey(model, 'project_p1').keepOnDowngrade).toBe(true)
+    expect(byKey(model, 'project_p2').keepOnDowngrade).toBe(false)
+  })
+
+  it('counts a project an unfinished promotion matched once, and no orphan or remnant', () => {
+    // p5's promotion created the server project but has not moved this device's copy yet: its
+    // row is the local one, and the server project has no row of its own. "gone" is an orphan,
+    // "delta" a remnant: neither is an active project on the server.
+    const model = home({
+      pendingChange: { plan: 'home', at: AT },
+      planLimits: { home: 3 },
+      server: [
+        server('p1', { name: 'One', keepOnDowngrade: true }),
+        server('p2', { name: 'Two', keepOnDowngrade: false }),
+        server('p3', { name: 'Three', keepOnDowngrade: true }),
+        server('p4', { name: 'Four', keepOnDowngrade: false }),
+        server('p5', { name: 'Five', keepOnDowngrade: true }),
+        server('delta', { archived: true }),
+      ],
+      local: [
+        local({ dbName: 'project_local_five', projectId: 'p5', name: 'Five' }),
+        local({ dbName: 'project_gone', projectId: 'gone', name: 'Gone' }),
+        local({ dbName: 'project_delta', projectId: 'delta', name: 'Delta' }),
+      ],
+    })
+    expect(byKey(model, 'project_local_five').location).toBe('local')
+    expect(model.pendingChange).toMatchObject({ owned: 5, chosen: 3, readOnlyAfter: 2 })
+  })
+
+  it('lets the owner change the choice on a project an unfinished promotion matched', () => {
+    // Counted among the chosen, so it must be withdrawable: otherwise a full choice could only
+    // be changed after the promotion finished. The orphan, not on the server, offers neither.
+    const model = home({
+      pendingChange: { plan: 'home', at: AT },
+      planLimits: { home: 3 },
+      server: [
+        server('p1', { name: 'One', keepOnDowngrade: true }),
+        server('p5', { name: 'Five', keepOnDowngrade: true }),
+        server('p6', { name: 'Six', keepOnDowngrade: false }),
+      ],
+      local: [
+        local({ dbName: 'project_local_five', projectId: 'p5', name: 'Five' }),
+        local({ dbName: 'project_local_six', projectId: 'p6', name: 'Six' }),
+        local({ dbName: 'project_gone', projectId: 'gone', name: 'Gone' }),
+      ],
+    })
+    expect(byKey(model, 'project_local_five').actions.unchooseWritable.allowed).toBe(true)
+    expect(byKey(model, 'project_local_six').actions.chooseWritable.allowed).toBe(true)
+    expect(byKey(model, 'project_gone').actions.chooseWritable).toEqual(na)
+    expect(byKey(model, 'project_gone').actions.unchooseWritable).toEqual(na)
+  })
+
+  it('cannot say how many become read-only when /plans named no limit for the new plan', () => {
+    const change = home({ pendingChange: { plan: 'home', at: AT } }).pendingChange
+    expect(change?.limit).toBeUndefined()
+    expect(change?.readOnlyAfter).toBeUndefined()
+  })
+
+  it('makes none read-only when the new plan has room, or no limit', () => {
+    expect(
+      home({ pendingChange: { plan: 'home', at: AT }, planLimits: { home: 10 } }).pendingChange,
+    ).toMatchObject({ readOnlyAfter: 0 })
+    expect(
+      home({ pendingChange: { plan: 'pro', at: AT }, planLimits: { pro: -1 } }).pendingChange,
+    ).toMatchObject({ readOnlyAfter: 0 })
+  })
+
+  it('makes every server project read-only on a plan that does not sync', () => {
+    const model = home({ pendingChange: { plan: 'free', at: AT }, planLimits: { free: 1 } })
+    expect(model.pendingChange).toMatchObject({ syncs: false, owned: 4, readOnlyAfter: 4 })
+  })
+
+  it('lets the owner choose which active server projects stay writable', () => {
+    const model = home({ pendingChange: { plan: 'home', at: AT }, planLimits: { home: 3 } })
+    // p2 is not chosen yet: it can be; p1 is: it can be withdrawn.
+    expect(byKey(model, 'project_p2').actions.chooseWritable.allowed).toBe(true)
+    expect(byKey(model, 'project_p2').actions.unchooseWritable).toEqual(na)
+    expect(byKey(model, 'project_p1').actions.chooseWritable).toEqual(na)
+    expect(byKey(model, 'project_p1').actions.unchooseWritable.allowed).toBe(true)
+    // Not somebody else's project, nor an archived one.
+    expect(byKey(model, 'project_echo').actions.chooseWritable).toEqual(na)
+    expect(byKey(model, 'project_delta').actions.chooseWritable).toEqual(na)
+  })
+
+  it('refuses choosing more projects than the new plan includes', () => {
+    const model = home({ pendingChange: { plan: 'home', at: AT }, planLimits: { home: 2 } })
+    expect(byKey(model, 'project_p2').actions.chooseWritable).toEqual({
+      allowed: false,
+      reason: 'limit',
+    })
+    // Withdrawing a choice is always possible: it frees a place.
+    expect(byKey(model, 'project_p1').actions.unchooseWritable.allowed).toBe(true)
+  })
+
+  it('offers no choice without a change ahead, or before a change to a plan that does not sync', () => {
+    expect(byKey(home(), 'project_p2').actions.chooseWritable).toEqual(na)
+    expect(
+      byKey(home({ pendingChange: { plan: 'free', at: AT } }), 'project_p2').actions.chooseWritable,
+    ).toEqual(na)
+  })
+
+  it('offers no choice while the backend does not report it (older than backend PR #111)', () => {
+    const old = projectsModel(
+      input({
+        server: [server('p1', { name: 'One' })],
+        reportedLimit: 5,
+        pendingChange: { plan: 'home', at: AT },
+        planLimits: { home: 3 },
+      }),
+    )
+    expect(byKey(old, 'project_p1').actions.chooseWritable).toEqual(na)
+    expect(byKey(old, 'project_p1').actions.unchooseWritable).toEqual(na)
+    expect(byKey(old, 'project_p1').keepOnDowngrade).toBe(false)
+    // The notice still counts what it can.
+    expect(old.pendingChange).toMatchObject({ owned: 1, chosen: 0, readOnlyAfter: 0 })
+  })
+
+  it('needs the server to choose', () => {
+    const model = home({
+      pendingChange: { plan: 'home', at: AT },
+      planLimits: { home: 3 },
+      online: false,
+    })
+    expect(byKey(model, 'project_p2').actions.chooseWritable).toEqual({
+      allowed: false,
+      reason: 'offline',
+    })
+  })
+
+  it('offers Keep on this device before a change to a plan that does not sync', () => {
+    const toFree = home({ pendingChange: { plan: 'free', at: AT } })
+    expect(byKey(toFree, 'project_p2').actions.keep.allowed).toBe(true)
+    expect(byKey(toFree, 'project_echo').actions.keep).toEqual(na)
+    // Not before a change to another plan that syncs.
+    expect(
+      byKey(home({ pendingChange: { plan: 'home', at: AT } }), 'project_p2').actions.keep,
+    ).toEqual(na)
   })
 })
 

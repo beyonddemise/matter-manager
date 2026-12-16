@@ -1751,6 +1751,66 @@
   <source>To keep one, choose “<x id="0" equiv-text="${actionText('keep')}"/>”, “<x id="1" equiv-text="${actionText('download')}"/>” or “<x id="2" equiv-text="${actionText('export')}"/>” in its menu. Upgrade to keep them all in sync.</source>
   <target>Um eines zu behalten, wählen Sie in seinem Menü „<x id="0" equiv-text="${actionText('keep')}"/>“, „<x id="1" equiv-text="${actionText('download')}"/>“ oder „<x id="2" equiv-text="${actionText('export')}"/>“. Wechseln Sie auf einen höheren Tarif, um alle synchron zu halten.</target>
 </trans-unit>
+<trans-unit id="s9f586c29c37bd500">
+  <source>The project on the server stays as it is until your plan changes. Then it becomes read-only, readable by its members until it is archived, and deleted later.</source>
+  <target>Das Projekt auf dem Server bleibt, wie es ist, bis Ihr Tarif wechselt. Dann wird es schreibgeschützt, für seine Mitglieder lesbar, bis es archiviert wird, und später gelöscht.</target>
+</trans-unit>
+<trans-unit id="s8bd2654e9133d120">
+  <source>Keep writable after the plan change</source>
+  <target>Nach dem Tarifwechsel bearbeitbar halten</target>
+</trans-unit>
+<trans-unit id="s8284a18059e2460c">
+  <source>Don’t keep writable after the plan change</source>
+  <target>Nach dem Tarifwechsel nicht bearbeitbar halten</target>
+</trans-unit>
+<trans-unit id="s196dcc1d352a0975">
+  <source>On <x id="0" equiv-text="${date}"/> your plan changes to <x id="1" equiv-text="${plan}"/>, which does not synchronize.</source>
+  <target>Am <x id="0" equiv-text="${date}"/> wechselt Ihr Tarif zu <x id="1" equiv-text="${plan}"/>, der nicht synchronisiert.</target>
+</trans-unit>
+<trans-unit id="se2ba54e62fe8e466">
+  <source>Your <x id="0" equiv-text="${change.owned}"/> projects on the server become read-only then.</source>
+  <target>Ihre <x id="0" equiv-text="${change.owned}"/> Projekte auf dem Server werden dann schreibgeschützt.</target>
+</trans-unit>
+<trans-unit id="s6d71a4b6ca2b0e83">
+  <source>Keep one on this device to go on working on it, or export the others.</source>
+  <target>Behalten Sie eines auf diesem Gerät, um daran weiterzuarbeiten, oder exportieren Sie die übrigen.</target>
+</trans-unit>
+<trans-unit id="s5831a93d6a80ad12">
+  <source>On <x id="0" equiv-text="${date}"/> your plan changes to <x id="1" equiv-text="${plan}"/>.</source>
+  <target>Am <x id="0" equiv-text="${date}"/> wechselt Ihr Tarif zu <x id="1" equiv-text="${plan}"/>.</target>
+</trans-unit>
+<trans-unit id="s522b4af9c6d542d2">
+  <source>All your projects stay writable.</source>
+  <target>Alle Ihre Projekte bleiben bearbeitbar.</target>
+</trans-unit>
+<trans-unit id="scbce6cf88c407736">
+  <source>Choose the projects that stay writable; projects over the new plan’s limit become read-only then.</source>
+  <target>Wählen Sie die Projekte, die bearbeitbar bleiben; Projekte über dem Limit des neuen Tarifs werden dann schreibgeschützt.</target>
+</trans-unit>
+<trans-unit id="sf67277bebd40ccfa">
+  <source>It includes <x id="0" equiv-text="${limit}"/> projects; you have <x id="1" equiv-text="${change.owned}"/> on the server.</source>
+  <target>Er umfasst <x id="0" equiv-text="${limit}"/> Projekte; Sie haben <x id="1" equiv-text="${change.owned}"/> auf dem Server.</target>
+</trans-unit>
+<trans-unit id="s88cc976abc20584c">
+  <source>Choose the ones that stay writable (<x id="0" equiv-text="${change.chosen}"/> of <x id="1" equiv-text="${limit}"/> chosen).</source>
+  <target>Wählen Sie die, die bearbeitbar bleiben (<x id="0" equiv-text="${change.chosen}"/> von <x id="1" equiv-text="${limit}"/> gewählt).</target>
+</trans-unit>
+<trans-unit id="sed93225301f6939a">
+  <source>The other one becomes read-only then.</source>
+  <target>Das übrige wird dann schreibgeschützt.</target>
+</trans-unit>
+<trans-unit id="sbca1ca2f16f1ce33">
+  <source>The other <x id="0" equiv-text="${readOnlyAfter}"/> become read-only then.</source>
+  <target>Die übrigen <x id="0" equiv-text="${readOnlyAfter}"/> werden dann schreibgeschützt.</target>
+</trans-unit>
+<trans-unit id="s59dafa57ab967efb">
+  <source>Stays writable</source>
+  <target>Bleibt bearbeitbar</target>
+</trans-unit>
+<trans-unit id="sde61efc41596ffa9">
+  <source>Your chosen projects come first, then the most recently changed.</source>
+  <target>Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten.</target>
+</trans-unit>
 <trans-unit id="sd4402771cee07537">
   <source>The server still cannot be reached.</source>
   <target>Der Server ist weiterhin nicht erreichbar.</target>
@@ -1920,6 +1980,22 @@
 <trans-unit id="sf79ea1f1b8a09461">
   <source>Waiting for your account</source>
   <target>Wartet auf Ihr Konto</target>
+</trans-unit>
+<trans-unit id="s1195528b1c24259f">
+  <source>Choose on the Projects page which projects stay writable; those over the new plan’s limit become read-only then.</source>
+  <target>Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben; die über dem Limit des neuen Tarifs werden dann schreibgeschützt.</target>
+</trans-unit>
+<trans-unit id="s776abc76a65f82f4">
+  <source>Your projects on the server become read-only then.</source>
+  <target>Ihre Projekte auf dem Server werden dann schreibgeschützt.</target>
+</trans-unit>
+<trans-unit id="sfd7e3f1e8208c95b">
+  <source>On the Projects page, keep one on this device, or export the others.</source>
+  <target>Behalten Sie auf der Seite Projekte eines auf diesem Gerät, oder exportieren Sie die übrigen.</target>
+</trans-unit>
+<trans-unit id="sd921d73d6ffecc77">
+  <source>Read-only projects are archived 30 days later, and deleted 90 days after that.</source>
+  <target>Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.</target>
 </trans-unit>
 </body>
 </file>

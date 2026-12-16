@@ -203,6 +203,21 @@ describe('the read-only grace lifecycle in the remembered list (#211, #284)', ()
     })
   })
 
+  it('remembers the owner’s choice to keep a project writable after a downgrade (#397)', async () => {
+    await fetchProjectList(
+      async () => [
+        project({ keepOnDowngrade: true }),
+        project({ projectId: 'p2', dbName: 'project_p2' }),
+      ],
+      cache,
+      () => FETCHED,
+    )
+
+    const [kept, other] = (await readProjectFacts(cache, undefined, false)).server ?? []
+    expect(kept?.keepOnDowngrade).toBe(true)
+    expect(other !== undefined && 'keepOnDowngrade' in other).toBe(false)
+  })
+
   it('reads a list cached by an older build, without the fields, as writable', async () => {
     // What an older build wrote: no lifecycle at all.
     await cache.writeProjects(

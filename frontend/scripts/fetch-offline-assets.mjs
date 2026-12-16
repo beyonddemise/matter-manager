@@ -120,6 +120,11 @@ const ICONS = [
   // `lock` while read-only, `box-archive` once the grace archived it.
   'lock',
   'box-archive',
+  // A plan change scheduled for the end of the paid period (#397): `calendar` on its notice in
+  // `views/projects.ts` and `views/account-billing.ts`, `lock-open` on a project chosen to stay
+  // writable.
+  'calendar',
+  'lock-open',
   // Sign out, the last item of the navigation in `app-shell.ts`.
   'right-from-bracket',
   // The header's Upgrade button in `app-shell.ts`.

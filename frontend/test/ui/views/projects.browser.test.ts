@@ -10,7 +10,7 @@ import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { type LocalProjectEntry, ProjectLockedError } from '../../../src/data/index.js'
 import { CURRENT_PROJECT_KEY } from '../../../src/ui/current-project.js'
@@ -1749,5 +1749,246 @@ describe('Home → Free: keeping a project on this device (#398)', () => {
     const callout = text(find(view, '[data-grace]'))
     expect(callout).toContain('Projects on this device: 2.')
     expect(callout).toContain('no new project can be created')
+  })
+})
+
+describe('a plan change ahead (#397)', () => {
+  const AT = Date.parse('2027-01-15T12:00:00Z') / 1000
+  /** A Pro owner of three server projects, the first chosen to stay writable. */
+  const ahead = (projectLimit?: number): Partial<ProjectsInput> => ({
+    // The new plan's limit comes from GET /plans `limits` (backend #109), as #407 reads it.
+    ...(projectLimit === undefined ? {} : { planLimits: { home: projectLimit } }),
+    plan: 'pro',
+    reportedLimit: -1,
+    server: [
+      project({ projectId: 'p1', dbName: 'project_p1', name: 'Alpha', keepOnDowngrade: true }),
+      project({ projectId: 'p2', dbName: 'project_p2', name: 'Beta', keepOnDowngrade: false }),
+      project({ projectId: 'p3', dbName: 'project_p3', name: 'Gamma', keepOnDowngrade: false }),
+    ],
+    pendingChange: {
+      plan: 'home',
+      at: AT,
+    },
+  })
+
+  const item = (view: ProjectsView, key: string, action: string) =>
+    view.querySelector<HTMLElement & { disabled: boolean }>(
+      `[data-row="${key}"] [data-action="${action}"]`,
+    )
+
+  async function choose(view: ProjectsView, key: string, action: string): Promise<void> {
+    const found = item(view, key, action)
+    if (found === null) throw new Error(`no ${action} on ${key}`)
+    found.click()
+    await view.updateComplete
+  }
+
+  it('announces the day, the plan and the counts, and what the choices are', async () => {
+    const view = await page(ahead(2))
+    const notice = find(view, 'wa-callout[data-plan-change]')
+    expect(notice.getAttribute('variant')).toBe('warning')
+    expect(text(notice)).toContain(
+      'On Jan 15, 2027 your plan changes to Home. It includes 2 projects; you have 3 on the server.',
+    )
+    expect(text(notice)).toContain(
+      'Choose the ones that stay writable (1 of 2 chosen). Your chosen projects come first, then the most recently changed. The other one becomes read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that.',
+    )
+  })
+
+  it('marks the chosen project, and offers the choice on the others', async () => {
+    const view = await page(ahead(2))
+    expect(text(find(view, '[data-row="project_p1"] [data-keep-writable]'))).toContain(
+      'Stays writable',
+    )
+    expect(view.querySelector('[data-row="project_p2"] [data-keep-writable]')).toBeNull()
+    expect(text(item(view, 'project_p2', 'chooseWritable'))).toContain(
+      'Keep writable after the plan change',
+    )
+    expect(item(view, 'project_p1', 'chooseWritable')).toBeNull()
+  })
+
+  it('saves a choice on the server, then reads the list again', async () => {
+    const view = await page(ahead(2))
+
+    await choose(view, 'project_p2', 'chooseWritable')
+    await settled(view)
+    expect(recorded.updated).toEqual([['p2', { keepOnDowngrade: true }]])
+    expect(recorded.refreshed).toBe(1)
+
+    await choose(view, 'project_p1', 'unchooseWritable')
+    await settled(view)
+    expect(recorded.updated.at(-1)).toEqual(['p1', { keepOnDowngrade: false }])
+  })
+
+  it('says nothing becomes read-only when the new plan has room', async () => {
+    const view = await page(ahead(5))
+    expect(text(find(view, '[data-plan-change]'))).toContain('All your projects stay writable.')
+  })
+
+  it('without the new limit, still names the day and asks for the choice', async () => {
+    const view = await page(ahead())
+    expect(text(find(view, '[data-plan-change]')).trim()).toBe(
+      'On Jan 15, 2027 your plan changes to Home. Choose the projects that stay writable; projects over the new plan’s limit become read-only then. Your chosen projects come first, then the most recently changed. Read-only projects are archived 30 days later, and deleted 90 days after that.',
+    )
+  })
+
+  it('before a change to Free, says every server project becomes read-only and how to keep one', async () => {
+    const view = await page({ ...ahead(), plan: 'home', pendingChange: { plan: 'free', at: AT } })
+    expect(text(find(view, '[data-plan-change]')).trim()).toBe(
+      'On Jan 15, 2027 your plan changes to Free, which does not synchronize. Your 3 projects on the server become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that. Keep one on this device to go on working on it, or export the others.',
+    )
+    expect(text(item(view, 'project_p2', 'keep'))).toContain('Keep on this device')
+    expect(item(view, 'project_p2', 'chooseWritable')).toBeNull()
+    // p1 still carries the choice from a plan that synced; on Free nothing stays writable.
+    expect(view.querySelector('[data-keep-writable]')).toBeNull()
+  })
+
+  it('marks no archived project as staying writable, though it kept the choice', async () => {
+    const view = await page({
+      ...ahead(2),
+      server: [
+        project({ projectId: 'p1', dbName: 'project_p1', name: 'Alpha', keepOnDowngrade: true }),
+        project({
+          projectId: 'p4',
+          dbName: 'project_p4',
+          name: 'Delta',
+          archived: true,
+          keepOnDowngrade: true,
+        }),
+      ],
+      // The owner's copy of the archive: a remnant row, which carries the server's flag.
+      local: [entry({ dbName: 'project_p4', projectId: 'p4', name: 'Delta' })],
+    })
+    expect(view.querySelector('[data-row="project_p1"] [data-keep-writable]')).not.toBeNull()
+    expect(view.querySelector('[data-row="project_p4"]')).not.toBeNull()
+    expect(view.querySelector('[data-row="project_p4"] [data-keep-writable]')).toBeNull()
+  })
+
+  it('says, when keeping one before a change to Free, that the server copy is writable until then', async () => {
+    const view = await page({ ...ahead(), plan: 'home', pendingChange: { plan: 'free', at: AT } })
+    await choose(view, 'project_p2', 'keep')
+
+    const said = text(find(view, '[data-confirm-dialog][open] [data-server-stays]'))
+    expect(said).toContain('stays as it is until your plan changes')
+  })
+
+  it('takes the choice from the list read again, never flipping it itself (backend PR #111)', async () => {
+    const view = await page(ahead(2))
+    await choose(view, 'project_p2', 'chooseWritable')
+    await settled(view)
+
+    // Saved and re-read, but this page's list has not changed: no tag yet.
+    expect(recorded.refreshed).toBe(1)
+    expect(view.querySelector('[data-row="project_p2"] [data-keep-writable]')).toBeNull()
+
+    // The re-read list says it is chosen: now it shows.
+    view.input = {
+      ...view.input,
+      server: (view.input.server ?? []).map((listed) =>
+        listed.projectId === 'p2' ? { ...listed, keepOnDowngrade: true } : listed,
+      ),
+    }
+    await view.updateComplete
+    expect(view.querySelector('[data-row="project_p2"] [data-keep-writable]')).not.toBeNull()
+  })
+
+  it('never sends readOnly and keepOnDowngrade together (400, backend PR #111)', async () => {
+    // A read-only project during the grace, with a change ahead: both choices apply to it.
+    const view = await page({
+      ...ahead(2),
+      server: [
+        project({
+          projectId: 'p2',
+          dbName: 'project_p2',
+          name: 'Beta',
+          keepOnDowngrade: false,
+          readOnly: true,
+          graceUntil: 1_893_456_000,
+        }),
+        project({ projectId: 'p3', dbName: 'project_p3', name: 'Gamma', keepOnDowngrade: false }),
+      ],
+    })
+
+    await choose(view, 'project_p2', 'keepActive')
+    await settled(view)
+    await choose(view, 'project_p2', 'chooseWritable')
+    await settled(view)
+
+    expect(recorded.updated).toEqual([
+      ['p2', { readOnly: false }],
+      ['p2', { keepOnDowngrade: true }],
+    ])
+  })
+
+  it('says why when the server refuses the choice (403 not-the-owner)', async () => {
+    updateFails = new ProjectUpdateError('not-the-owner')
+    const view = await page(ahead(2))
+
+    await choose(view, 'project_p2', 'chooseWritable')
+    await settled(view)
+    expect(text(find(view, '[data-error]'))).toContain('Only the owner can choose this')
+    expect(recorded.refreshed).toBe(1)
+  })
+
+  it.each([
+    // Today's backend, before PR #111, refuses the unknown field (400) or an unknown project (404).
+    ['refused', 'The server did not accept this'],
+    ['not-found', 'This project is no longer on the server'],
+  ] as const)(
+    'says it calmly when the server answers the choice with %s',
+    async (reason, words) => {
+      updateFails = new ProjectUpdateError(reason)
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        const view = await page(ahead(2))
+
+        await choose(view, 'project_p2', 'chooseWritable')
+        await settled(view)
+        expect(text(find(view, '[data-error]')).trim()).toBe(words)
+        expect(recorded.refreshed).toBe(1)
+        // A known refusal, not a fault: nothing is logged, and the page goes on.
+        expect(logged).not.toHaveBeenCalled()
+        expect(view.querySelector('[data-row="project_p2"]')).not.toBeNull()
+      } finally {
+        logged.mockRestore()
+      }
+    },
+  )
+
+  it('against a backend without keepOnDowngrade, announces the change but offers no choice', async () => {
+    // The frontend deploys before backend PR #111: an older list carries no field at all.
+    const view = await page({
+      ...ahead(2),
+      server: [
+        project({ projectId: 'p1', dbName: 'project_p1', name: 'Alpha' }),
+        project({ projectId: 'p2', dbName: 'project_p2', name: 'Beta' }),
+      ],
+    })
+    expect(view.querySelector('[data-plan-change]')).not.toBeNull()
+    expect(item(view, 'project_p1', 'chooseWritable')).toBeNull()
+    expect(item(view, 'project_p2', 'unchooseWritable')).toBeNull()
+    expect(view.querySelector('[data-keep-writable]')).toBeNull()
+  })
+
+  it('says nothing while no change is scheduled', async () => {
+    // Today's backend before PR #108: /profile carries no pendingChange, though the list may
+    // already report the choice. Neither the callout, the tag nor the choice may show.
+    const { pendingChange: _p, ...none } = ahead(2)
+    const view = await page(none)
+    expect(view.querySelector('[data-plan-change]')).toBeNull()
+    expect(view.querySelector('[data-keep-writable]')).toBeNull()
+    for (const row of ['project_p1', 'project_p2']) {
+      expect(item(view, row, 'chooseWritable')).toBeNull()
+      expect(item(view, row, 'unchooseWritable')).toBeNull()
+    }
+  })
+
+  it('says it in German, formally', async () => {
+    await activateLocale('de')
+    const view = await page(ahead(2))
+    expect(text(find(view, '[data-plan-change]')).trim()).toBe(
+      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Er umfasst 2 Projekte; Sie haben 3 auf dem Server. Wählen Sie die, die bearbeitbar bleiben (1 von 2 gewählt). Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten. Das übrige wird dann schreibgeschützt. Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.',
+    )
+    expect(text(find(view, '[data-keep-writable]'))).toContain('Bleibt bearbeitbar')
   })
 })

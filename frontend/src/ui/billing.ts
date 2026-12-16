@@ -75,6 +75,24 @@ export interface Billing {
   readonly currentPeriodEnd?: string
   /** True when the subscription ends at {@link currentPeriodEnd} instead of renewing. */
   readonly cancelAtPeriodEnd: boolean
+  /**
+   * A plan change Stripe has scheduled (#397, backend #98): `{ plan, at }`, `at` an ISO-8601
+   * instant; absent when nothing is scheduled, and `null` is read the same way. Left unchecked
+   * here, so a malformed one never costs the rest of the subscription: read it through
+   * {@link pendingChangeOf}. Absent from today's backend, so nothing is announced until it ships.
+   * TODO(backend PR #108): the contract mirror lands in openapi.yaml after #108 merges.
+   */
+  readonly pendingChange?: unknown
+}
+
+/**
+ * A plan change scheduled for the end of the paid period (ADR 0025), as this client reads it.
+ */
+export interface PendingChange {
+  /** The plan the account changes to. */
+  readonly plan: Plan
+  /** When, in seconds since the epoch, as the page's other dates are. */
+  readonly at: number
 }
 
 const isStatus = (value: unknown): value is BillingStatus =>
@@ -89,6 +107,21 @@ export function isBilling(value: unknown): value is Billing {
     typeof billing.cancelAtPeriodEnd === 'boolean' &&
     (billing.currentPeriodEnd === undefined || typeof billing.currentPeriodEnd === 'string')
   )
+}
+
+/**
+ * The scheduled plan change, when the subscription reports a readable one: a plan this build
+ * knows and an instant that parses. Anything else reads as nothing scheduled, since announcing a
+ * change on a guess would be worse than announcing none.
+ */
+export function pendingChangeOf(billing: Billing | undefined): PendingChange | undefined {
+  const raw = billing?.pendingChange
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const { plan: rawPlan, at: rawAt } = raw as Record<string, unknown>
+  const plan = readPlan(rawPlan)
+  const at = typeof rawAt === 'string' ? Date.parse(rawAt) : Number.NaN
+  if (plan === undefined || Number.isNaN(at)) return undefined
+  return { plan, at: Math.floor(at / 1000) }
 }
 
 /** Whether the account has a subscription that can still charge it; see {@link CHARGES}. */

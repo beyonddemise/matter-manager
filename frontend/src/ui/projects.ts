@@ -62,6 +62,13 @@ export interface ProjectPatch {
    * with `archived` (the contract answers that with a 400).
    */
   readonly readOnly?: boolean
+  /**
+   * The owner's choice ahead of a scheduled downgrade (#397): `true` keeps the project among
+   * those that stay writable, `false` withdraws the choice. Owner only, on any plan or state;
+   * anybody else is refused `403 not-the-owner`.
+   * TODO(backend PR #111): mirrored into openapi.yaml with the backend's contract once merged.
+   */
+  readonly keepOnDowngrade?: boolean
 }
 
 /** A project, as `GET /projects` and `POST /projects` both return it. */
@@ -110,6 +117,14 @@ export interface Project {
    * (`archivedAt` plus 90 days). Present only while archived.
    */
   readonly deleteAfter?: number
+  /**
+   * The owner chose to keep it writable when a scheduled downgrade takes effect (#397, ADR
+   * 0025); the server then takes chosen projects first. Required in the contract (backend PR
+   * #111) and sent to every participant, but absent from an older backend: its presence is how
+   * the page knows the choice can be made at all, so absent stays absent, never `false`.
+   * TODO(backend PR #111): mirrored into openapi.yaml with the backend's contract once merged.
+   */
+  readonly keepOnDowngrade?: boolean
 }
 
 /** The read-only grace lifecycle fields of a {@link Project}, as {@link readLifecycle} reads them. */
@@ -151,10 +166,32 @@ export function readLifecycle(raw: {
   }
 }
 
-/** A project from the API, its lifecycle read by {@link readLifecycle} and nothing else changed. */
+/**
+ * A project from the API, its lifecycle read by {@link readLifecycle} and its downgrade choice
+ * by {@link readKeepOnDowngrade}; nothing else changed.
+ */
 function parsed(raw: Project): Project {
-  const { readOnly: _r, graceUntil: _g, autoArchived: _a, deleteAfter: _d, ...rest } = raw
-  return { ...rest, ...readLifecycle(raw) }
+  const {
+    readOnly: _r,
+    graceUntil: _g,
+    autoArchived: _a,
+    deleteAfter: _d,
+    keepOnDowngrade: _k,
+    ...rest
+  } = raw
+  return { ...rest, ...readLifecycle(raw), ...readKeepOnDowngrade(raw) }
+}
+
+/**
+ * The owner's choice to keep a project writable after a scheduled downgrade (#397): kept when
+ * it is a boolean, dropped otherwise. An older backend, or a list cached from one, sends none,
+ * and the page then offers no choice it could not save (the deploy-order rule: the frontend
+ * ships before backend PR #111).
+ */
+export function readKeepOnDowngrade(raw: { readonly keepOnDowngrade?: unknown }): {
+  readonly keepOnDowngrade?: boolean
+} {
+  return typeof raw.keepOnDowngrade === 'boolean' ? { keepOnDowngrade: raw.keepOnDowngrade } : {}
 }
 
 /** Why creating a project did not work. The view turns each of these into a sentence. */
