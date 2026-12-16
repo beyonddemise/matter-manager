@@ -1,7 +1,9 @@
+import '@awesome.me/webawesome-pro/dist/components/button/button.js'
 import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { describe, expect, it } from 'vitest'
 import { EXCLUDED_THEMES, PALETTES, THEMES } from '../../../src/ui/theme.js'
 import { contrastRatio, PAIRS, type Pair, resolvePair, WA_THEMES } from './support/contrast.js'
+import '../../../src/ui/styles/app.css'
 
 /**
  * #70 warned that `premium` rendered a pale brand button with a low-contrast label, and `matter`
@@ -150,4 +152,43 @@ describe('the status tags', () => {
       }
     },
   )
+})
+
+describe('the locked project slot (#388)', () => {
+  /**
+   * "Upgrade to unlock" is muted on purpose, but it is an offer a reader must be able to read.
+   * Its label is drawn as quiet text on the page surface, the `textQuiet` pair every look above
+   * is held to; this holds a real locked slot's button, through the application's stylesheet,
+   * to that pair — so a change to `app.css` or to what a plain button's label uses fails here
+   * rather than passing on a pair nothing draws with.
+   */
+  it.each(SCHEMES)('draws its label as quiet text on the page, at AA, in %s', async (scheme) => {
+    const host = document.createElement('div')
+    host.className = `wa-theme-glossy wa-palette-anodized ${scheme}`
+    host.style.backgroundColor = 'var(--wa-color-surface-default)'
+    const slot = document.createElement('li')
+    slot.className = 'app-project-slot'
+    slot.setAttribute('data-slot-locked', '')
+    const button = document.createElement('wa-button') as HTMLElement & {
+      updateComplete: Promise<unknown>
+    }
+    button.setAttribute('appearance', 'plain')
+    button.setAttribute('size', 's')
+    button.textContent = 'Upgrade to unlock'
+    slot.append(button)
+    host.append(slot)
+    document.body.append(host)
+    try {
+      await button.updateComplete
+      const part = button.shadowRoot?.querySelector('[part~="button"]')
+      if (!part) throw new Error('the button part is missing')
+      const drawn = getComputedStyle(part).color
+      const expected = resolvePair('glossy', 'anodized', scheme, 'textQuiet')
+      expect(drawn).toBe(expected.foreground)
+      expect(getComputedStyle(slot).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+      expect(contrastRatio(drawn, expected.background)).toBeGreaterThanOrEqual(AA)
+    } finally {
+      host.remove()
+    }
+  })
 })

@@ -11,6 +11,7 @@ import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { userEvent } from 'vitest/browser'
 import { type LocalProjectEntry, ProjectLockedError } from '../../../src/data/index.js'
 import { CURRENT_PROJECT_KEY } from '../../../src/ui/current-project.js'
 import {
@@ -87,6 +88,8 @@ interface Recorded {
   refreshed: number
   /** Pushes and patches, in the order they happened, as `push:<id>` and `patch:<id>`. */
   readonly sequence: string[]
+  /** The control each "Upgrade to unlock" handed the shell, for focus to return to (#388). */
+  readonly upgrades: HTMLElement[]
 }
 
 let recorded: Recorded
@@ -153,6 +156,7 @@ beforeEach(() => {
     syncedCreates: [],
     refreshed: 0,
     sequence: [],
+    upgrades: [],
   }
   pushFails = undefined
   actionAnswer = async () => {}
@@ -237,6 +241,7 @@ async function page(input: Partial<ProjectsInput> = {}): Promise<ProjectsView> {
       .refresh=${async () => {
         recorded.refreshed += 1
       }}
+      .upgrade=${(opener: HTMLElement) => recorded.upgrades.push(opener)}
     ></projects-view>
   `)) as ProjectsView
   await element.updateComplete
@@ -274,12 +279,11 @@ const fieldOf = (container: Element, field: string): unknown =>
 const text = (element: Element | null): string => element?.textContent?.replace(/\s+/g, ' ') ?? ''
 
 describe('the free plan', () => {
-  it('asks to create the first project, and creates it on this device', async () => {
+  it('creates the first project in its empty slot, on this device', async () => {
     const view = await page()
 
-    expect(text(find(view, '[data-create-card]'))).toContain('Create your project')
-    type(view, '[data-create-card] [data-field="name"]', 'Musterstraße 12')
-    await click(view, '[data-create-card] [data-create]')
+    type(view, '[data-slot-empty] [data-field="name"]', 'Musterstraße 12')
+    await click(view, '[data-slot-empty] [data-create]')
     await settled(view)
 
     expect(recorded.localCreated).toEqual([{ name: 'Musterstraße 12' }])
@@ -290,30 +294,77 @@ describe('the free plan', () => {
   it('does not create a project without a name', async () => {
     const view = await page()
 
-    await click(view, '[data-create-card] [data-create]')
+    await click(view, '[data-slot-empty] [data-create]')
     await settled(view)
 
     expect(recorded.localCreated).toEqual([])
     expect(text(view.querySelector('[data-error]'))).toContain('name')
   })
 
-  it('offers to continue with the one project, and to upgrade', async () => {
+  it('lists its one project in the slot layout Home uses, and offers to upgrade (#388)', async () => {
     const view = await page({ local: [entry()] })
 
-    expect(text(find(view, '[data-open]'))).toContain('Continue with “Alpha”')
-    expect(view.querySelector('[data-upgrade-hint]')).not.toBeNull()
-    expect(view.querySelector('[data-create-card]')).toBeNull()
-  })
-
-  it('keeps the create card beside the project while a larger free limit has room (ADR 0020)', async () => {
-    const view = await page({ local: [entry()], reportedLimit: 2 })
-
-    expect(text(find(view, '[data-open]'))).toContain('Continue with “Alpha”')
-    expect(view.querySelector('[data-create-card]')).not.toBeNull()
-    // "More than one" would be false for a plan of two.
+    expect(view.querySelector('.app-project-slots [data-row="project_local_a"]')).not.toBeNull()
+    expect(text(find(view, '[data-row="project_local_a"] [data-open]')).trim()).toBe('Open')
+    expect(view.querySelector('[data-slot-empty]')).toBeNull()
     expect(text(find(view, '[data-upgrade-hint]')).trim()).toBe(
       'Upgrade to keep your projects in sync across devices.',
     )
+  })
+
+  it('keeps an empty slot beside the project while a larger free limit has room (ADR 0020)', async () => {
+    const view = await page({ local: [entry()], reportedLimit: 2 })
+
+    expect(view.querySelectorAll('[data-slot-empty]')).toHaveLength(1)
+  })
+
+  it.each([
+    [3, 2],
+    [5, 4],
+  ])(
+    'with Home at %i, shows %i slots locked behind "Upgrade to unlock" (#388)',
+    async (home, locked) => {
+      const view = await page({ local: [entry()], planLimits: { free: 1, home, pro: -1 } })
+
+      const slots = [...view.querySelectorAll('.app-project-slots > li')]
+      expect(
+        slots.map((slot) => (slot.hasAttribute('data-slot-locked') ? 'locked' : 'row')),
+      ).toEqual(['row', ...Array(locked).fill('locked')])
+      expect(text(find(view, '[data-slot-locked]')).trim()).toBe('Upgrade to unlock')
+    },
+  )
+
+  it('shows no locked slot when the matrix is unknown: nothing is guessed', async () => {
+    const view = await page({ local: [entry()] })
+
+    expect(view.querySelector('[data-slot-locked]')).toBeNull()
+  })
+
+  it('makes a locked slot a focusable action that opens the upgrade path by keyboard', async () => {
+    const view = await page({ local: [entry()], planLimits: { home: 3 } })
+    const unlock = find(view, '[data-slot-locked] [data-unlock]') as HTMLElement & {
+      disabled: boolean
+      updateComplete: Promise<unknown>
+    }
+    await unlock.updateComplete
+
+    // Not disabled: a disabled control cannot take focus, and the offer would go unheard.
+    expect(unlock.disabled).toBe(false)
+    unlock.focus()
+    expect(document.activeElement).toBe(unlock)
+    await userEvent.keyboard('{Enter}')
+
+    expect(recorded.upgrades).toEqual([unlock])
+  })
+
+  it('signed out, says to sign in and disables its empty slot', async () => {
+    const view = await page({ session: 'signed-out', server: undefined })
+
+    expect(text(find(view, '[data-hint="signed-out"]'))).toContain('Sign in to sync')
+    const create = find(view, '[data-slot-empty] [data-create]') as HTMLElement & {
+      disabled: boolean
+    }
+    expect(create.disabled).toBe(true)
   })
 
   it('asks for a name on first run, when the adopted catalogue has none', async () => {
@@ -747,16 +798,6 @@ describe('every plan', () => {
     ])
   })
 
-  it('signed out on the free plan, says to sign in and disables the create card', async () => {
-    const view = await page({ session: 'signed-out', server: undefined })
-
-    expect(text(find(view, '[data-hint="signed-out"]'))).toContain('Sign in to sync')
-    const create = find(view, '[data-create-card] [data-create]') as HTMLElement & {
-      disabled: boolean
-    }
-    expect(create.disabled).toBe(true)
-  })
-
   it('says nothing about signing in while the session is still being checked', async () => {
     const view = await page({ session: 'checking', server: undefined })
 
@@ -795,11 +836,12 @@ describe('every plan', () => {
 
   it('speaks German', async () => {
     await activateLocale('de')
-    const view = await page()
+    const view = await page({ local: [entry()], planLimits: { home: 3 } })
 
-    const said = text(find(view, '[data-create-card]'))
-    expect(said).toContain('Ihr Projekt')
-    expect(said).not.toContain('Create your project')
+    const said = text(find(view, '[data-upgrade-hint]'))
+    expect(said).toContain('Geräte')
+    expect(said).not.toContain('Upgrade to keep')
+    expect(text(find(view, '[data-slot-locked]')).trim()).toBe('Zum Freischalten upgraden')
   })
 })
 
