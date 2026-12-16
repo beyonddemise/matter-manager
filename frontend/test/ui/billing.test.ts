@@ -83,6 +83,12 @@ describe('the billing offer', () => {
 })
 
 describe('starting a checkout', () => {
+  it('names Home as member on the wire, until backend #105 is deployed (#384)', async () => {
+    const { calls, fetchImpl } = answering(json(200, { url: 'https://checkout.stripe.com/x' }))
+    await billingApi('/api', fetchImpl).checkout('home')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ plan: 'member' })
+  })
+
   it('POSTs the plan as JSON and answers the Stripe page to go to', async () => {
     const url = 'https://checkout.stripe.com/c/pay/cs_test_1'
     const { calls, fetchImpl } = answering(json(200, { url }))
