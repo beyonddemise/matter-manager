@@ -1804,6 +1804,18 @@
   <source>Labels for <x id="0" equiv-text="${labelCount}"/> selected</source>
   <target>Etiketten für <x id="0" equiv-text="${labelCount}"/> ausgewählte</target>
 </trans-unit>
+<trans-unit id="se93811493aa3ed92">
+  <source>This project holds data from a newer version of Matter Manager. You can view it here, but to change it, update this app first, so nothing is lost.</source>
+  <target>Dieses Projekt enthält Daten aus einer neueren Version von Matter Manager. Sie können es hier ansehen, aber um es zu ändern, aktualisieren Sie zuerst diese App, damit nichts verloren geht.</target>
+</trans-unit>
+<trans-unit id="s8b0432eecbd8b034">
+  <source>Update</source>
+  <target>Aktualisieren</target>
+</trans-unit>
+<trans-unit id="sb0385b31dc5555ee">
+  <source>This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved. Updating reloads the app and clears what you typed here, so note anything you need first; a setup code is also on the device or its label.</source>
+  <target>Dieses Projekt wurde mit einer neueren Version von Matter Manager gespeichert, daher kann diese Version es nicht ändern. Nichts wurde gespeichert. Das Aktualisieren lädt die App neu und löscht Ihre Eingaben hier, notieren Sie also vorher, was Sie brauchen; ein Einrichtungscode steht auch auf dem Gerät oder seinem Etikett.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

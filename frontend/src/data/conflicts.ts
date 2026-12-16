@@ -110,8 +110,16 @@ function bulkFailure(result: unknown): { readonly name?: string } | undefined {
  * not race each other: a read and the change feed can both reach the same conflict at the same
  * moment, and two resolvers would each merge, each write, and one would lose to the other for
  * no reason. The in-flight resolution is shared instead.
+ *
+ * @param mayWrite asked immediately before each of the two writes, the merge and the prune
+ *   (#373): a project of a newer schema must not be merged by a build that may not know every
+ *   shape it holds. Refused before the merge, the winner is answered unresolved; refused between
+ *   the two, the merged document stands and the stale branches wait for the next resolver.
  */
-export function conflictResolver(database: PouchDB.Database): ConflictResolver {
+export function conflictResolver(
+  database: PouchDB.Database,
+  mayWrite: () => Promise<boolean> = async () => true,
+): ConflictResolver {
   /**
    * Resolutions currently running, by document id.
    *
@@ -160,6 +168,7 @@ export function conflictResolver(database: PouchDB.Database): ConflictResolver {
     const merged = withoutConflicts(await merge(winner, losers))
 
     let current = winner
+    if (!(await mayWrite())) return winner
     if (!sameContent(merged, winner)) {
       // Written onto the **winning** branch, whichever revision the merge happened to take its
       // scalars from. The losing branches are about to be deleted, and a merge written onto one
@@ -172,6 +181,7 @@ export function conflictResolver(database: PouchDB.Database): ConflictResolver {
     // interruption leaves a resolved document with a stale conflict on it — which the next read
     // fixes. The other order has a window where the only copy of somebody's remark is a
     // revision that has just been deleted.
+    if (!(await mayWrite())) return current
     await prune(document._id, revisions)
     return current
   }

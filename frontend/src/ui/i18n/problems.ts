@@ -18,6 +18,7 @@
  */
 
 import { msg } from '@lit/localize'
+import { ProjectLockedError, ProjectNeedsUpdateError } from '../../data/index.js'
 import type { DraftProblem } from '../../domain/index.js'
 import type { ImageProblem } from '../scan/image.js'
 
@@ -145,6 +146,40 @@ export function imageMessage(problem: ImageProblem | DraftProblem): string {
       // question `problemMessage` already answers.
       return problemMessage(problem)
   }
+}
+
+/**
+ * Why `data/` refused a write, when it was not a storage failure: the project is locked on this
+ * device (#303), or it holds data from a newer build (#373). Each has its own remedy, so each
+ * has its own sentence, and neither may be reported as "could not save to storage".
+ */
+export type WriteRefusal = 'locked' | 'update'
+
+/** The refusal an error from a repository write stands for, if it is one. */
+export function writeRefusalOf(error: unknown): WriteRefusal | undefined {
+  if (error instanceof ProjectNeedsUpdateError) return 'update'
+  if (error instanceof ProjectLockedError) return 'locked'
+  return undefined
+}
+
+/** What a view says for a refused change: {@link lockedProjectMessage} or {@link needsUpdateMessage}. */
+export function refusedChangeMessage(refusal: WriteRefusal): string {
+  return refusal === 'update' ? needsUpdateMessage() : lockedProjectMessage('change')
+}
+
+/**
+ * What a write refused on a project of a newer schema means (#373): a newer version of the
+ * application wrote data this one does not understand, so it changes nothing there.
+ *
+ * The remedy is the update the shell offers beside it. Honest about its cost (#408 review):
+ * updating reloads the app, and a reload clears what a form holds. Nothing here keeps it across
+ * the reload, because the one way to would be a setup code stored unencrypted (ADR 0022). The
+ * browser still asks before leaving a form with input in it, and the code is on the device.
+ */
+export function needsUpdateMessage(): string {
+  return msg(
+    'This project was saved by a newer version of Matter Manager, so this version cannot change it. Nothing was saved. Updating reloads the app and clears what you typed here, so note anything you need first; a setup code is also on the device or its label.',
+  )
 }
 
 /**
