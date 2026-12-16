@@ -1715,6 +1715,18 @@
   <source>Upgrade to unlock</source>
   <target>Zum Freischalten upgraden</target>
 </trans-unit>
+<trans-unit id="s7c8cffac23823437">
+  <source>Not looked up yet</source>
+  <target>Noch nicht nachgeschlagen</target>
+</trans-unit>
+<trans-unit id="sf1d1e2b2444bad18">
+  <source>Not in the CSA ledger</source>
+  <target>Nicht im CSA-Verzeichnis</target>
+</trans-unit>
+<trans-unit id="s4627e9cb3b348a4a">
+  <source>Manufacturer unknown</source>
+  <target>Hersteller unbekannt</target>
+</trans-unit>
 </body>
 </file>
 </xliff>
