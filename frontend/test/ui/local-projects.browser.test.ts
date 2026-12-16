@@ -32,6 +32,7 @@ import {
   setLocalClient,
 } from '../../src/ui/local-projects.js'
 import type { Profile } from '../../src/ui/profile.js'
+import { projectActionRunning } from '../../src/ui/project-busy.js'
 import { ProjectCreationError } from '../../src/ui/projects.js'
 import { pouchRefreshTokenStore } from '../../src/ui/tokens.js'
 
@@ -125,6 +126,34 @@ describe('local projects', () => {
     expect(await documentCount(dbName)).toBe(0)
     // A fresh handle, not a destroyed one.
     await expect(rawDatabase(dbName).info()).resolves.toMatchObject({ doc_count: 0 })
+  })
+})
+
+describe('creating a local project holds the busy registry (#389)', () => {
+  it('from the first step to the index entry, so nothing reads the gap as an empty index', async () => {
+    // The account's default project is made only while no project action runs: a creation in
+    // flight, its entry not yet indexed, must not look like a device with no project.
+    const creating = createLocalProject({ name: 'Mine' })
+    expect(projectActionRunning()).toBe(true)
+
+    await creating
+
+    expect(projectActionRunning()).toBe(false)
+  })
+
+  it('lets go when the creation fails', async () => {
+    const failing = createLocalProject(
+      { name: 'Mine' },
+      {
+        ...localProjectDefaults,
+        account: async () => {
+          throw new ProjectCreationError('unreachable')
+        },
+      },
+    )
+    expect(projectActionRunning()).toBe(true)
+    await expect(failing).rejects.toThrow()
+    expect(projectActionRunning()).toBe(false)
   })
 })
 

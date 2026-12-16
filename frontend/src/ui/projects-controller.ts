@@ -618,6 +618,9 @@ export class ProjectsController implements ReactiveController {
     generation: number,
   ): Promise<void> {
     if (this.makingDefault !== undefined) return
+    // A creation in flight — by hand, its entry not yet indexed — would make this a second one.
+    // It holds the busy registry until it is indexed; the idle refresh after it reads again.
+    if (projectActionRunning()) return
     const storage = this.host.defaultProjectStorage ?? (() => localStorage)
     const { account } = facts
     const target = defaultProjectTarget({

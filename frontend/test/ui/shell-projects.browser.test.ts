@@ -766,6 +766,30 @@ describe('the default project, My SmartHome (#389)', () => {
     expect(await cache.readLocalProjects()).toEqual([])
   })
 
+  it('makes none while a project is being created by hand: it would be a second one', async () => {
+    // A creation holds the busy registry until its entry is indexed (createLocalProject). A
+    // fresh read landing in that gap sees no project, and must not take that for "none".
+    const end = beginProjectAction()
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
+    let ended = false
+    try {
+      const { element, storage } = await firstRun({ store })
+      await inputSettles(element, (i) => i.server !== undefined, 'no list arrived')
+      await projectsView(element)?.refresh?.()
+      expect(storage().getItem('mm-default-project')).toBeNull()
+
+      // The creation by hand lands, and lets go: the idle refresh finds that project.
+      await store.cache().addLocalProject(entry({ name: 'Mine', account: 'google|1' }))
+      end()
+      ended = true
+      await inputSettles(element, (i) => i.local.length === 1, 'the project never showed')
+      await projectsView(element)?.refresh?.()
+      expect((await store.cache().readLocalProjects()).map((e) => e.name)).toEqual(['Mine'])
+    } finally {
+      if (!ended) end()
+    }
+  })
+
   it('gives a Home account with a project on another device no second one', async () => {
     const { element, store, createSynced } = await firstRun({
       cachedProfile: profile({ plan: 'home', projectLimit: 3 }),

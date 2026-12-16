@@ -41,6 +41,7 @@ import {
   refreshProjectKeyState,
 } from './db/project-database.js'
 import { cachedProfileOf, type Profile } from './profile.js'
+import { beginProjectAction } from './project-busy.js'
 import { type Project, ProjectCreationError } from './projects.js'
 import { pouchRefreshTokenStore } from './tokens.js'
 
@@ -222,6 +223,23 @@ async function writeProjectDocument(
 export async function createLocalProject(
   input: { readonly name: string; readonly client?: string },
   deps: LocalProjectDependencies = localProjectDefaults,
+): Promise<LocalProjectEntry> {
+  // Held until the entry is indexed: every creation ends here — by hand or the account's
+  // default (#389), local or about to be promoted — and a read that lands before the entry would
+  // see an empty index. Holding moves the action epoch, so a read spanning this is dropped, and
+  // the default project waits out a creation in flight instead of making a second one.
+  const end = beginProjectAction()
+  try {
+    return await indexNewLocalProject(input, deps)
+  } finally {
+    end()
+  }
+}
+
+/** The work of {@link createLocalProject}, run while it holds the busy registry. */
+async function indexNewLocalProject(
+  input: { readonly name: string; readonly client?: string },
+  deps: LocalProjectDependencies,
 ): Promise<LocalProjectEntry> {
   // Asked first: a refusal (signed in, account not yet known) must leave nothing behind.
   const account = await deps.account()
