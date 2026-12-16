@@ -521,6 +521,16 @@ const VIEWPORT_UNIT = /\d(?:[sld]?v(?:w|h|i|b|min|max))\b/i
 /** Selectors that reach out of the plan's shadow root, onto its host or beyond. */
 const ESCAPING_SELECTOR = /:host|::slotted|::part/i
 
+/**
+ * Selectors whose answer for the root changes after the sanitiser has asked (#375): a
+ * pseudo-class (`:hover`, `:focus-within`, `:target` hold once rendered, not in the scratch
+ * shadow root) or a sibling combinator (`+`, `~` hold once the consumer puts a node before the
+ * plan). Matched by character, so it also catches `::before`, `[class~=x]` or a `+` in a
+ * string: a rule it catches only loses filter, clip-path and mask, so over-matching costs a
+ * drawing little, and under-matching is the bypass.
+ */
+const STATE_DEPENDENT_SELECTOR = /[:+~]/
+
 /** One DOMPurify instance of our own, so its hooks never reach anybody else's use of it. */
 let purifier: Purifier | undefined
 
@@ -733,18 +743,19 @@ function expandedInstances(
   svg: SVGSVGElement,
   targets: ReadonlyMap<Element, readonly Element[]>,
 ): number | 'cycle' {
-  const markers = markerEdges(svg)
-  // Each edge carries how many times its target is painted: once for a child or a `<use>`,
-  // once per vertex for a marker.
-  const edges = (element: Element): Array<[Element, number]> => [
-    ...[...element.children].map((child): [Element, number] => [child, 1]),
-    ...(targets.get(element) ?? []).map((target): [Element, number] => [target, 1]),
+  const markers = markerEdges(svg, targets)
+  // Each edge carries how many times its target is painted (once for a child or a `<use>`,
+  // once per vertex for a marker) and what each paint costs beyond the target's own count: a
+  // marker's vertices (#375), since painting a marker redraws every one of them.
+  const edges = (element: Element): Edge[] => [
+    ...[...element.children].map((child): Edge => [child, 1, 0]),
+    ...(targets.get(element) ?? []).map((target): Edge => [target, 1, 0]),
     ...(markers.get(element) ?? []),
   ]
   const cap = PLAN_MAX_INSTANCES + 1
   const counted = new Map<Element, number>()
   const onPath = new Set<Element>()
-  type Frame = { element: Element; next: Array<[Element, number]> | undefined }
+  type Frame = { element: Element; next: Edge[] | undefined }
   const stack: Frame[] = [{ element: svg, next: undefined }]
   while (stack.length > 0) {
     const frame = stack[stack.length - 1] as Frame
@@ -764,37 +775,93 @@ function expandedInstances(
     stack.pop()
     onPath.delete(frame.element)
     let total = 1
-    for (const [next, times] of frame.next)
-      total = Math.min(cap, total + times * (counted.get(next) ?? 0))
+    for (const [next, times, extra] of frame.next)
+      total = Math.min(cap, total + times * ((counted.get(next) ?? 0) + extra))
     counted.set(frame.element, total)
   }
   return counted.get(svg) ?? 1
 }
 
+/**
+ * An edge of the instance graph: the element reached, how many times it is painted, and what
+ * each paint costs on top of the element's own count.
+ */
+type Edge = [target: Element, times: number, extra: number]
+
 /** The attributes that put a marker on a shape. CSS cannot: the sanitiser drops it there. */
 const MARKER_ATTRIBUTES = ['marker-start', 'marker-mid', 'marker-end']
 
-/** Shapes a marker is drawn on. */
-const MARKABLE = 'path, line, polyline, polygon'
+/** Shapes a marker is drawn on, and the `<use>` copies that may hold more of them. */
+const MARKABLE = 'path, line, polyline, polygon, use'
 
 /**
- * How many vertices a shape and everything inside it can put a marker on. Crude on purpose and
- * never low: every run of digits and every command letter in `d` or `points` counts as a
- * vertex of its own. Every number holds a digit run and two numbers never share one, and a
- * `z` with no numbers is a vertex too, so the count cannot fall below the true one. It
- * over-counts a path by at least half and an arc by more, which only spends budget.
+ * Counts, for any element, how many vertices it and everything inside it can put a marker on,
+ * with every `<use>` counted as the copy it renders (#375): a marker set on a `<use>`, or on a
+ * group around one, is inherited by the copied shapes, so a count that stopped at the `<use>`
+ * let a 200,000-vertex path take a marker on every vertex while counting none.
+ *
+ * Crude on purpose and never low: every run of digits and every command letter in `d` or
+ * `points` counts as a vertex of its own. Every number holds a digit run and two numbers never
+ * share one, and a `z` with no numbers is a vertex too, so the count cannot fall below the true
+ * one. It over-counts a path by at least half and an arc by more, which only spends budget.
+ *
+ * Memoised per element and capped like the instance count, because uses multiply. A `<use>`
+ * cycle counts nothing more here: {@link expandedInstances} refuses the plan for it anyway.
+ * Iterative, with an explicit stack, for the reason that walk is: a chain of twenty thousand
+ * uses passes every size limit and would overflow a recursive count before the budget is
+ * checked, failing the import with a `RangeError` instead of a refusal (#404 review).
  */
-function markableVertices(element: Element): number {
-  let total = 0
-  for (const shape of [element, ...element.querySelectorAll(MARKABLE)]) {
-    const name = shape.localName
-    if (name === 'line') total += 2
-    else if (name === 'path' || name === 'polyline' || name === 'polygon') {
-      const text = shape.getAttribute(name === 'path' ? 'd' : 'points') ?? ''
-      total += (text.match(/\d+|[a-z]/gi)?.length ?? 0) + 1
+function vertexCounter(
+  targets: ReadonlyMap<Element, readonly Element[]>,
+): (element: Element) => number {
+  const cap = PLAN_MAX_INSTANCES + 1
+  const counted = new Map<Element, number>()
+
+  /** The vertices of an element's own shapes, and the `<use>` targets inside it. */
+  const ownPart = (element: Element): { own: number; reached: Element[] } => {
+    let own = 0
+    const reached: Element[] = []
+    for (const shape of [element, ...element.querySelectorAll(MARKABLE)]) {
+      const name = shape.localName
+      if (name === 'line') own += 2
+      else if (name === 'path' || name === 'polyline' || name === 'polygon') {
+        const text = shape.getAttribute(name === 'path' ? 'd' : 'points') ?? ''
+        own += (text.match(/\d+|[a-z]/gi)?.length ?? 0) + 1
+      } else if (name === 'use') reached.push(...(targets.get(shape) ?? []))
+      own = Math.min(cap, own)
     }
+    return { own, reached }
   }
-  return total
+
+  return (root: Element): number => {
+    type Frame = { element: Element; own: number; reached: Element[] | undefined }
+    const onPath = new Set<Element>()
+    const stack: Frame[] = [{ element: root, own: 0, reached: undefined }]
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1] as Frame
+      if (frame.reached === undefined) {
+        if (counted.has(frame.element)) {
+          stack.pop()
+          continue
+        }
+        const { own, reached } = ownPart(frame.element)
+        frame.own = own
+        frame.reached = reached
+        onPath.add(frame.element)
+        // A target already on the path is a cycle: it is not entered, and adds nothing below.
+        for (const next of reached)
+          if (!counted.has(next) && !onPath.has(next))
+            stack.push({ element: next, own: 0, reached: undefined })
+        continue
+      }
+      stack.pop()
+      onPath.delete(frame.element)
+      let total = frame.own
+      for (const next of frame.reached) total = Math.min(cap, total + (counted.get(next) ?? 0))
+      counted.set(frame.element, total)
+    }
+    return counted.get(root) ?? 0
+  }
 }
 
 /**
@@ -803,26 +870,33 @@ function markableVertices(element: Element): number {
  * Markers multiply painting: one 300-vertex path drawing a 300-vertex marker that draws
  * another is 300³ paints from 6 KB (third security review of #367). The sanitiser keeps
  * markers to one level, as attributes only, outside any `<marker>`; this puts that one level in
- * the instance budget as (vertices of the element and everything that inherits from it) ×
- * (the marker's own counted size). A marker reached again through `<use>` is multiplied by the
- * graph walk like anything else a `<use>` copies.
+ * the instance budget as (vertices of the element and everything that inherits from it, `<use>`
+ * copies included) × (the marker's own counted size plus its vertices). The vertices are added
+ * because a marker of two elements can hold a 50,000-vertex path, and every paint redraws all
+ * of it (#375). A marker reached again through `<use>` is multiplied by the graph walk like
+ * anything else a `<use>` copies.
  */
-function markerEdges(svg: SVGSVGElement): Map<Element, Array<[Element, number]>> {
+function markerEdges(
+  svg: SVGSVGElement,
+  targets: ReadonlyMap<Element, readonly Element[]>,
+): Map<Element, Edge[]> {
   const byId = new Map<string, Element>()
   for (const element of svg.querySelectorAll('[id]')) {
     const id = element.getAttribute('id') ?? ''
     if (!byId.has(id)) byId.set(id, element)
   }
-  const edges = new Map<Element, Array<[Element, number]>>()
+  const vertices = vertexCounter(targets)
+  const edges = new Map<Element, Edge[]>()
   const selector = MARKER_ATTRIBUTES.map((name) => `[${name}]`).join(', ')
   for (const element of svg.querySelectorAll(selector)) {
-    const reached: Array<[Element, number]> = []
-    const times = markableVertices(element)
+    const reached: Edge[] = []
+    const times = vertices(element)
     for (const name of MARKER_ATTRIBUTES) {
       // The reference rule has already made every url() a fragment, so this only reads it.
       const fragment = /url\(\s*["']?(#[^"')]*)/.exec(element.getAttribute(name) ?? '')?.[1]
       if (fragment === undefined) continue
-      for (const marker of referenceTargets(fragment, byId)) reached.push([marker, times])
+      for (const marker of referenceTargets(fragment, byId))
+        reached.push([marker, times, vertices(marker)])
     }
     if (reached.length > 0) edges.set(element, reached)
   }
@@ -1141,6 +1215,7 @@ function filterStyles(svg: SVGSVGElement, removed: RemovedCounts): void {
   const scratch = svg.ownerDocument.createElement('div').attachShadow({ mode: 'open' })
   scratch.append(svg)
   const reachesRoot = (selector: string) => {
+    if (STATE_DEPENDENT_SELECTOR.test(selector)) return true
     try {
       return svg.matches(selector)
     } catch {

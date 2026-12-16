@@ -147,6 +147,6 @@ test('Home → Free: a kept project still reads every code, offline', async ({ p
   await context.setOffline(true)
   await page.reload()
   await page.locator('[data-row^="project_local_"] [data-open]').click()
-  await page.getByText('Kitchen light').click()
+  await page.getByRole('link', { name: 'Kitchen light', exact: true }).click()
   await expect(page.locator('[data-manual-code]')).toHaveText(MANUAL_CODE)
 })

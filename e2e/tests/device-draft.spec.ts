@@ -50,6 +50,6 @@ test('save a draft, leave, reopen it from the list, and finish it', async ({ pag
   await expect(page).toHaveURL(/#\/devices$/)
   const rows = page.locator('device-list-view [data-device-id]')
   await expect(rows).toHaveCount(1)
-  await expect(rows.getByText('Hall light')).toBeVisible()
+  await expect(rows.getByRole('link', { name: 'Hall light', exact: true })).toBeVisible()
   await expect(page.locator('device-list-view [data-draft-marker]')).toHaveCount(0)
 })
