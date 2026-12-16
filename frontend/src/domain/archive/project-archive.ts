@@ -24,6 +24,7 @@ import { DraftError } from '../documents/draft.js'
 import { planDraftDevice } from '../documents/draft-device.js'
 import { documentTypeOf, uuidOf } from '../documents/ids.js'
 import { planNewDevice } from '../documents/new-device.js'
+import { schemaVersionOf } from '../documents/schema.js'
 import type { CatalogSource, DeviceDocument, StoredDevice, Unsaved } from '../documents/types.js'
 import { isValidRoomPath } from '../rooms/path.js'
 import type { Remark } from '../sync/merge.js'
@@ -48,7 +49,7 @@ export const ARCHIVE_VERSION = 2
  * worse, importing a draft that happens to hold every field as a complete device.
  */
 function versionFor(devices: readonly StoredDevice[]): number {
-  return devices.some((device) => device.status === 'draft') ? 2 : 1
+  return Math.max(1, ...devices.map(schemaVersionOf))
 }
 
 /** The room a device is filed under when the archive gives it none that is usable. */

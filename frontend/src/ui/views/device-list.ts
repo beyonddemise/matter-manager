@@ -1,28 +1,38 @@
 // Rendered by this view and by nothing in the shell, so imported here (#214): they travel in
 // this view's lazy chunk rather than in the entry chunk every visitor parses before first paint.
 import '@awesome.me/webawesome-pro/dist/components/badge/badge.js'
+import '@awesome.me/webawesome-pro/dist/components/checkbox-group/checkbox-group.js'
 import '@awesome.me/webawesome-pro/dist/components/dropdown/dropdown.js'
 import '@awesome.me/webawesome-pro/dist/components/dropdown-item/dropdown-item.js'
 import '@awesome.me/webawesome-pro/dist/components/option/option.js'
+import '@awesome.me/webawesome-pro/dist/components/popover/popover.js'
 import '@awesome.me/webawesome-pro/dist/components/select/select.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing } from 'lit'
 import { isLockedDocument, type ProjectRepositories } from '../../data/index.js'
 import {
+  type BrowseOptions,
   browseDevices,
   countSelected,
   type DeviceGroup,
   type ExportSelection,
+  type FacetCount,
   FIRST_LABEL,
+  facetCounts,
   isWithinRoom,
   LABEL_STOCKS,
   type LabelStock,
+  MAKER_NOT_LISTED,
+  MAKER_NOT_LOOKED_UP,
+  MAKER_UNKNOWN,
   manufacturerName,
+  type PairingFacet,
   ROOM_PATH_SEPARATOR,
   roomPathBreadcrumb,
   type StoredDevice,
   selectForExport,
   splitRoomPath,
+  TEST_VENDOR_NAME,
   uuidOf,
 } from '../../domain/index.js'
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
@@ -40,10 +50,10 @@ import {
 import { ExportCancelled, type InventoryProgress } from '../pdf/progress.js'
 import { fieldValue } from './device-form.js'
 import { draftTag, draftWord, finishButton, shownName } from './draft-marker.js'
-import { pairingTags } from './pairing-tags.js'
+import { pairingLabel, pairingTags } from './pairing-tags.js'
 import { projectLine } from './project-line.js'
 import { roomBreadcrumb, roomSpellings } from './room-breadcrumb.js'
-import { roomFromHash } from './room-filter.js'
+import { devicesHref, filtersFromHash, type ListFacets } from './room-filter.js'
 
 /**
  * The two PDF builders, loaded when somebody asks for a PDF.
@@ -76,6 +86,32 @@ const labelBuilder = () => import('../pdf/labels.js')
 const xlsxBuilder = () => import('../xlsx/export.js')
 
 /**
+ * A filter choice that removes itself when pressed: a small pill button ending in a cross.
+ *
+ * A button rather than `wa-tag with-remove`, whose remove button is out of the tab order: a
+ * tag could only be removed by mouse (WCAG 2.2 2.1.1). Its name is the choice then "Remove",
+ * so a screen reader says what pressing it takes away.
+ *
+ * @param text what is chosen, e.g. `Manufacturer: IKEA`
+ * @param onRemove lifts the choice
+ * @param facet the property, for `data-active-filter`; absent for the room, which is
+ *   `data-room-filter`
+ */
+function removableChoice(text: string, onRemove: () => void, facet?: string) {
+  return html`<wa-button
+    size="s"
+    pill
+    appearance="filled-outlined"
+    data-active-filter=${facet ?? nothing}
+    ?data-room-filter=${facet === undefined}
+    @click=${onRemove}
+  >
+    ${text}
+    <wa-icon slot="end" name="xmark" label=${msg('Remove')}></wa-icon>
+  </wa-button>`
+}
+
+/**
  * The device list: rooms, in order, with what is in them.
  *
  * Every decision about *which* devices and *in what order* is `browseDevices` in `core` — a
@@ -98,6 +134,7 @@ export class DeviceListView extends LitElement {
     projectName: { attribute: false },
     devices: { state: true },
     room: { state: true },
+    facets: { state: true },
     loaded: { state: true },
     failed: { state: true },
     query: { state: true },
@@ -124,6 +161,12 @@ export class DeviceListView extends LitElement {
    * it and the browser's Back button undoes it.
    */
   declare room: string | undefined
+  /**
+   * The manufacturer, product and pairing choices (#394), from the address like {@link room}:
+   * `#/devices?maker=IKEA&pairing=ble`. Back undoes a choice, and a shared link keeps them.
+   * "Show disabled devices" is not among them: it is a view preference, as before #394.
+   */
+  declare facets: ListFacets
   /**
    * Whether the first read has finished.
    *
@@ -185,7 +228,7 @@ export class DeviceListView extends LitElement {
     this.labelStock = LABEL_STOCKS[0] as LabelStock
     this.projectName = ''
     this.devices = []
-    this.room = roomFromHash(window.location.hash)
+    this.readAddress()
     this.loaded = false
     this.failed = false
     this.query = ''
@@ -272,7 +315,35 @@ export class DeviceListView extends LitElement {
    * changes (`#/devices` to `#/devices?room=…` is the same route), so the view has to listen.
    */
   private onHashChange = (): void => {
-    this.room = roomFromHash(window.location.hash)
+    this.readAddress()
+  }
+
+  /** Takes the room and the facet choices from the address. */
+  private readAddress(): void {
+    const filters = filtersFromHash(window.location.hash)
+    this.room = filters.room
+    this.facets = filters.facets
+  }
+
+  /**
+   * Writes new facet choices into the address, keeping the room.
+   *
+   * Applied to the view at once as well, rather than only when the `hashchange` arrives: the
+   * event is asynchronous, and a list that lags a tick behind the box just ticked looks broken.
+   * The event then re-reads the same choices, which changes nothing.
+   */
+  private chooseFacets(facets: ListFacets): void {
+    this.facets = facets
+    window.location.hash = devicesHref({
+      ...(this.room === undefined ? {} : { room: this.room }),
+      facets,
+    })
+  }
+
+  /** How many choices narrow or widen the list: facet values, plus "show disabled". */
+  private activeFilterCount(): number {
+    const { makers, products, pairing } = this.facets
+    return makers.length + products.length + pairing.length + (this.includeDisabled ? 1 : 0)
   }
 
   private async load(): Promise<void> {
@@ -311,16 +382,22 @@ export class DeviceListView extends LitElement {
    * German rather than after it.
    */
   private groups(): readonly DeviceGroup[] {
-    return browseDevices(this.devices, {
+    return browseDevices(this.devices, this.browseOptions())
+  }
+
+  /** Everything that narrows the list, for {@link groups} and the filter's counts alike. */
+  private browseOptions(): BrowseOptions {
+    return {
       query: this.query,
       ...(this.room === undefined ? {} : { room: this.room }),
       includeDisabled: this.includeDisabled,
+      facets: this.facets,
       compare: displayOrder(),
       // The stored name is English; people search for what the interface shows (#248).
       testVendorTerm: msg('Test vendor'),
       // A draft is found by the word its marker shows (#358).
       draftTerm: draftWord(),
-    })
+    }
   }
 
   private onSearch(event: Event): void {
@@ -368,6 +445,11 @@ export class DeviceListView extends LitElement {
         (other) => other.path !== path && other.path !== '' && isWithinRoom(other.path, path),
       )
     const segments = splitRoomPath(group.path)
+    // When the list is narrowed a room export takes only what is shown, so it says how many
+    // (#394): "Export this room" would read as the whole room.
+    const shownIn = (path: string) =>
+      this.narrowed() ? countSelected(groups, { kind: 'room', path }) : undefined
+    const single = shownIn(group.path)
 
     if (segments.length === 1) {
       return html`<wa-button
@@ -378,7 +460,13 @@ export class DeviceListView extends LitElement {
         @click=${() => void this.onExport({ kind: 'room', path: group.path })}
       >
         <wa-icon slot="start" name="file-pdf"></wa-icon>
-        ${hasRoomsBelow(group.path) ? msg('Export this room and its sub-rooms') : msg('Export this room')}
+        ${
+          single !== undefined
+            ? msg(str`Export ${single} shown in this room`)
+            : hasRoomsBelow(group.path)
+              ? msg('Export this room and its sub-rooms')
+              : msg('Export this room')
+        }
       </wa-button>`
     }
 
@@ -408,6 +496,12 @@ export class DeviceListView extends LitElement {
                   desc: 'Follows a room name in the export menu: "Ground Floor, Kitchen, and its sub-rooms".',
                 })
               : nothing
+          }${
+            shownIn(path) === undefined
+              ? nothing
+              : msg(str` (${shownIn(path)} shown)`, {
+                  desc: 'Follows a room in the export menu when the list is filtered.',
+                })
           }
         </wa-dropdown-item>`,
       )}
@@ -553,7 +647,206 @@ export class DeviceListView extends LitElement {
   }
 
   /**
-   * The room the list is filtered to, as a tag that removes the filter.
+   * The words for a manufacturer value: the name, or what stands in for one (#394).
+   *
+   * The test vendor's stored name is English, so it is translated here as on the card.
+   */
+  private makerLabel(value: string): string {
+    if (value === MAKER_NOT_LOOKED_UP) return msg('Not looked up yet')
+    if (value === MAKER_NOT_LISTED) return msg('Not in the CSA ledger')
+    if (value === MAKER_UNKNOWN) return msg('Manufacturer unknown')
+    if (value === TEST_VENDOR_NAME) return msg('Test vendor')
+    return value
+  }
+
+  /**
+   * One property's choices as a labelled checkbox group (#394).
+   *
+   * Each box carries its count, so a person sees what ticking it would show before they do.
+   * Ticking writes the address; the list follows from there.
+   */
+  private renderFacetGroup<T extends string>(
+    facet: 'maker' | 'product' | 'pairing',
+    label: string,
+    offered: readonly FacetCount<T>[],
+    chosen: readonly T[],
+    labelOf: (value: T) => string,
+    write: (next: readonly T[]) => ListFacets,
+  ) {
+    if (offered.length === 0) return nothing
+    return html`<wa-checkbox-group data-facet=${facet} label=${label} size="s">
+      ${offered.map(
+        ({ value, count }) => html`<wa-checkbox
+          value=${value}
+          .checked=${chosen.includes(value)}
+          @change=${(event: Event) => {
+            const ticked = (event.target as { checked?: unknown }).checked === true
+            const rest = chosen.filter((other) => other !== value)
+            this.chooseFacets(write(ticked ? [...rest, value] : rest))
+          }}
+        >
+          ${labelOf(value)} (${count})
+        </wa-checkbox>`,
+      )}
+    </wa-checkbox-group>`
+  }
+
+  /**
+   * The Filter button and its popover (#394): manufacturer, product, pairing method, and
+   * whether disabled devices show: every way of narrowing the list besides search and room.
+   *
+   * A popover rather than a dialog: it is a quick, non-modal choice beside the list it changes,
+   * and Web Awesome's popover closes on Escape and outside clicks. The counts come from
+   * `facetCounts`, over everything *but* the property counted, so the products offered narrow
+   * to the chosen manufacturers.
+   */
+  private renderFilter() {
+    const counts = facetCounts(this.devices, this.browseOptions())
+    const { makers, products, pairing } = this.facets
+    const active = this.activeFilterCount()
+    return html`
+      <wa-button id=${this.filterButtonId} data-filter-button appearance="outlined">
+        <wa-icon slot="start" name="filter"></wa-icon>
+        ${msg('Filter')}
+        ${
+          active === 0
+            ? nothing
+            : html`<wa-badge slot="end" pill aria-hidden="true">${active}</wa-badge>
+                <span class="wa-visually-hidden">${msg(str`, active filters: ${active}`)}</span>`
+        }
+      </wa-button>
+      <wa-popover for=${this.filterButtonId} placement="bottom-end" class="app-filter-popover">
+        <div class="wa-stack wa-gap-m">
+          ${this.renderFacetGroup(
+            'maker',
+            msg('Manufacturer'),
+            counts.makers,
+            makers,
+            (value) => this.makerLabel(value),
+            (next) => ({ ...this.facets, makers: next }),
+          )}
+          ${this.renderFacetGroup(
+            'product',
+            msg('Product'),
+            counts.products,
+            products,
+            (value) => value,
+            (next) => ({ ...this.facets, products: next }),
+          )}
+          ${this.renderFacetGroup<PairingFacet>(
+            'pairing',
+            msg('Pairing method'),
+            counts.pairing,
+            pairing,
+            pairingLabel,
+            (next) => ({ ...this.facets, pairing: next }),
+          )}
+          <wa-checkbox
+            data-include-disabled
+            size="s"
+            .checked=${this.includeDisabled}
+            @change=${this.onToggleDisabled}
+          >
+            ${msg('Show disabled devices')}
+          </wa-checkbox>
+        </div>
+      </wa-popover>
+    `
+  }
+
+  /** The popover's anchor id, per list instance for the reason {@link headingId} gives. */
+  private get filterButtonId(): string {
+    return `${this.instanceId}-filter`
+  }
+
+  /**
+   * The choices in force, as removable tags, with Clear all and how many devices are shown.
+   *
+   * The count is a polite live region (`role="status"`), so a screen reader hears the result of
+   * a tick or a search without leaving the control (WCAG 2.2 4.1.3). It says something only
+   * when the list is narrowed: "12 of 12 shown" after every keystroke would be noise.
+   */
+  private renderActiveFilters(groups: readonly DeviceGroup[]) {
+    const { makers, products, pairing } = this.facets
+    const remove = (next: ListFacets) => () => this.chooseFacets(next)
+    const tag = (facet: string, text: string, onRemove: () => void) =>
+      removableChoice(text, onRemove, facet)
+    const shown = groups.reduce((sum, group) => sum + group.devices.length, 0)
+    const total = this.devices.length
+    const anyChoice = this.room !== undefined || this.activeFilterCount() > 0
+    return html`
+      <div class="wa-cluster wa-gap-xs wa-align-items-center">
+        ${this.renderRoomFilter()}
+        ${makers.map((value) =>
+          tag(
+            'maker',
+            // "Manufacturer: Manufacturer unknown" would say it twice.
+            value === MAKER_UNKNOWN
+              ? msg('Manufacturer unknown')
+              : msg(str`Manufacturer: ${this.makerLabel(value)}`),
+            remove({ ...this.facets, makers: makers.filter((other) => other !== value) }),
+          ),
+        )}
+        ${products.map((value) =>
+          tag(
+            'product',
+            msg(str`Product: ${value}`),
+            remove({ ...this.facets, products: products.filter((other) => other !== value) }),
+          ),
+        )}
+        ${pairing.map((value) =>
+          tag(
+            'pairing',
+            msg(str`Pairing: ${pairingLabel(value)}`),
+            remove({ ...this.facets, pairing: pairing.filter((other) => other !== value) }),
+          ),
+        )}
+        ${
+          this.includeDisabled
+            ? tag('disabled', msg('Disabled devices shown'), () => {
+                this.includeDisabled = false
+              })
+            : nothing
+        }
+        ${
+          anyChoice
+            ? html`<wa-button data-clear-filters size="s" appearance="plain" @click=${this.clearFilters}>
+                ${msg('Clear all')}
+              </wa-button>`
+            : nothing
+        }
+        <small class="app-empty" role="status" data-shown-count>
+          ${this.loaded && shown !== total ? msg(str`${shown} of ${total} devices shown`) : ''}
+        </small>
+      </div>
+    `
+  }
+
+  /** Lifts every choice: the room, the facets and "show disabled". The search stays typed. */
+  private clearFilters = (): void => {
+    this.includeDisabled = false
+    this.room = undefined
+    this.facets = { makers: [], products: [], pairing: [] }
+    window.location.hash = '#/devices'
+    // Clear all removes itself, and focus would fall to the page (WCAG 2.2 2.4.3). The Filter
+    // button is where the choices it lifted were made, so it is where focus goes.
+    void this.updateComplete.then(() => {
+      ;(this.querySelector('[data-filter-button]') as HTMLElement | null)?.focus()
+    })
+  }
+
+  /** Whether anything but "show disabled" narrows the list, so the exports must say so. */
+  private narrowed(): boolean {
+    const { makers, products, pairing } = this.facets
+    return (
+      this.room !== undefined ||
+      this.query.trim() !== '' ||
+      makers.length + products.length + pairing.length > 0
+    )
+  }
+
+  /**
+   * The room the list is filtered to, as a choice that removes the filter when pressed.
    *
    * Removing it goes back to `#/devices` rather than clearing a field, so the address and the
    * list never disagree and Back returns to the filtered list.
@@ -565,17 +858,10 @@ export class DeviceListView extends LitElement {
     const label = msg(str`Room: ${roomPathBreadcrumb(this.room)}`, {
       desc: 'A removable filter above the device list.',
     })
-    return html`<div class="wa-cluster">
-      <wa-tag
-        data-room-filter
-        with-remove
-        @wa-remove=${() => {
-          window.location.hash = '#/devices'
-        }}
-      >
-        ${label}
-      </wa-tag>
-    </div>`
+    // The other choices stay: removing the room lifts the room, nothing else.
+    return removableChoice(label, () => {
+      window.location.hash = devicesHref({ facets: this.facets })
+    })
   }
 
   /**
@@ -603,15 +889,26 @@ export class DeviceListView extends LitElement {
     }
 
     const query = this.query.trim()
+    const { makers, products, pairing } = this.facets
+    if (query === '' && makers.length + products.length + pairing.length > 0) {
+      return html`<p class="app-empty" data-no-filter-match>
+        ${msg('No devices match the chosen filters.')}
+      </p>`
+    }
     if (query === '') {
       // Reached only when the disabled filter hid everything: `browseDevices` returns nothing,
       // yet there are devices and no search. Naming the control is the point - the remedy is
       // one tick away and the message has to say which one.
       return html`<p class="app-empty">
-        ${msg('Every device you have is disabled. Tick "Show disabled devices" to see them.')}
+        ${msg('Every device you have is disabled. Tick "Show disabled devices" under Filter to see them.')}
       </p>`
     }
 
+    if (makers.length + products.length + pairing.length > 0) {
+      return html`<p class="app-empty">
+        ${msg(str`Nothing matches “${query}” with the chosen filters.`)}
+      </p>`
+    }
     return html`<p class="app-empty">${msg(str`Nothing matches “${query}”.`)}</p>`
   }
 
@@ -857,6 +1154,19 @@ export class DeviceListView extends LitElement {
 
   override render() {
     const groups = this.groups()
+    // Counted only when narrowed: an un-narrowed list with nothing in it (an empty project, or
+    // every device disabled) still exports, as a page saying so, because a zero-page PDF does
+    // not open (docs/tasks/todo-32.md). A narrowed list that shows nothing has a filter to
+    // change instead, so its exports are refused.
+    const shownCount = this.narrowed()
+      ? groups.reduce((sum, group) => sum + group.devices.length, 0)
+      : undefined
+    // Labels take the ticked devices when any are ticked (see onExportLabels), so they count
+    // and name those, not everything shown.
+    const labelCount =
+      this.selected.size === 0
+        ? shownCount
+        : countSelected(groups, { kind: 'devices', ids: this.selected })
 
     return html`
       <div class="wa-stack wa-gap-l">
@@ -891,26 +1201,47 @@ export class DeviceListView extends LitElement {
             <wa-button
               data-labels
               appearance="outlined"
-              ?disabled=${this.exporting || !this.loaded}
+              ?disabled=${this.exporting || !this.loaded || labelCount === 0}
               @click=${() => {
                 this.labelsOpen = true
               }}
             >
               <wa-icon slot="start" name="tags"></wa-icon>
-              ${msg('Labels')}
+              ${
+                this.selected.size > 0
+                  ? msg(str`Labels for ${labelCount} selected`)
+                  : shownCount === undefined
+                    ? msg('Labels')
+                    : msg(str`Labels for ${shownCount} shown`)
+              }
             </wa-button>
-            <wa-button data-export appearance="outlined" @click=${() => void this.onExport()} ?disabled=${this.exporting || !this.loaded}>
+            <wa-button
+              data-export
+              appearance="outlined"
+              @click=${() => void this.onExport()}
+              ?disabled=${this.exporting || !this.loaded || shownCount === 0}
+            >
               <wa-icon slot="start" name="file-pdf"></wa-icon>
-              ${msg('Export PDF')}
+              ${
+                // Says how many when the list is narrowed: the export takes what is shown, and
+                // "Export PDF" on a filtered list reads as the whole project (#394).
+                shownCount === undefined
+                  ? msg('Export PDF')
+                  : msg(str`Export ${shownCount} shown as PDF`)
+              }
             </wa-button>
             <wa-button
               data-export-xlsx
               appearance="outlined"
-              ?disabled=${this.exporting || !this.loaded}
+              ?disabled=${this.exporting || !this.loaded || shownCount === 0}
               @click=${() => void this.onExportXlsx()}
             >
               <wa-icon slot="start" name="file-excel"></wa-icon>
-              ${msg('Export Excel')}
+              ${
+                shownCount === undefined
+                  ? msg('Export Excel')
+                  : msg(str`Export ${shownCount} shown as Excel`)
+              }
             </wa-button>
             ${
               // Absent, not disabled. A disabled button says "this is possible and you are
@@ -985,19 +1316,19 @@ export class DeviceListView extends LitElement {
         }
 
         <div class="wa-stack wa-gap-s">
-          <wa-input
-            data-search
-            type="search"
-            with-clear
-            label=${msg('Search')}
-            placeholder=${msg('Name, room, serial or product')}
-            .value=${this.query}
-            @input=${this.onSearch}
-          ></wa-input>
-          <wa-checkbox data-include-disabled @change=${this.onToggleDisabled}>
-            ${msg('Show disabled devices')}
-          </wa-checkbox>
-          ${this.renderRoomFilter()}
+          <div class="wa-flank:end wa-gap-s wa-align-items-end">
+            <wa-input
+              data-search
+              type="search"
+              with-clear
+              label=${msg('Search')}
+              placeholder=${msg('Name, room, serial or product')}
+              .value=${this.query}
+              @input=${this.onSearch}
+            ></wa-input>
+            ${this.renderFilter()}
+          </div>
+          ${this.renderActiveFilters(groups)}
         </div>
 
         ${

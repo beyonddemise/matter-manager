@@ -330,6 +330,16 @@ device-view {
   background-color: var(--wa-color-neutral-fill-quiet);
 }
 
+/* The filter popover (#394). A project with thirty manufacturers made it taller than a phone, so
+   the boxes at the bottom were off the screen with no way to reach them. Its documented body
+   part scrolls instead. Why 45%: the popover flips above or below its button but does not size
+   itself to the room left, and the space above and below the button together is the viewport
+   less the button, so one side always holds just under half of it. */
+.app-filter-popover::part(body) {
+  max-block-size: 45dvh;
+  overflow-y: auto;
+}
+
 .app-remarks {
   margin: 0;
   padding: 0;
@@ -382,10 +392,19 @@ device-view {
   background-color: var(--wa-color-surface-raised);
 }
 
-/* An empty slot is room, not a project: dashed, and without the raised surface. */
-.app-project-slot[data-slot-empty] {
+/* An empty slot is room, not a project: dashed, and without the raised surface. A locked slot
+   (#388) is room the next plan would add: the same shape, so it counts by looking too. */
+.app-project-slot[data-slot-empty],
+.app-project-slot[data-slot-locked] {
   border-style: dashed;
   background-color: transparent;
+}
+
+/* Muted, but still read: quiet text on the page surface is a pair the contrast test holds to AA
+   in every theme, palette and scheme (`contrast.browser.test.ts`). Through the button's
+   documented `button` part, since a host colour does not reach its label. */
+.app-project-slot[data-slot-locked] wa-button::part(button) {
+  color: var(--wa-color-text-quiet);
 }
 
 /* A filled row's content keeps to its line: whatever has a size keeps it (the tags, the pen),

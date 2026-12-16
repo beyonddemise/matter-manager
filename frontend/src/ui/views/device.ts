@@ -5,12 +5,7 @@ import '@awesome.me/webawesome-pro/dist/components/details/details.js'
 import '@awesome.me/webawesome-pro/dist/components/textarea/textarea.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, type PropertyValues, type TemplateResult } from 'lit'
-import {
-  isConflict,
-  isLockedDocument,
-  ProjectLockedError,
-  type ProjectRepositories,
-} from '../../data/index.js'
+import { isConflict, isLockedDocument, type ProjectRepositories } from '../../data/index.js'
 import {
   addRemark,
   DraftError,
@@ -28,7 +23,13 @@ import {
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
 import { projectDatabase, projectIsEditable } from '../db/project-database.js'
 import { shownManufacturer } from '../i18n/manufacturer.js'
-import { codePendingDetail, codePendingTitle, lockedProjectMessage } from '../i18n/problems.js'
+import {
+  codePendingDetail,
+  codePendingTitle,
+  refusedChangeMessage,
+  type WriteRefusal,
+  writeRefusalOf,
+} from '../i18n/problems.js'
 import { currentAuthor } from '../identity.js'
 import { qrSvg } from '../qr/render.js'
 import { fieldValue } from './device-form.js'
@@ -118,7 +119,7 @@ export class DeviceView extends LitElement {
     busy: { state: true },
     failure: { state: true },
     remarkError: { state: true },
-    refusedLocked: { state: true },
+    refused: { state: true },
   }
 
   /**
@@ -169,7 +170,7 @@ export class DeviceView extends LitElement {
    * catch that sets them, so it always describes the refusal on screen. It changes the sentence,
    * not the place: "try again" is wrong for a write that cannot work until the key arrives.
    */
-  declare refusedLocked: boolean
+  declare refused: WriteRefusal | undefined
 
   constructor() {
     super()
@@ -182,7 +183,7 @@ export class DeviceView extends LitElement {
     this.busy = false
     this.failure = undefined
     this.remarkError = undefined
-    this.refusedLocked = false
+    this.refused = undefined
   }
 
   /**
@@ -322,8 +323,8 @@ export class DeviceView extends LitElement {
       this.failed = false
       // A refusal for the lock is over once a read arrives unlocked (#303): the key is here,
       // and "after the next sync" would be a stale instruction about a write that now works.
-      if (this.refusedLocked && device !== undefined && !isLockedDocument(device)) {
-        this.refusedLocked = false
+      if (this.refused === 'locked' && device !== undefined && !isLockedDocument(device)) {
+        this.refused = undefined
         this.failure = undefined
         if (this.remarkError === 'storage') this.remarkError = undefined
       }
@@ -486,7 +487,7 @@ export class DeviceView extends LitElement {
   /** Records which action was refused, and whether the project's lock is why (#303). */
   private refuse(action: 'toggle' | 'delete', error: unknown): void {
     this.failure = action
-    this.refusedLocked = error instanceof ProjectLockedError
+    this.refused = writeRefusalOf(error)
   }
 
   /**
@@ -586,8 +587,8 @@ export class DeviceView extends LitElement {
                 <wa-callout variant="danger" data-action-failed>
                   <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
                   ${
-                    this.refusedLocked
-                      ? lockedProjectMessage('change')
+                    this.refused !== undefined
+                      ? refusedChangeMessage(this.refused)
                       : msg('Could not save that change. The device is unchanged; try again.')
                   }
                 </wa-callout>
@@ -703,8 +704,8 @@ export class DeviceView extends LitElement {
                   <wa-callout variant="warning" data-delete-failed>
                     <wa-icon slot="icon" name="circle-exclamation"></wa-icon>
                     ${
-                      this.refusedLocked
-                        ? lockedProjectMessage('change')
+                      this.refused !== undefined
+                        ? refusedChangeMessage(this.refused)
                         : msg(
                             'Could not delete this device. It is still in the catalogue; try again.',
                           )
@@ -786,7 +787,7 @@ export class DeviceView extends LitElement {
       // Not logged: the document carries the setup passcode.
       if (token === this.request) {
         this.remarkError = 'storage'
-        this.refusedLocked = error instanceof ProjectLockedError
+        this.refused = writeRefusalOf(error)
       }
     } finally {
       if (token === this.request) this.busy = false
@@ -850,8 +851,8 @@ export class DeviceView extends LitElement {
                     ${
                       this.remarkError === 'blank'
                         ? msg('There is nothing to record yet. Write the remark first.')
-                        : this.refusedLocked
-                          ? lockedProjectMessage('change')
+                        : this.refused !== undefined
+                          ? refusedChangeMessage(this.refused)
                           : msg(
                               'Could not save that remark. What you wrote is still here; try again.',
                             )
