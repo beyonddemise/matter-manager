@@ -167,6 +167,13 @@ export class ProjectsController implements ReactiveController {
    */
   private makingDefault: Promise<void> | undefined
 
+  /**
+   * Whether the default project failed under the current fresh list. Not retried until the
+   * next one, as {@link detachFailed}: a creation ends like any action, and a retry on the idle
+   * refresh that follows would schedule the next, for ever, while the failure lasts.
+   */
+  private defaultFailed = false
+
   /** The tail of the read queue. */
   private reading: Promise<void> = Promise.resolve()
 
@@ -460,6 +467,8 @@ export class ProjectsController implements ReactiveController {
       this.freshEpoch = asked
       // A new list — or none — is a new verdict on every orphan: failed detaches may try again.
       this.detachFailed.clear()
+      // And on whether the account still needs its default project.
+      this.defaultFailed = false
     }
     const read = this.reading.then(() => this.read())
     this.reading = read.catch(() => undefined)
@@ -608,8 +617,9 @@ export class ProjectsController implements ReactiveController {
    * Offline at the last moment, the synchronized one stays local, offered to synchronize later
    * ({@link CreatedLocallyError}); it exists either way, so it is remembered as given.
    *
-   * A failure is logged and not remembered: the next fresh read tries again, and meanwhile the
-   * page offers its empty slot, which loses nothing.
+   * A failure is logged and not remembered as given: the next fresh list tries again (not the
+   * idle refresh the failed attempt itself triggers; see {@link defaultFailed}), and meanwhile
+   * the page offers its empty slot, which loses nothing.
    */
   private async makeDefaultProject(
     facts: ProjectFacts,
@@ -617,7 +627,7 @@ export class ProjectsController implements ReactiveController {
     signedIn: boolean,
     generation: number,
   ): Promise<void> {
-    if (this.makingDefault !== undefined) return
+    if (this.makingDefault !== undefined || this.defaultFailed) return
     // A creation in flight — by hand, its entry not yet indexed — would make this a second one.
     // It holds the busy registry until it is indexed; the idle refresh after it reads again.
     if (projectActionRunning()) return
@@ -671,6 +681,7 @@ export class ProjectsController implements ReactiveController {
       if (generation === this.sessionGeneration) await this.refresh(false)
     } catch (error) {
       console.error('The default project could not be made.', error)
+      this.defaultFailed = true
     }
   }
 

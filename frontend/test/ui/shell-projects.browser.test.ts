@@ -790,6 +790,31 @@ describe('the default project, My SmartHome (#389)', () => {
     }
   })
 
+  it('does not retry a failed default on its own, only on the next list from the server', async () => {
+    // A creation ends like any action, and the idle refresh after it reads again: a failure
+    // that retried there would retry for ever, each attempt scheduling the next.
+    let attempts = 0
+    const store = {
+      ...isolatedProjectStore(),
+      signedIn: async () => true,
+      projectKeys: async (): Promise<never> => {
+        attempts += 1
+        throw new Error('the keys could not be written')
+      },
+    }
+    const { element, storage } = await firstRun({ store })
+    await waitUntil(() => attempts === 1, 'never tried')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(attempts).toBe(1)
+    expect(storage().getItem('mm-default-project')).toBeNull()
+
+    // The page's refresh asks the server again: a new verdict, so one more attempt.
+    await projectsView(element)?.refresh?.()
+    await waitUntil(() => attempts === 2, 'never tried again')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(attempts).toBe(2)
+  })
+
   it('gives a Home account with a project on another device no second one', async () => {
     const { element, store, createSynced } = await firstRun({
       cachedProfile: profile({ plan: 'home', projectLimit: 3 }),
