@@ -295,3 +295,95 @@ describe('the checker itself', () => {
     expect(output).toContain('2 problem(s)')
   })
 })
+
+/**
+ * Runs the translation check over a throwaway XLIFF directory (#418).
+ *
+ * The drift check cannot see a missing translation: `extract` writes a new message with no
+ * `<target>`, and the committed catalogue then matches a fresh one exactly. So this is its own
+ * check, and like the scan it is watched failing on a planted case.
+ */
+function translations(files: Record<string, string>): { code: number; output: string } {
+  const directory = mkdtempSync(join(tmpdir(), 'check-i18n-xliff-'))
+  try {
+    for (const [name, contents] of Object.entries(files)) {
+      writeFileSync(join(directory, name), contents)
+    }
+    const result = spawnSync('node', [checker, '--xliff', directory], { encoding: 'utf8' })
+    return { code: result.status ?? -1, output: `${result.stdout}${result.stderr}` }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+/** An XLIFF file in the shape `lit-localize extract` writes, holding `units`. */
+const xliff = (units: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2">
+<file target-language="de" source-language="en" original="lit-localize-inputs" datatype="plaintext">
+<body>
+${units}
+</body>
+</file>
+</xliff>
+`
+
+const TRANSLATED = `<trans-unit id="s1">
+  <source>Devices</source>
+  <target>Geräte</target>
+</trans-unit>
+<trans-unit id="s2">
+  <source>Shown: <x id="0" equiv-text="\${count}"/></source>
+  <target>Angezeigt: <x id="0" equiv-text="\${count}"/></target>
+</trans-unit>`
+
+describe('the translation check (#418)', () => {
+  it('passes a catalogue whose every message has a target', () => {
+    const { code, output } = translations({ 'de.xlf': xliff(TRANSLATED) })
+    expect(output).toContain('ok')
+    expect(code).toBe(0)
+  })
+
+  it('catches a message with no target, naming its id and source', () => {
+    const { code, output } = translations({
+      'de.xlf': xliff(`${TRANSLATED}
+<trans-unit id="s3">
+  <source>Manufacturer unknown</source>
+</trans-unit>`),
+    })
+    expect(code).toBe(1)
+    expect(output).toContain('de.xlf')
+    expect(output).toContain('s3')
+    expect(output).toContain('Manufacturer unknown')
+    expect(output).not.toContain('s1')
+  })
+
+  it('catches an empty or blank target the same way', () => {
+    const { code, output } = translations({
+      'de.xlf': xliff(`<trans-unit id="s4">
+  <source>Filter</source>
+  <target>  </target>
+</trans-unit>
+<trans-unit id="s5">
+  <source>Remove</source>
+  <target/>
+</trans-unit>`),
+    })
+    expect(code).toBe(1)
+    expect(output).toContain('s4')
+    expect(output).toContain('s5')
+  })
+
+  it('reports every untranslated message across every file', () => {
+    const missing = (id: string) =>
+      `<trans-unit id="${id}">\n  <source>${id}</source>\n</trans-unit>`
+    const { code, output } = translations({
+      'de.xlf': xliff(`${missing('a1')}\n${missing('a2')}`),
+      'fr.xlf': xliff(missing('b1')),
+    })
+    expect(code).toBe(1)
+    expect(output).toContain('a1')
+    expect(output).toContain('a2')
+    expect(output).toContain('b1')
+    expect(output).toContain('3 untranslated')
+  })
+})
