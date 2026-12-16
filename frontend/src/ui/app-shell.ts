@@ -1892,9 +1892,18 @@ export class AppShell extends LitElement implements ViewHost {
    * it is held is skipped). The account's copies are gone from this browser, so the open project
    * falls back to the first local one (or a freshly adopted catalogue); leaving the views on a
    * destroyed copy would show an empty list that looks exactly like having lost everything.
+   *
+   * Then to the landing page. The page signing out started on (the account, a synced project's
+   * devices) is about what the account had, and that is gone. Through the address, not
+   * `follow`, so it is an ordinary navigation: the leave guard still asks if a view holds input.
    */
   private async afterSignOut(): Promise<void> {
+    // Taken before the refresh: a navigation the person makes while it runs (a link, Back)
+    // is theirs to keep, so the redirect applies only to the page sign-out finished on.
+    const signedOutOn = window.location.hash
     await this.projects.refresh(false)
+    const stayed = samePage(window.location.hash, signedOutOn)
+    if (stayed && !samePage(signedOutOn, '#/')) window.location.hash = '#/'
     // Decided again from what is left (ADR 0024): a browser that still knows its user (its
     // local-only projects stayed) keeps the application with a sign-in prompt; one that does
     // not shows the sign-in screen.
