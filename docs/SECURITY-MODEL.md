@@ -221,8 +221,9 @@ Sync is asked first, so a free account is told to upgrade rather than to archive
 
 **Archived projects do not count** toward the limit. This reverses the rule #55 introduced, which
 counted them so an account could not accumulate databases by archiving; the 90-day hard delete
-(#208, not built yet) will bound that accumulation. The server's count is necessarily looser than the page's,
-because only the page sees local-only projects.
+bounds that accumulation instead (`ArchiveReaper`, matter-manager-backend #26, PR #41). The
+server's count is necessarily looser than the page's, because only the page sees local-only
+projects.
 
 **Three routes make a project active, so three routes are gated**, each judged by the plan of
 whoever *becomes its paying owner*:

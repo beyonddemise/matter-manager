@@ -45,8 +45,10 @@ The full facts and the issue list are in `docs/superpowers/specs/2026-12-16-plan
    - The owner keeps one server project: it is downloaded and detached into an editable local
      project (the #290 detach). The server project is untouched and goes through the grace
      lifecycle; its members keep reading it until it is archived.
-   - Every owned server project can be downloaded read-only, or exported to a file, at any time
-     until it is archived.
+   - Every owned server project can be downloaded read-only at any time until it is archived.
+     Exporting it to a file needs its codes, so it is offered only while this device can read
+     them: nothing exports a locked project (ADR 0022). A locked project's codes stay on the
+     server, and escrow recovery restores them once the backend with `POST /escrow` is deployed.
    - On a plan that does not sync, the project limit counts only this device's projects. Keeping
      past the limit is allowed: everything stays usable, and only creating is refused.
    - Keeping is refused, with nothing changed, if this device cannot read the project's codes:
@@ -60,7 +62,9 @@ The full facts and the issue list are in `docs/superpowers/specs/2026-12-16-plan
 ## Consequences
 
 - Nobody loses a code to a downgrade they did not see coming: the date and the effects are shown
-  beforehand, and every server project can be kept, downloaded or exported until it is archived.
+  beforehand, and every server project can be downloaded until it is archived, and kept or
+  exported while this device can read its codes (a locked one recovers them through escrow,
+  ADR 0022).
 - The client name is kept after leaving Pro. It is read-only below Pro and editable again on Pro.
 - A kept project is a new local project. Upgrading later does not merge it back into the server
   project it came from. If both still exist, the owner sees two projects.
