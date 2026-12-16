@@ -24,7 +24,7 @@ import {
   adoptLegacyCatalogue,
   createLocalProject,
   destroyLocalProject,
-  detachOrphanedProject,
+  detachServerCopy,
   indexServerProject,
   localProjectDefaults,
   renameLocalProject,
@@ -196,7 +196,7 @@ describe('detaching an orphaned copy (#290)', () => {
   it('moves the data into a new local-only database and lists it as a local project', async () => {
     await orphan()
 
-    const entry = await detachOrphanedProject('project_p1')
+    const entry = await detachServerCopy('project_p1')
 
     if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
     expect(entry).toMatchObject({ name: 'Beta', client: 'Acme' })
@@ -233,7 +233,7 @@ describe('detaching an orphaned copy (#290)', () => {
       },
     })
 
-    const entry = await detachOrphanedProject('project_p1', {
+    const entry = await detachServerCopy('project_p1', {
       ...localProjectDefaults,
       database: (dbName) => (dbName === 'project_p1' ? racing : rawDatabase(dbName)),
     })
@@ -259,7 +259,7 @@ describe('detaching an orphaned copy (#290)', () => {
       },
     })
 
-    const entry = await detachOrphanedProject('project_p1', {
+    const entry = await detachServerCopy('project_p1', {
       ...localProjectDefaults,
       database: (dbName) => (dbName === 'project_p1' ? racing : rawDatabase(dbName)),
       uuid: () => 'fixed',

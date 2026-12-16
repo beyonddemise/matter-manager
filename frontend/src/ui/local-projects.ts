@@ -389,16 +389,22 @@ export interface DetachHooks {
 }
 
 /**
- * Detaches an orphaned copy — a server-named database whose project the server hard-deleted —
- * into an ordinary local-only project (#290): its data is copied into a new
+ * Detaches a copy of a server project into an ordinary local-only project: its data is copied
+ * into a new
  * `project_local_<uuid>` database, listed in the index with no `projectId` and no `role`, and
- * only then is the source destroyed and its entry removed. The copy gets its own `project`
+ * only then is the source destroyed and its entry removed.
+ *
+ * Two callers. The shell detaches an **orphan** (#290), a copy whose project the server
+ * hard-deleted, because it is then the last place that data exists. The projects page detaches a
+ * Free owner's copy when they choose **Keep on this device** (#398): the copy becomes their local
+ * project, and the server project, which only the local database is taken from, is untouched. The copy gets its own `project`
  * document, written from the entry's name and client, so the `serverDb` pointer the service's
  * replicated document carried does not survive into a database that has no server side.
  *
- * **Which copies qualify is the model's call** (`detachableOrphans` in `projects-model.ts`):
- * only an owner's copy a *fresh* list no longer names. This function checks only what would be
- * a caller bug — an entry with no id, or a local-only database.
+ * **Which copies qualify is the model's call** (`detachableOrphans` and `RowActions.keep` in
+ * `projects-model.ts`): an owner's copy a *fresh* list no longer names, or one its Free owner
+ * keeps. This function checks only what would be a caller bug — an entry with no id, or a
+ * local-only database.
  *
  * **Data safety is `project-actions.ts`'s order.** The copy runs first and is verified: the
  * source's `update_seq` must be unchanged across it, or the copy is repeated once and then the
@@ -414,7 +420,7 @@ export interface DetachHooks {
  *
  * @returns the detached copy's index entry, or `undefined` when another tab got there first
  */
-export async function detachOrphanedProject(
+export async function detachServerCopy(
   dbName: string,
   deps: LocalProjectDependencies = localProjectDefaults,
   hooks: DetachHooks = {},

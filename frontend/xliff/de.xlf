@@ -1723,6 +1723,58 @@
   <source>This was changed somewhere else while you saved. Everything you entered is still here — save again.</source>
   <target>Das wurde anderswo geändert, während Sie gespeichert haben. Alles, was Sie eingegeben haben, ist noch da – speichern Sie erneut.</target>
 </trans-unit>
+<trans-unit id="s201afb6c69f8288d">
+  <source>Keep “<x id="0" equiv-text="${row.name}"/>” on this device?</source>
+  <target>„<x id="0" equiv-text="${row.name}"/>“ auf diesem Gerät behalten?</target>
+</trans-unit>
+<trans-unit id="s2b2248168c8da459">
+  <source>A copy becomes your project on this device: editable, offline too. It no longer synchronizes.</source>
+  <target>Eine Kopie wird Ihr Projekt auf diesem Gerät: bearbeitbar, auch offline. Sie wird nicht mehr synchronisiert.</target>
+</trans-unit>
+<trans-unit id="s5c6a43e70f159543">
+  <source>The project on the server stays as it is: read-only, readable by its members until it is archived, and deleted later.</source>
+  <target>Das Projekt auf dem Server bleibt, wie es ist: nur lesbar, für seine Mitglieder lesbar, bis es archiviert und später gelöscht wird.</target>
+</trans-unit>
+<trans-unit id="s60aa67ef2006b758">
+  <source>Your plan’s projects on this device are already in use. Keeping this one as well is allowed: everything stays usable, but no new project can be created.</source>
+  <target>Die Projekte, die Ihr Tarif auf diesem Gerät umfasst, sind bereits belegt. Auch dieses zu behalten ist erlaubt: Alles bleibt nutzbar, aber neue Projekte können nicht angelegt werden.</target>
+</trans-unit>
+<trans-unit id="sd74a2c3653631172">
+  <source>The project could not be downloaded completely. Please try again.</source>
+  <target>Das Projekt konnte nicht vollständig heruntergeladen werden. Bitte versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="sa9b1f23dddaca4fe">
+  <source>This device cannot read the project’s setup codes yet, so nothing was changed. Please try again while online.</source>
+  <target>Dieses Gerät kann die Einrichtungscodes des Projekts noch nicht lesen, daher wurde nichts geändert. Bitte versuchen Sie es erneut, wenn Sie online sind.</target>
+</trans-unit>
+<trans-unit id="s8aafcc188eb75dbf">
+  <source>Keep on this device</source>
+  <target>Auf diesem Gerät behalten</target>
+</trans-unit>
+<trans-unit id="s977785dbf766b2c4">
+  <source>Everything stays usable, but no new project can be created.</source>
+  <target>Alles bleibt nutzbar, aber neue Projekte können nicht angelegt werden.</target>
+</trans-unit>
+<trans-unit id="sd3ff29d73fdf4ba4">
+  <source>Projects your plan includes on this device: <x id="0" equiv-text="${limit}"/>. Projects on this device: <x id="1" equiv-text="${owned}"/>.</source>
+  <target>Projekte, die Ihr Tarif auf diesem Gerät umfasst: <x id="0" equiv-text="${limit}"/>. Projekte auf diesem Gerät: <x id="1" equiv-text="${owned}"/>.</target>
+</trans-unit>
+<trans-unit id="s298cda396da2d128">
+  <source>Projects on the server, read-only on your plan: <x id="0" equiv-text="${readOnly}"/>.</source>
+  <target>Projekte auf dem Server, in Ihrem Tarif nur lesbar: <x id="0" equiv-text="${readOnly}"/>.</target>
+</trans-unit>
+<trans-unit id="s98d4ae32f80a77e9">
+  <source>They are archived, and deleted 90 days later.</source>
+  <target>Sie werden archiviert und 90 Tage später gelöscht.</target>
+</trans-unit>
+<trans-unit id="s6da437ab8933ba8c">
+  <source>They are archived on <x id="0" equiv-text="${dateText(until)}"/>, and deleted 90 days later.</source>
+  <target>Sie werden am <x id="0" equiv-text="${dateText(until)}"/> archiviert und 90 Tage später gelöscht.</target>
+</trans-unit>
+<trans-unit id="sc3ddfec4ef512771">
+  <source>To keep one, choose “<x id="0" equiv-text="${actionText('keep')}"/>”, “<x id="1" equiv-text="${actionText('download')}"/>” or “<x id="2" equiv-text="${actionText('export')}"/>” in its menu. Upgrade to keep them all in sync.</source>
+  <target>Um eines zu behalten, wählen Sie in seinem Menü „<x id="0" equiv-text="${actionText('keep')}"/>“, „<x id="1" equiv-text="${actionText('download')}"/>“ oder „<x id="2" equiv-text="${actionText('export')}"/>“. Wechseln Sie auf einen höheren Tarif, um alle synchron zu halten.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

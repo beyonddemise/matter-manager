@@ -48,6 +48,7 @@ import type { EscrowKeyInfo } from './escrow-client.js'
 import {
   createLocalProject,
   destroyLocalProject,
+  detachServerCopy,
   indexServerProject,
   type LocalProjectDependencies,
 } from './local-projects.js'
@@ -79,10 +80,16 @@ import type { SyncableProject, SyncManager } from './sync/manager.js'
  * - `unpushed`: the push that must precede removing a local copy did not get everything to the
  *   server, so the copy was kept.
  * - `name-mismatch`: a delete was asked for without typing the project's exact name.
+ * - `not-downloaded`: the one-shot pull that keeping or exporting a server project waits on did
+ *   not finish (#398), so nothing was kept.
+ * - `locked`: the copy is here, but this device cannot read its codes — its key has not reached
+ *   it, and escrow recovery did not bring it (#398). Kept as it was: detached, it could never be
+ *   read, since no server project would be left to recover the key from.
  *
  * Creating a project refuses with the model's own {@link CreateRefusal}s too.
  */
-export type ActionRefusal = Refusal | CreateRefusal | 'unpushed' | 'name-mismatch'
+export type ActionRefusal =
+  Refusal | CreateRefusal | 'unpushed' | 'name-mismatch' | 'not-downloaded' | 'locked'
 
 /** An action refused, and nothing was destroyed. The view turns the reason into a sentence. */
 export class ProjectActionError extends Error {
@@ -114,7 +121,7 @@ export class CreatedLocallyError extends Error {
 }
 
 /** What the actions need of replication. */
-export type ActionSync = Pick<SyncManager, 'set' | 'pushNow' | 'suspend' | 'resume'>
+export type ActionSync = Pick<SyncManager, 'set' | 'pushNow' | 'pullNow' | 'suspend' | 'resume'>
 
 export type { CurrentTarget }
 
@@ -146,6 +153,12 @@ export interface ProjectActionDependencies {
   readonly switchTo: (target: CurrentTarget) => void
   /** Re-reads the page's inputs. */
   readonly refresh: () => Promise<void>
+  /**
+   * Whether this device can read the codes in a copy: it holds no keys, or a wrap this device
+   * opens — asking escrow recovery for one when it does not (#304). Asked before a copy is kept
+   * (#398), because a kept copy has no server side left to recover its key from.
+   */
+  readonly readable: (dbName: string) => Promise<boolean>
 }
 
 /** The actions, each given the model the page rendered and the row it was chosen on. */
@@ -173,6 +186,17 @@ export interface ProjectActions {
   removeFromServer(model: ProjectsModel, row: Row): Promise<void>
   /** Unarchives the project a removed copy belongs to, and synchronizes the copy again. */
   restore(model: ProjectsModel, row: Row): Promise<void>
+  /**
+   * Keep on this device (#398): downloads the project if it is not here, pulls it once, makes
+   * sure this device can read its codes, then detaches the copy into an editable local project.
+   * The server project is untouched: nothing is asked of the API.
+   */
+  keep(model: ProjectsModel, row: Row): Promise<void>
+  /**
+   * Makes sure a project to be exported is here in full (#398): a server-only one is downloaded
+   * and pulled once, as for keeping. A copy already here is left as it is, and read as it is.
+   */
+  downloadForExport(model: ProjectsModel, row: Row): Promise<void>
 }
 
 /** Refuses with the model's reason when it does not allow the action. */
@@ -385,6 +409,30 @@ export function projectActions(deps: ProjectActionDependencies): ProjectActions 
     await deps.refresh()
   }
 
+  /**
+   * Brings a server project's copy here in full, readable: downloaded when it is not here yet,
+   * pulled once — replication's live pull answers when it likes, and keeping or exporting must
+   * see every document — and checked for its key. A refusal after the download leaves the copy
+   * downloaded: a read-only copy, as Download makes, and nothing is lost by it.
+   */
+  const fetchCopy = async (model: ProjectsModel, row: Row): Promise<void> => {
+    const { projectId, dbName, name, client, role } = row
+    if (projectId === undefined || role === undefined) throw new Error('Not a server project.')
+    if (row.location === 'server') {
+      await indexServerProject(
+        { projectId, dbName, name, role, ...(client === undefined ? {} : { client }) },
+        local,
+      )
+      sync.set(replicated(model, { add: { projectId, dbName } }))
+    }
+    try {
+      await sync.pullNow(projectId, { signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) })
+    } catch (error) {
+      throw new ProjectActionError('not-downloaded', { cause: error })
+    }
+    if (!(await deps.readable(dbName))) throw new ProjectActionError('locked')
+  }
+
   /** See {@link ProjectActions.promote}. */
   const promote = (model: ProjectsModel, row: Row): Promise<void> =>
     held(async () => {
@@ -578,6 +626,36 @@ export function projectActions(deps: ProjectActionDependencies): ProjectActions 
         // The server now refuses every write to it, so replicating it would only report denials.
         // The local copy stays, editable: the owner's edits wait here until it is put back.
         sync.set(replicated(model, { drop: projectId }))
+      }),
+
+    keep: (model, row) =>
+      held(async () => {
+        ensure(row.actions.keep)
+        const { projectId } = row
+        if (projectId === undefined) throw new Error('Not a server project.')
+        await fetchCopy(model, row)
+        // Held still while the copy moves: live replication writing into the source would fail
+        // the detach's `update_seq` check, and must not recreate it after the destroy.
+        sync.suspend(projectId)
+        try {
+          await detachServerCopy(row.dbName, local, {
+            // The open project moves onto the kept copy: same data, and editable now.
+            beforeDestroy: (newDbName) => {
+              if (deps.currentDatabase() !== row.dbName) return
+              deps.switchTo({ dbName: newDbName, id: newDbName, editable: true })
+            },
+          })
+          // Dropped before the hold is lifted, so lifting it does not start it again.
+          sync.set(replicated(model, { drop: projectId }))
+        } finally {
+          sync.resume(projectId)
+        }
+      }),
+
+    downloadForExport: (model, row) =>
+      held(async () => {
+        ensure(row.actions.export)
+        if (row.location === 'server') await fetchCopy(model, row)
       }),
 
     restore: (model, row) =>
