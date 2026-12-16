@@ -17,21 +17,21 @@ test('a device can be recorded with no connectivity at all', async ({ page, cont
 
   await recordDevice(page, 'Cellar meter', 'Cellar')
 
-  await expect(page.getByText('Cellar meter')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Cellar meter', exact: true })).toBeVisible()
 })
 
 test('it is still there when connectivity comes back', async ({ page, context }) => {
   await page.goto('/')
   await context.setOffline(true)
   await recordDevice(page, 'Cellar meter', 'Cellar')
-  await expect(page.getByText('Cellar meter')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Cellar meter', exact: true })).toBeVisible()
 
   await context.setOffline(false)
   await page.reload()
 
   // Nothing was waiting on a network round trip to be real. A device that appeared while
   // offline and vanished on reconnection would be the worst outcome this application has.
-  await expect(page.getByText('Cellar meter')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Cellar meter', exact: true })).toBeVisible()
 })
 
 test('says it is offline, quietly', async ({ page, context }) => {

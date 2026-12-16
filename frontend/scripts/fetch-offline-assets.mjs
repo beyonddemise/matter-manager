@@ -86,6 +86,8 @@ const ICONS = [
   'expand',
   'file-excel',
   'file-pdf',
+  // The device list's filter button (#394), in `views/device-list.ts`.
+  'filter',
   // The Account page's import button, in `views/project-import.ts`.
   'file-import',
   'pen',
@@ -101,6 +103,8 @@ const ICONS = [
   // #132: `camera-slash` and `cloud-slash` are Pro-only and 403 on the endpoint Web Awesome
   // uses, so neither has ever rendered. These are their free replacements.
   'video-slash',
+  // The cross on a removable filter choice above the device list (#394), in `views/device-list.ts`.
+  'xmark',
   // Chosen at run time: the status bar's network status in `shell-status.ts`.
   'plug-circle-xmark',
   'wifi',

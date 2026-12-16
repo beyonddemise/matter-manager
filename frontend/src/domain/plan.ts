@@ -16,7 +16,46 @@
  */
 
 /** The account tiers, matching the contract's `Profile.plan` enum. */
-export type Plan = 'free' | 'member' | 'pro'
+export type Plan = 'free' | 'home' | 'pro'
+
+/**
+ * Names this build still reads as a plan, and the plan each means (#384).
+ *
+ * The first paid plan was called `member` until it took its public name, `home`. Profiles cached
+ * on devices, and a server not yet deployed, may still say `member`; read strictly, those
+ * accounts would show as Free until the next profile fetch. Nothing here writes an alias back;
+ * the one sent is {@link WIRE_PLANS}, for requests, until backend #105 is deployed. Remove an
+ * entry once no server or cache can hold it.
+ */
+const PLAN_ALIASES = Object.freeze({
+  member: 'home',
+} as const satisfies Record<string, Plan>)
+
+/**
+ * TRANSITIONAL: the name a request body sends for a plan, where it differs from the plan's own.
+ * Remove together with the read alias ({@link PLAN_ALIASES}) once backend #105 is deployed
+ * (issue #384's last checkbox).
+ *
+ * Why: a push to main deploys this frontend at once, while production's backend may still be
+ * the one before #105, which knows only `member`. #105 accepts `member` as a request alias, so
+ * sending it works against both, and the rename can ship before the backend does. Every value
+ * here must read back as its own plan through {@link readPlan}, or a profile reread after the
+ * request would disagree with what was asked for.
+ */
+export const WIRE_PLANS = Object.freeze({
+  home: 'member',
+} as const satisfies Partial<Record<Plan, keyof typeof PLAN_ALIASES>>)
+
+/**
+ * The plan name to put in a request body: {@link WIRE_PLANS} for a plan that has one, the plan
+ * itself otherwise. For request bodies only; nothing read is ever written back through it.
+ */
+export function wirePlan(plan: Plan): string {
+  return Object.hasOwn(WIRE_PLANS, plan) ? WIRE_PLANS[plan as keyof typeof WIRE_PLANS] : plan
+}
+
+/** A plan name as it may arrive from a server or a cache: a {@link Plan}, or a read alias of one. */
+export type PlanName = Plan | keyof typeof PLAN_ALIASES
 
 /**
  * The limit assumed when the server never said one: a device that never signed in, or a cache
@@ -28,7 +67,7 @@ export const UNHEARD_PROJECT_LIMIT = 1
 /** Whether each plan may own a server project at all. Mirrors the backend table. */
 export const SYNCED_PLANS: Readonly<Record<Plan, boolean>> = Object.freeze({
   free: false,
-  member: true,
+  home: true,
   pro: true,
 } satisfies Record<Plan, boolean>)
 
@@ -38,16 +77,16 @@ export const SYNCED_PLANS: Readonly<Record<Plan, boolean>> = Object.freeze({
  * A table so the view switches on a looked-up name, not on a tier literal; the value is a layout
  * identifier, not a plan.
  */
-export const LAYOUTS: Readonly<Record<Plan, 'free' | 'member' | 'pro'>> = Object.freeze({
+export const LAYOUTS: Readonly<Record<Plan, 'free' | 'home' | 'pro'>> = Object.freeze({
   free: 'free',
-  member: 'member',
+  home: 'home',
   pro: 'pro',
-} satisfies Record<Plan, 'free' | 'member' | 'pro'>)
+} satisfies Record<Plan, 'free' | 'home' | 'pro'>)
 
 /** Whether each plan is shown the upgrade offer. The top plan has nothing left to upgrade to. */
 const UPGRADES: Readonly<Record<Plan, boolean>> = Object.freeze({
   free: true,
-  member: true,
+  home: true,
   pro: false,
 } satisfies Record<Plan, boolean>)
 
@@ -62,9 +101,27 @@ export function withinLimit(owned: number, limit: number): boolean {
   return limit < 0 || owned < limit
 }
 
-/** Whether a value is one of the plans this build knows. */
+/**
+ * Whether a value is one of the plans this build knows. Strict: a read alias such as `member` is
+ * not a `Plan` value, so every table keyed by {@link Plan} has an answer for whatever passes;
+ * {@link readPlan} is what accepts an alias.
+ */
 export function isPlan(value: unknown): value is Plan {
   return typeof value === 'string' && Object.hasOwn(SYNCED_PLANS, value)
+}
+
+/**
+ * A plan name from a server, a cache or a matrix column key, as the plan it names, or `undefined`
+ * for one this build does not know. Resolves read aliases ({@link PLAN_ALIASES}).
+ *
+ * `Object.hasOwn` before indexing, as in {@link isPlan}: the name is outside data, and a bare
+ * record lookup would answer `readPlan('constructor')` with a function off the prototype chain.
+ */
+export function readPlan(value: unknown): Plan | undefined {
+  if (isPlan(value)) return value
+  return typeof value === 'string' && Object.hasOwn(PLAN_ALIASES, value)
+    ? PLAN_ALIASES[value as keyof typeof PLAN_ALIASES]
+    : undefined
 }
 
 /**
@@ -80,7 +137,7 @@ export const DEFAULT_PLAN: Plan = 'free'
  * that never signed in, must not read as entitled to something the account may not have.
  */
 export function planOf(value: unknown): Plan {
-  return isPlan(value) ? value : DEFAULT_PLAN
+  return readPlan(value) ?? DEFAULT_PLAN
 }
 
 /** The limit the page enforces: what the server reported when known, else {@link UNHEARD_PROJECT_LIMIT}. */
@@ -149,7 +206,7 @@ export function exceedsLimit(owned: number, limit: number): boolean {
  * The one place the order is written. The upgrade dialog walks it to lay out its columns and to
  * find the plans above the account's, so the view never compares against a tier literal.
  */
-export const PLANS: readonly Plan[] = Object.freeze(['free', 'member', 'pro'] satisfies Plan[])
+export const PLANS: readonly Plan[] = Object.freeze(['free', 'home', 'pro'] satisfies Plan[])
 
 /** What the plan comparison says about one plan beyond its project limit and its sync. */
 export interface PlanFeatures {
@@ -171,7 +228,7 @@ export interface PlanFeatures {
  */
 export const PLAN_FEATURES: Readonly<Record<Plan, PlanFeatures>> = Object.freeze({
   free: { clientName: false, transfer: false, price: 'free' },
-  member: { clientName: false, transfer: false, price: 'subscription' },
+  home: { clientName: false, transfer: false, price: 'subscription' },
   pro: { clientName: true, transfer: true, price: 'subscription' },
 } satisfies Record<Plan, PlanFeatures>)
 
@@ -189,33 +246,6 @@ export function plansAbove(plan: Plan): readonly Plan[] {
  */
 export function plansForSale(plan: Plan, offered: readonly Plan[]): readonly Plan[] {
   return plansAbove(plan).filter((above) => offered.includes(above))
-}
-
-/**
- * The tier behind each marketing name `GET /plans` may use as a column key.
- *
- * The plan matrix is operator-maintained marketing copy, and its keys are the plans' *public*
- * names — today the `member` tier is marketed as `home`. This is the one table that connects the
- * two vocabularies, here because ADR 0009 confines plan literals to this file. A key missing
- * from it is not an error: the dialog shows such a column as a plain comparison column, without
- * "Your plan" or waitlist actions, so a fourth marketing plan displays before this build learns
- * its tier.
- */
-const MARKETING_TIERS: Readonly<Record<string, Plan>> = Object.freeze({
-  free: 'free',
-  home: 'member',
-  member: 'member',
-  pro: 'pro',
-} satisfies Record<string, Plan>)
-
-/**
- * The tier a marketing key names, or `undefined` for one this build does not know.
- *
- * `Object.hasOwn` before indexing, as in {@link isPlan}: the key is server data, and a bare
- * record lookup would answer `tierOf('constructor')` with a function off the prototype chain.
- */
-export function tierOf(marketingKey: string): Plan | undefined {
-  return Object.hasOwn(MARKETING_TIERS, marketingKey) ? MARKETING_TIERS[marketingKey] : undefined
 }
 
 /**

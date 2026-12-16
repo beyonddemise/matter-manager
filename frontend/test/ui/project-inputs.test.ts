@@ -252,19 +252,19 @@ describe('the facts the page is computed from', () => {
     await cache.writeProfile({
       sub: 'google|1',
       email: 'ada@example.org',
-      plan: 'member',
+      plan: 'home',
       projectLimit: 7,
       fetchedAt: FETCHED,
     })
     const facts = await readProjectFacts(cache, undefined, false)
-    expect(facts).toMatchObject({ plan: 'member', reportedLimit: 7, email: 'ada@example.org' })
+    expect(facts).toMatchObject({ plan: 'home', reportedLimit: 7, email: 'ada@example.org' })
     expect(facts.reportedPlanLimit).toBeUndefined()
   })
 
   it('takes what the plan includes today, when the profile says (ADR 0020)', async () => {
     await cache.writeProfile({
       sub: 'google|1',
-      plan: 'member',
+      plan: 'home',
       projectLimit: 5,
       planProjectLimit: 3,
       fetchedAt: FETCHED,
@@ -304,13 +304,13 @@ describe('the waitlist request in the facts', () => {
     await cache.writeProfile({
       sub: 'google|1',
       plan: 'free',
-      planRequested: 'member',
+      planRequested: 'home',
       requestedAt: '2026-10-09T08:00:00.000Z',
       fetchedAt: FETCHED,
     })
 
     expect((await readProjectFacts(cache, undefined, false)).request).toEqual({
-      plan: 'member',
+      plan: 'home',
       at: '2026-10-09T08:00:00.000Z',
     })
   })

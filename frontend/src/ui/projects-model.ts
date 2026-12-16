@@ -18,7 +18,7 @@
  * The server list comes in three states: **fresh** (this session's answer), **stale** (the
  * last one heard, cached in `mm-local`, while offline or after a failed request) and
  * **unheard** (`undefined`). A stale list is trusted for facts — counts, roles, archived — so an
- * offline member with five server projects cannot create a sixth; it is never trusted for acts:
+ * offline Home account with five server projects cannot create a sixth; it is never trusted for acts:
  * everything that needs the server is refused (`offline`, or `stale` when online). An unheard
  * list is refused the same way: without this session's answer the page cannot see server-only
  * projects, archived state or roles.

@@ -34,7 +34,7 @@ test('the first run names its project, opens it, and records a device in it', as
   await expect(page).toHaveURL(/#\/devices$/)
 
   await recordDevice(page, 'Kitchen ceiling light', 'Ground Floor/Kitchen')
-  await expect(page.getByText('Kitchen ceiling light')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Kitchen ceiling light', exact: true })).toBeVisible()
 
   // And it is in the project that was named: back on the projects page, that is the one shown.
   await page.goto('/')
@@ -44,7 +44,7 @@ test('the first run names its project, opens it, and records a device in it', as
 test('a device that is recorded can be found again', async ({ page }) => {
   await recordDevice(page, 'Kitchen ceiling light', 'Ground Floor/Kitchen')
 
-  await expect(page.getByText('Kitchen ceiling light')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Kitchen ceiling light', exact: true })).toBeVisible()
 })
 
 test('it is still there after a reload, which is the whole promise', async ({ page }) => {
@@ -54,16 +54,16 @@ test('it is still there after a reload, which is the whole promise', async ({ pa
   await recordDevice(page, 'Hall sensor', 'Ground Floor/Hall')
   // Waited for before reloading. Saving navigates to the list, and reloading during the write
   // would test whether the reload beat the write rather than whether the device was kept.
-  await expect(page.getByText('Hall sensor')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Hall sensor', exact: true })).toBeVisible()
 
   await page.reload()
 
-  await expect(page.getByText('Hall sensor')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Hall sensor', exact: true })).toBeVisible()
 })
 
 test('the room typed on the form becomes a room', async ({ page }) => {
   await recordDevice(page, 'Porch light', 'Porch')
-  await expect(page.getByText('Porch light')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Porch light', exact: true })).toBeVisible()
 
   await page.goto('/#/rooms')
 

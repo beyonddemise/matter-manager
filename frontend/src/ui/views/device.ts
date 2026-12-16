@@ -33,6 +33,7 @@ import { currentAuthor } from '../identity.js'
 import { qrSvg } from '../qr/render.js'
 import { fieldValue } from './device-form.js'
 import { draftTag, finishAddress, shownName } from './draft-marker.js'
+import { pairingTags } from './pairing-tags.js'
 import { roomBreadcrumb } from './room-breadcrumb.js'
 
 /**
@@ -956,29 +957,10 @@ export class DeviceView extends LitElement {
   /**
    * How the device is found and whether it needs more than the usual pairing.
    *
-   * These are facts, not statuses, so per DESIGN.md's One Status Vocabulary Rule they are
-   * neutral, small and without an icon; icons and coloured variants are reserved for status.
+   * The tags are {@link pairingTags}, shared with the device list's cards (#393).
    */
   private renderPairing(device: StoredDevice): TemplateResult | '' {
-    // Each tag written out in full: an attribute *name* cannot be a Lit binding, so a helper
-    // taking `data-discovery` vs `data-flow` as a parameter would need `unsafeStatic`.
-    const tags = [
-      device.discovery?.ble === true
-        ? html`<wa-tag size="s" variant="neutral" data-discovery="ble">${msg('BLE')}</wa-tag>`
-        : '',
-      device.discovery?.softAp === true
-        ? html`<wa-tag size="s" variant="neutral" data-discovery="soft-ap">${msg('Wi-Fi')}</wa-tag>`
-        : '',
-      device.discovery?.onNetwork === true
-        ? html`<wa-tag size="s" variant="neutral" data-discovery="on-network">${msg('On network')}</wa-tag>`
-        : '',
-      device.commissioningFlow === 'custom'
-        ? html`<wa-tag size="s" variant="neutral" data-flow="custom">${msg('Needs the manufacturer’s app')}</wa-tag>`
-        : '',
-      device.commissioningFlow === 'userActionRequired'
-        ? html`<wa-tag size="s" variant="neutral" data-flow="user-action">${msg('Needs a step on the device first')}</wa-tag>`
-        : '',
-    ].filter((entry) => entry !== '')
+    const tags = pairingTags(device)
     if (tags.length === 0) return ''
     // A group named by its label, so a screen reader announces "Pairing" on entering the tags
     // rather than reading a caption and then tags that seem unrelated to it (WCAG 2.2 1.3.1).

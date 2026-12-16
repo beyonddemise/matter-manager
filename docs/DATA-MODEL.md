@@ -52,8 +52,8 @@ read this database, so profiles are served by `GET /profile` and cached client-s
   "email": "someone@example.com",
   "displayName": "Stephan",
   "locale": "auto",             // "auto" | "en" | "de"
-  "plan": "free",               // "free" | "member" | "pro"; absent means free (ADR 0009)
-  "planRequested": "pro",       // waitlist (#224): "member" | "pro"; a request, not a plan
+  "plan": "free",               // "free" | "home" | "pro"; absent means free (ADR 0009)
+  "planRequested": "pro",       // waitlist (#224): "home" | "pro"; a request, not a plan
   "requestedAt": "2026-10-09T08:00:00.000Z", // set and cleared together with planRequested
   "roles": [],                  // set by hand in Fauxton; only "customerservice" is read
   "refreshTokens": [{ "hash": "<sha256(jti)>", "exp": 1790000000, "createdAt": 1787400000 }],
@@ -264,7 +264,7 @@ Three properties to preserve:
 this device holds plus what the server said. When the server cannot be asked (offline, a failed
 request, or the token exchange not yet answered, the `checking` session) the page reads these
 `cache:project:*` documents instead and flags the list stale: counts, roles and archived state
-are taken from it, so an offline member with five server projects still cannot create a sixth,
+are taken from it, so an offline Home account with five server projects still cannot create a sixth,
 but every act that needs the server is refused. The list can be up to a session old.
 
 **`cache:escrowkey`** holds the escrow public key as `GET /escrowkey` last answered it,
