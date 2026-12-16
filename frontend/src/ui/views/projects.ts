@@ -2,10 +2,10 @@
 // this view's lazy chunk rather than in the entry chunk every visitor parses before first paint.
 import '@awesome.me/webawesome-pro/dist/components/scroller/scroller.js'
 import '@awesome.me/webawesome-pro/dist/components/tooltip/tooltip.js'
-import { msg, updateWhenLocaleChanges } from '@lit/localize'
+import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type TemplateResult } from 'lit'
 import { type LocalProjectEntry, ProjectLockedError } from '../../data/index.js'
-import { DEFAULT_PLAN, planSyncs, showsUpgrade } from '../../domain/plan.js'
+import { DEFAULT_PLAN, PLAN_FEATURES, planSyncs, showsUpgrade } from '../../domain/plan.js'
 import { projects, provisioningEscrowKey } from '../composition.js'
 import { writeCurrentProjectId } from '../current-project.js'
 import {
@@ -874,7 +874,7 @@ export class ProjectsView extends LitElement {
             // The tip points to the swap only where this row's menu offers it (C-R14).
             this.renderLifecycle(row, !hidden.includes('keepActive'))
           }
-          ${this.renderRowNote(row)}
+          ${this.renderClient(row)} ${this.renderRowNote(row)}
         </div>
         <div class="wa-cluster wa-gap-2xs app-row-actions">
           ${this.renderOpen(row)} ${this.renderMenu(row, hidden)}
@@ -1132,6 +1132,31 @@ export class ProjectsView extends LitElement {
     return html`<wa-button data-open size="s" appearance="filled-outlined" @click=${() => this.open(row)}>
       ${msg('Open')}
     </wa-button>`
+  }
+
+  /**
+   * Who the project is for, read-only, on a plan without client names (#399, ADR 0025). A
+   * client given on Pro is kept after a downgrade: it is shown here rather than dropped, and Pro
+   * makes it editable again in its table. Nothing where there is no client.
+   *
+   * One line, cut with an ellipsis like the name (`app.css`): an unbroken client would otherwise
+   * push the row's actions off a phone screen. The whole client stays reachable the way the
+   * name's is: the label takes focus (a tap on a phone, Tab on a keyboard) and its tooltip says
+   * it all — not a `title`, which only a pointer that can hover ever sees.
+   */
+  private renderClient(row: Row): TemplateResult | typeof nothing {
+    if (row.client === undefined || PLAN_FEATURES[this.input.plan].clientName) return nothing
+    const words = msg(str`Client: ${row.client}`)
+    const id = `app-client-${row.key}`
+    return html`<span
+        class="app-empty"
+        data-client
+        id=${id}
+        tabindex="0"
+        role="button"
+        @keydown=${toggleTipOnKey('[data-client-tip]')}
+      >${words}</span>
+      <wa-tooltip data-client-tip for=${id} trigger="hover focus click">${words}</wa-tooltip>`
   }
 
   /**
