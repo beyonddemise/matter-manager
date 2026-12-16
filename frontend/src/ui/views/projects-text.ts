@@ -264,6 +264,16 @@ export function dateText(seconds: number): string {
 }
 
 /**
+ * The day the server deletes a project the grace archived, as a sentence of its own (#211,
+ * #421): in the row's tooltip, on a row with no copy here, and in the dialog that keeps one.
+ *
+ * @param seconds `deleteAfter`, in epoch seconds
+ */
+export function deletionText(seconds: number): string {
+  return msg(str`The server deletes it on ${dateText(seconds)}.`)
+}
+
+/**
  * What follows read-only, said wherever a scheduled change makes projects read-only (#397): the
  * grace archives them 30 days later and deletes them 90 days after that (`GraceLifecycle.GRACE`,
  * `ArchiveReaper.RETENTION`). No dates: the change has not happened, so none is known yet.
@@ -353,7 +363,7 @@ export function lifecycleText(lifecycle: Lifecycle, owner: boolean, swaps = true
       )
     : msg('Archived: this project was over its owner’s plan limit.')
   const at = lifecycle.deleteAfter
-  const when = at === undefined ? '' : msg(str`The server deletes it on ${dateText(at)}.`)
+  const when = at === undefined ? '' : deletionText(at)
   const restore = owner
     ? msg('Upgrading brings it back.')
     : msg('Only the owner can bring it back, by upgrading.')
