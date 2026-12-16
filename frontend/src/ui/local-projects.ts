@@ -542,7 +542,7 @@ async function catalogueKeyState(
  * since #336 the catalogue is keyed whenever it is opened, so an unused one holds its keys and
  * nothing else — harmless, and not a project anybody made.
  */
-async function holdsUserContent(database: PouchDB.Database): Promise<boolean> {
+export async function holdsUserContent(database: PouchDB.Database): Promise<boolean> {
   const { rows } = await database.allDocs()
   return rows.some(
     (row) => !row.id.startsWith(PROJECT_KEY_PREFIX) && !row.id.startsWith('_design/'),

@@ -21,6 +21,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { openGate } from './support/startup-gate.js'
 
 mintDeviceKeyUpFront()
 
@@ -53,7 +54,7 @@ async function removeWrittenDevices(): Promise<void> {
 
 async function shellOnForm(): Promise<{ shell: HTMLElement; form: AddDeviceView }> {
   const shell = await fixture<HTMLElement>(
-    html`<app-shell .projectStore=${isolatedProjectStore()}></app-shell>`,
+    html`<app-shell .gate=${openGate()} .projectStore=${isolatedProjectStore()}></app-shell>`,
   )
   const form = shell.querySelector<AddDeviceView>('add-device-view')
   if (form === null) throw new Error('the shell did not render the add form')

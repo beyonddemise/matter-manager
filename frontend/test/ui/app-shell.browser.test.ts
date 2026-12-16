@@ -25,6 +25,7 @@ import {
   isolatedProjectStore,
   mintDeviceKeyUpFront,
 } from './support/project-store.js'
+import { openGate } from './support/startup-gate.js'
 
 // See `mintDeviceKeyUpFront`: the cold device keygen must not land in a `waitUntil` budget.
 mintDeviceKeyUpFront()
@@ -52,7 +53,7 @@ const shell = async () => {
     customElements.whenDefined('wa-icon'),
   ])
   const element = await fixture(
-    html`<app-shell .projectStore=${isolatedProjectStore()}></app-shell>`,
+    html`<app-shell .gate=${openGate()} .projectStore=${isolatedProjectStore()}></app-shell>`,
   )
   const page = element.querySelector('wa-page') as (HTMLElement & Updatable) | null
   await page?.updateComplete
@@ -315,7 +316,7 @@ async function shellWith(network: ReturnType<typeof fakeNetwork>) {
     customElements.whenDefined('wa-callout'),
   ])
   const element = await fixture(
-    html`<app-shell .connectivity=${network} .projectStore=${isolatedProjectStore()}></app-shell>`,
+    html`<app-shell .connectivity=${network} .gate=${openGate()} .projectStore=${isolatedProjectStore()}></app-shell>`,
   )
   const page = element.querySelector('wa-page') as (HTMLElement & Updatable) | null
   await page?.updateComplete
@@ -563,7 +564,7 @@ const driven = async (
       .makeSync=${makeSync}
       .signOutOf=${signOutOf}
       .signInMethodsApi=${signInMethods}
-      .projectStore=${store}
+      .gate=${openGate()} .projectStore=${store}
     ></app-shell>
   `)) as HTMLElement & { updateComplete: Promise<unknown> }
   await element.updateComplete
@@ -632,7 +633,7 @@ it('dismisses the notice', async () => {
   const { element, play } = await driven()
   await play({ kind: 'ended' })
   await waitUntil(() => element.querySelector('[data-session-ended]') !== null, 'no notice')
-  ;(element.querySelector('[data-session-ended] wa-button') as HTMLElement).click()
+  ;(element.querySelector('[data-dismiss-session-ended]') as HTMLElement).click()
   await waitUntil(() => element.querySelector('[data-session-ended]') === null, 'still shown')
 })
 

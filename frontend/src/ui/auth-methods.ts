@@ -9,6 +9,8 @@
  * older API and is read as `false`.
  */
 
+import type { Probe } from './startup.js'
+
 export interface AuthMethods {
   readonly google: boolean
   readonly github: boolean
@@ -49,5 +51,60 @@ export function authMethodsApi(baseUrl: string, fetchImpl: typeof fetch = fetch)
       }
       return isAuthMethods(body) ? { ...body, passkeys: body.passkeys ?? false } : undefined
     },
+  }
+}
+
+/**
+ * How long startup waits for `/auth/methods` before calling the API unreachable, in
+ * milliseconds. Short, because a browser nobody is known on shows only a spinner meanwhile; long
+ * enough for one request over a poor mobile connection.
+ */
+export const PROBE_TIMEOUT_MS = 5000
+
+/**
+ * Asks `GET /auth/methods` whether the API is there, for startup (ADR 0024). Never throws.
+ *
+ * Unlike {@link AuthMethodsApi.read}, the answer is told apart, because each one means something
+ * different for the gate. **"Online" means the API answered**: `navigator.onLine` says online
+ * behind a captive portal or during an outage, and a gate trusting it would loop the person on
+ * a sign-in that cannot work.
+ *
+ * - `cache: 'no-store'`: the response is cacheable for 300 s, and a cached one would say
+ *   "reachable" while offline.
+ * - A 2xx counts only with the API's JSON. A captive portal answers 200 with its own page.
+ * - A 404 is the backend's feature gate: no sign-in method is configured on this deployment.
+ * - A 429 (the `/auth/*` limiter) or another 4xx is the API answering, so it is reachable.
+ */
+export async function probeAuthMethods(
+  baseUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = PROBE_TIMEOUT_MS,
+): Promise<Probe> {
+  const base = baseUrl.replace(/\/+$/, '')
+  const timeout = AbortSignal.timeout(timeoutMs)
+  // Raced as well as signalled, as `endServerSessionVia` does: an implementation that ignores
+  // the signal must not hold startup for ever.
+  const timedOut = new Promise<undefined>((resolve) => {
+    timeout.addEventListener('abort', () => resolve(undefined), { once: true })
+  })
+  try {
+    const response = await Promise.race([
+      fetchImpl(`${base}/auth/methods`, {
+        headers: { accept: 'application/json' },
+        cache: 'no-store',
+        signal: timeout,
+      }),
+      timedOut,
+    ])
+    if (response === undefined) return { kind: 'unreachable' }
+    if (response.status === 404) return { kind: 'no-sign-in' }
+    if (response.status >= 400 && response.status < 500) return { kind: 'busy' }
+    if (!response.ok) return { kind: 'unreachable' }
+    const body: unknown = await Promise.race([response.json(), timedOut])
+    return isAuthMethods(body)
+      ? { kind: 'reachable', methods: { ...body, passkeys: body.passkeys ?? false } }
+      : { kind: 'unreachable' }
+  } catch {
+    return { kind: 'unreachable' }
   }
 }

@@ -1,0 +1,319 @@
+import '@awesome.me/webawesome-pro/dist/components/page/page.js'
+import '@awesome.me/webawesome-pro/dist/components/button/button.js'
+import '@awesome.me/webawesome-pro/dist/components/callout/callout.js'
+import '@awesome.me/webawesome-pro/dist/components/card/card.js'
+import '@awesome.me/webawesome-pro/dist/components/dialog/dialog.js'
+import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
+import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
+import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { StartupGate } from '../../src/ui/app-shell.js'
+import '../../src/ui/app-shell.js'
+import type { TokenOutcome } from '../../src/ui/composition.js'
+import type { LocalProjectDependencies } from '../../src/ui/local-projects.js'
+import type { Probe } from '../../src/ui/startup.js'
+import { noEscrow } from './refresher-stub.js'
+import {
+  destroyProjectStores,
+  isolatedProjectStore,
+  mintDeviceKeyUpFront,
+} from './support/project-store.js'
+import { refreshToken } from './support/startup-gate.js'
+
+// See `mintDeviceKeyUpFront`: the cold device keygen must not land in a `waitUntil` budget.
+mintDeviceKeyUpFront()
+
+/**
+ * Session-first startup (ADR 0024, #387): one test per row of the ADR's table, each with an
+ * injected `TokenOutcome` and probe answer. No real network, no stored token of the browser's.
+ */
+
+const METHODS: Probe = {
+  kind: 'reachable',
+  methods: { google: true, github: false, email: true, passkeys: false },
+}
+
+/** A network the test switches. */
+function network(onLine: boolean) {
+  const listeners = new Set<() => void>()
+  return {
+    onLine,
+    addEventListener(_type: string, listener: () => void) {
+      listeners.add(listener)
+    },
+    removeEventListener(_type: string, listener: () => void) {
+      listeners.delete(listener)
+    },
+    go(online: boolean) {
+      this.onLine = online
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
+interface Mount {
+  /** The probe's answer; changeable between asks. */
+  probe?: Probe
+  /** The stored refresh token. */
+  token?: string
+  /** The refresher's first answer; `undefined` never answers. */
+  outcome?: TokenOutcome
+  online?: boolean
+  store?: LocalProjectDependencies
+}
+
+/** Mounts the shell with the given startup facts and answers. */
+async function mount(options: Mount) {
+  await Promise.all(
+    ['wa-page', 'wa-button', 'wa-card', 'wa-tag', 'wa-callout'].map((name) =>
+      customElements.whenDefined(name),
+    ),
+  )
+  const answers = { probe: options.probe ?? METHODS }
+  const probes = vi.fn(async () => answers.probe)
+  const gate: StartupGate = {
+    readRefreshToken: async () => options.token,
+    probe: probes,
+    now: () => 1_800_000_000,
+  }
+  const report: { current?: (outcome: TokenOutcome) => void } = {}
+  const net = network(options.online ?? true)
+  const store = options.store ?? isolatedProjectStore()
+  const element = (await fixture(html`
+    <app-shell
+      .gate=${gate}
+      .refresher=${(onOutcome: (outcome: TokenOutcome) => void) => {
+        report.current = onOutcome
+        if (options.outcome !== undefined) {
+          const first = options.outcome
+          queueMicrotask(() => onOutcome(first))
+        }
+        return { stop() {} }
+      }}
+      .escrow=${noEscrow}
+      .connectivity=${net}
+      .followLocale=${async () => undefined}
+      .listProjects=${async () => []}
+      .projectStore=${store}
+    ></app-shell>
+  `)) as HTMLElement & { updateComplete: Promise<unknown> }
+  await element.updateComplete
+  const play = async (outcome: TokenOutcome) => {
+    report.current?.(outcome)
+    await element.updateComplete
+  }
+  return { element, probes, answers, play, net, store }
+}
+
+/** The startup screen showing, or `null` while the application is. */
+const screen = (element: Element) =>
+  element.querySelector('[data-startup]')?.getAttribute('data-startup') ?? null
+
+/** Waits for a screen, or for the application (`'app'`). */
+async function waitFor(element: Element, expected: string) {
+  await waitUntil(
+    () =>
+      expected === 'app' ? element.querySelector('wa-page') !== null : screen(element) === expected,
+    `never showed ${expected}; showed ${screen(element) ?? 'the app'}`,
+  )
+}
+
+/** A browser that signed out before: a local-only project nobody's account put here. */
+async function legacyStore(): Promise<LocalProjectDependencies> {
+  const store = isolatedProjectStore()
+  await store.cache().addLocalProject({
+    dbName: 'project_local_1',
+    name: 'Workshop',
+    createdAt: '2026-10-01T00:00:00.000Z',
+  })
+  return store
+}
+
+beforeEach(() => {
+  window.location.hash = '#/devices'
+})
+
+afterEach(async () => {
+  window.location.hash = ''
+  await destroyProjectStores()
+})
+
+describe('a browser that has never signed in', () => {
+  it('online, shows the sign-in screen and nothing else, with focus on the first method', async () => {
+    const { element } = await mount({ outcome: { kind: 'signed-out' } })
+    await waitFor(element, 'sign-in')
+
+    expect(element.querySelector('wa-page')).toBeNull()
+    expect(element.querySelector('[data-google-sign-in]')).not.toBeNull()
+    // The privacy notice stays reachable for anybody deciding whether to sign in.
+    expect(element.querySelector('a[href$="/privacy"]')).not.toBeNull()
+    await waitUntil(
+      () => document.activeElement === element.querySelector('[data-google-sign-in]'),
+      'focus did not land on the first sign-in method',
+    )
+  })
+
+  it('offline, asks to sign in once while online, and moves on when the API answers', async () => {
+    const { element, answers, probes } = await mount({
+      probe: { kind: 'unreachable' },
+      outcome: { kind: 'unreachable', tokenStored: false },
+      online: false,
+    })
+    await waitFor(element, 'sign-in-once')
+
+    // Still nothing: the retry says so in the screen's status region.
+    ;(element.querySelector('[data-gate-retry]') as HTMLElement).click()
+    await waitUntil(
+      () => element.querySelector('[data-gate-status]')?.textContent?.includes('still') === true,
+      'the retry said nothing',
+    )
+
+    answers.probe = METHODS
+    ;(element.querySelector('[data-gate-retry]') as HTMLElement).click()
+    await waitFor(element, 'sign-in')
+    expect(probes).toHaveBeenCalledTimes(3)
+  })
+
+  it('asks again by itself when the network comes back', async () => {
+    const { element, answers, net } = await mount({
+      probe: { kind: 'unreachable' },
+      online: false,
+    })
+    await waitFor(element, 'sign-in-once')
+
+    answers.probe = METHODS
+    net.go(true)
+    await waitFor(element, 'sign-in')
+  })
+
+  it('opens once a Google or GitHub return completes, whatever the probe said first', async () => {
+    const { element, play } = await mount({})
+    await waitFor(element, 'sign-in')
+
+    await play({ kind: 'refreshed', expiresIn: 300 })
+    await waitFor(element, 'app')
+  })
+
+  it('swaps the methods for a retry while the sign-in service is busy (429)', async () => {
+    const { element } = await mount({ probe: { kind: 'busy' }, outcome: { kind: 'signed-out' } })
+    await waitFor(element, 'sign-in')
+
+    expect(element.querySelector('[data-google-sign-in]')).toBeNull()
+    expect(element.querySelector('[data-gate-retry]')).not.toBeNull()
+  })
+
+  it('opens ungated on a deployment with no sign-in method (404)', async () => {
+    const { element } = await mount({ probe: { kind: 'no-sign-in' } })
+    await waitFor(element, 'app')
+    expect(element.querySelector('[data-sign-in-pending]')).toBeNull()
+  })
+})
+
+describe('a browser that knows its user', () => {
+  it('opens offline with an expired token, says sign-in is pending, and names the user', async () => {
+    const { element } = await mount({
+      token: refreshToken(false, 'ada@example.com'),
+      probe: { kind: 'unreachable' },
+      outcome: { kind: 'unreachable', tokenStored: false },
+      online: false,
+    })
+    // Open at once: the facts alone decide, before any answer.
+    expect(element.querySelector('wa-page')).not.toBeNull()
+    await waitUntil(
+      () => element.querySelector('[data-sign-in-pending]') !== null,
+      'no "Sign-in pending"',
+    )
+
+    expect(element.querySelector('[data-offline]')).not.toBeNull()
+    expect(element.querySelector('[data-user-email]')?.textContent).toContain('ada@example.com')
+    expect(element.querySelector('[data-status-announcement]')?.textContent).toContain(
+      'Sign-in pending',
+    )
+  })
+
+  it('opens offline with a valid token as plain offline, with no pending notice', async () => {
+    const { element, probes } = await mount({
+      token: refreshToken(true),
+      outcome: { kind: 'unreachable', tokenStored: true },
+      online: false,
+    })
+    await element.updateComplete
+    await waitUntil(() => element.querySelector('[data-offline]') !== null, 'not offline')
+
+    expect(element.querySelector('[data-sign-in-pending]')).toBeNull()
+    // The refresh answer is the reachability check for a valid token: no probe.
+    expect(probes).not.toHaveBeenCalled()
+  })
+
+  it('goes straight to the sign-in screen online with an expired token', async () => {
+    const { element } = await mount({
+      token: refreshToken(false),
+      outcome: { kind: 'signed-out' },
+    })
+    await waitFor(element, 'sign-in')
+  })
+
+  it('shows the sign-in screen when the server ended the session at startup, keeping local data', async () => {
+    const store = isolatedProjectStore()
+    await store.cache().addLocalProject({
+      dbName: 'project_local_1',
+      name: 'Ada’s house',
+      account: 'google|ada',
+      createdAt: '2026-10-01T00:00:00.000Z',
+    })
+    const { element } = await mount({
+      token: refreshToken(true),
+      outcome: { kind: 'ended' },
+      store,
+    })
+    await waitFor(element, 'sign-in')
+
+    expect((await store.cache().readLocalProjects()).map((entry) => entry.name)).toEqual([
+      'Ada’s house',
+    ])
+  })
+
+  it('never pulls the view away mid-session: an ended session is a notice', async () => {
+    const { element, play } = await mount({
+      token: refreshToken(true),
+      outcome: { kind: 'refreshed', expiresIn: 300 },
+    })
+    await waitFor(element, 'app')
+
+    await play({ kind: 'ended' })
+    await waitUntil(() => element.querySelector('[data-session-ended]') !== null, 'no notice')
+    expect(screen(element)).toBeNull()
+    expect(window.location.hash).toBe('#/devices')
+    expect(element.querySelector('[data-session-ended-sign-in]')).not.toBeNull()
+  })
+
+  it('prompts rather than blocks when the sign-in service is busy', async () => {
+    const { element } = await mount({
+      token: refreshToken(false),
+      probe: { kind: 'busy' },
+      outcome: { kind: 'signed-out' },
+    })
+    await waitUntil(() => element.querySelector('[data-sign-in-prompt]') !== null, 'no prompt')
+    expect(screen(element)).toBeNull()
+  })
+})
+
+describe('legacy local data from signed-out use', () => {
+  it('opens online with a sign-in prompt', async () => {
+    const { element } = await mount({ store: await legacyStore(), outcome: { kind: 'signed-out' } })
+    await waitUntil(() => element.querySelector('[data-sign-in-prompt]') !== null, 'no prompt')
+    expect(screen(element)).toBeNull()
+  })
+
+  it('opens offline with sign-in pending', async () => {
+    const { element } = await mount({
+      store: await legacyStore(),
+      probe: { kind: 'unreachable' },
+      online: false,
+    })
+    await waitUntil(
+      () => element.querySelector('[data-sign-in-pending]') !== null,
+      'no "Sign-in pending"',
+    )
+  })
+})

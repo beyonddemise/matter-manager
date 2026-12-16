@@ -47,8 +47,11 @@ export function renderAccount(
   online: boolean,
   onSignIn: () => void,
 ): TemplateResult | '' {
-  if (session === undefined || session === 'offline-held') return ''
-  if (session === 'signed-in') {
+  if (session === undefined) return ''
+  // Offline with a stored session, the header still names whose data this is (ADR 0024): the
+  // person in the basement sees it is theirs, and on a shared device that it is not someone
+  // else's.
+  if (session === 'signed-in' || session === 'offline-held') {
     // Desktop only: at phone width the header has room for the menu, the name and two controls,
     // and the account's email is the one thing there that is context rather than a control.
     return email === undefined

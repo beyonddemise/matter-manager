@@ -60,6 +60,28 @@ wa-page[view="mobile"] .app-header {
   border-radius: var(--wa-border-radius-s);
 }
 
+/* The startup gate (ADR 0024): one narrow card in the middle of the viewport, the website's
+   links under it. Replaces <wa-page> while it shows, so it pads itself. */
+.app-gate {
+  min-block-size: 100dvh;
+  justify-content: center;
+  align-items: center;
+  padding: var(--wa-space-l) var(--wa-space-m);
+}
+
+.app-gate-card {
+  inline-size: 100%;
+  max-inline-size: calc(var(--wa-space-5xl) * 6);
+}
+
+/* The house mark, larger than the header's: the gate has no header to carry the name. */
+.app-gate-mark {
+  display: block;
+  block-size: var(--wa-space-3xl);
+  inline-size: auto;
+  border-radius: var(--wa-border-radius-s);
+}
+
 .app-main {
   padding: var(--wa-space-l);
 }
