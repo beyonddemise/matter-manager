@@ -113,6 +113,13 @@ paths:
         whole number from 0 (a JSON number or digits) or `Unlimited` (any case, an optional
         footnote `*`). A cell that is neither leaves that plan's limit unknown, and nothing is
         guessed in its place. The `key` itself is bookkeeping and is not served.
+
+        A second row is enforced the same way: `"key": "memberLimit"` is how many people
+        besides the owner a project of that plan may hold, members and open invitations
+        together (#101). Unlike `projectLimit`, a missing row, or a cell that is not a limit,
+        means unlimited.
+
+        Both enforced limits are also served as integers under `limits`, beside the plans.
       responses:
         '200':
           description: One entry per plan, each mapping active property labels to their values
@@ -1593,7 +1600,21 @@ paths:
         # refuses because ownership moves through /projects/{projectId}/transfer.
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403':
+          description: |
+            Refused, for one of two reasons a client branches on. `not-a-manager`: the caller is
+            a participant without the role to share the project. `member-limit-reached`: the
+            change adds somebody, and the project already holds as many people besides the owner
+            (members and open invitations) as the OWNER's plan allows (not the caller's: the
+            owner pays, a manager may invite). Changing or revoking an existing member's role is
+            never refused for this, and nobody is removed when a limit is lowered. Nothing is
+            written.
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/NotAManager'
+                  - $ref: '#/components/schemas/MemberLimitReached'
         # Three separate 404s: no project with this id, a caller who is not a participant of it,
         # and an address that belongs to nobody (when this deployment cannot send invitations).
         # The first two are 404 rather than 403 for the reason `NotFound` gives.
@@ -2247,12 +2268,50 @@ components:
         display string, exactly as stored. Labels and values are source copy for the client to
         localize. The `projectLimit` row's values are display copy here too: the limits a client
         acts on are a profile's `projectLimit` and `planProjectLimit`.
+
+        One key is not a plan: `limits` carries the enforced limits as numbers.
+      required: [limits]
+      properties:
+        limits:
+          type: object
+          description: |
+            Per plan (`free`, `home`, `pro`, always all three), the limits the server enforces,
+            read from the same matrix rows the entitlement checks read (`projectLimit`,
+            `memberLimit`), so a page can show locked slots without parsing display copy.
+            **`null` means unlimited.** An account may hold a higher project limit than its
+            plan states here (a legacy plan): what applies to an account is its profile.
+          required: [free, home, pro]
+          additionalProperties: false
+          properties:
+            free: { $ref: '#/components/schemas/PlanLimits' }
+            home: { $ref: '#/components/schemas/PlanLimits' }
+            pro: { $ref: '#/components/schemas/PlanLimits' }
       additionalProperties:
         type: object
         # Pinned to what the client guard accepts (strings and finite numbers); anything else in
         # the stored document is an operator error the contract should refuse, not pass through.
         additionalProperties:
           type: [string, number]
+
+    PlanLimits:
+      type: object
+      required: [members]
+      additionalProperties: false
+      properties:
+        projects:
+          type: [integer, 'null']
+          minimum: 0
+          description: >-
+            Active projects the plan includes; `null` for unlimited. Absent when the matrix
+            cannot say (no readable `projectLimit` cell for this plan), as `planProjectLimit` is
+            on a profile.
+        members:
+          type: [integer, 'null']
+          minimum: 0
+          description: >-
+            People besides the owner one project may hold, members and open invitations
+            together; `null` for unlimited, which is also the answer when the matrix has no
+            `memberLimit` row.
 
     Profile:
       type: object
@@ -2261,7 +2320,7 @@ components:
       # it could pick, "free" and "unlimited", are the most and the least permissive readings
       # available. Every profile has a plan; a document that has never been given one reads as
       # `free`, which is a value rather than a gap.
-      required: [sub, email, displayName, locale, plan, projectLimit]
+      required: [sub, email, displayName, locale, plan, projectLimit, memberLimit]
       properties:
         sub: { type: string, description: Internal user id; also the CouchDB username }
         email: { type: string, format: email }
@@ -2307,6 +2366,18 @@ components:
             it. Absent only when the matrix cannot say (no `plans` document, or no readable
             limit for this plan); `projectLimit` then still answers from the account's
             record.
+        memberLimit:
+          type: integer
+          minimum: -1
+          description: >-
+            How many people besides the owner each project this account owns may hold: members
+            and open invitations together (#101). **`-1` means unlimited**, tested as for
+            `projectLimit`; it is also the answer when the matrix has no `memberLimit` row.
+
+            Read from the published matrix on every request and not recorded on the account:
+            a lower limit never removes anybody, it only refuses adding more, so a project
+            already over it keeps its members. Reported so a page can say "5 of 5 people"
+            before an invite fails with `member-limit-reached`.
         planRequested:
           type: string
           enum: [home, pro]
@@ -2798,6 +2869,26 @@ components:
         reason:
           type: string
           const: plan-no-transfer
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
+    MemberLimitReached:
+      type: object
+      description: |
+        Adding somebody to a project was refused: the project already holds as many people
+        besides the owner as the owner's plan allows, members and open invitations together:
+        its `memberLimit` (#101). Existing members are kept; removing one, or upgrading the
+        owner's plan, makes room.
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: member-limit-reached
           description: >-
             Pinned, so a handler that renamed it or stopped sending it fails the contract check
             rather than silently becoming a refusal no client recognises.
