@@ -249,7 +249,6 @@ describe('reading a plan name from outside this build', () => {
   )
 })
 
-
 describe("each plan's project limit, as GET /plans serves it (backend #101)", () => {
   it('reads integers as they are and null as unlimited, the -1 every limit here uses', () => {
     const limits = {

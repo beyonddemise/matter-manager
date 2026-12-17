@@ -271,11 +271,7 @@ export function billingApi(baseUrl: string, fetchImpl: typeof fetch = fetch): Bi
       return plans === undefined ? { kind: 'unknown' } : { kind: 'offer', plans }
     },
     checkout: (plan) =>
-      start(
-        '/billing/checkout',
-        { kind: 'already-subscribed' },
-        JSON.stringify({ plan }),
-      ),
+      start('/billing/checkout', { kind: 'already-subscribed' }, JSON.stringify({ plan })),
     portal: () => start('/billing/portal', { kind: 'no-billing-account' }),
   }
 }
