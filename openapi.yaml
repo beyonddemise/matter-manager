@@ -1646,7 +1646,14 @@ paths:
         '204': { description: Offered; the recipient must accept before ownership moves }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403':
+          description: |
+            Refused by the OWNER's plan (ADR 0009, #100): handing a project over is a Pro feature.
+            Asked only of the project's owner (anybody else is told 404) and only when offering:
+            an offer made before the owner changed plan can still be accepted. Nothing is written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/PlanHasNoTransfer' }
         # No project with this id, and "you are not its owner" - which is answered 404 rather
         # than 403 because whether a project exists is a fact about somebody else's house, and
         # the caller may not be a participant at all. Undeclared until the handlers were read
@@ -2338,6 +2345,23 @@ components:
         cancelAtPeriodEnd:
           type: boolean
           description: True when the subscription ends at `currentPeriodEnd` instead of renewing.
+        pendingChange:
+          type: object
+          description: >-
+            A downgrade Stripe has scheduled (backend #98), announced before it happens: a
+            cancellation at the period end (`plan` is `free`, `at` is `currentPeriodEnd`), or a
+            switch to a lower plan at the next billing period. The profile's `plan` stays the
+            current one until then. Absent when nothing is scheduled.
+          required: [plan, at]
+          properties:
+            plan:
+              type: string
+              enum: [free, home, pro]
+              description: The plan the account will be on.
+            at:
+              type: string
+              format: date-time
+              description: When the change takes effect.
 
     BillingOffer:
       type: object
@@ -2755,6 +2779,25 @@ components:
         reason:
           type: string
           const: project-limit-reached
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
+    PlanHasNoTransfer:
+      type: object
+      description: |
+        Offering a project to somebody else was refused: this plan does not include handing a
+        project over (ADR 0009, #100). Only offering is asked about; accepting answers to the
+        recipient's plan instead. Upgrading is the fix.
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: plan-no-transfer
           description: >-
             Pinned, so a handler that renamed it or stopped sending it fails the contract check
             rather than silently becoming a refusal no client recognises.
