@@ -2,9 +2,11 @@ import { msg, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyDeclarations, type TemplateResult } from 'lit'
 import type { ProjectRepositories } from '../../data/index.js'
 import {
+  type LayoutHead,
   type Room,
   type RoomPathProblem,
   renameRoom,
+  renameRoomLayouts,
   roomPathProblem,
   roomsOf,
   type StoredDevice,
@@ -33,10 +35,11 @@ interface Editing {
 /**
  * The rooms of a project, and renaming one (ADR 0021).
  *
- * A room is not a document: it is the path its devices carry, so this page lists `roomsOf` the
- * devices and a rename rewrites the devices (`renameRoom`). A room appears when the first device
- * is filed under it and goes when the last one leaves, so there is nothing to create, order or
- * delete here.
+ * A room is not a document: it is the path its devices and its layout heads carry (ADR 0021,
+ * amended by ADR 0023), so this page lists `roomsOf` both and a rename rewrites both
+ * (`renameRoom`, `renameRoomLayouts`). A room appears when the first device or plan is filed
+ * under it and goes when the last one leaves, so there is nothing to create, order or delete
+ * here.
  *
  * A room whose devices spell it differently (`Kitchen`, `kitchen`) shows every spelling and a
  * Merge button. Merging is a rename to one name, so every spelling ends up the same.
@@ -53,6 +56,7 @@ export class RoomsView extends LitElement {
     repositories: { attribute: false },
     projectName: { attribute: false },
     devices: { state: true },
+    layouts: { state: true },
     loaded: { state: true },
     failed: { state: true },
     refused: { state: true },
@@ -66,6 +70,11 @@ export class RoomsView extends LitElement {
   declare projectName: string
   /** Every device: the rooms are derived from them. */
   declare devices: readonly StoredDevice[]
+  /**
+   * Every readable layout head (#143): a plan keeps its room in existence, and moves with it.
+   * Unreadable heads are left out: their room cannot be trusted, so they are not renamed either.
+   */
+  declare layouts: readonly LayoutHead[]
   declare loaded: boolean
   /** A read or a rename did not finish. */
   declare failed: boolean
@@ -87,6 +96,7 @@ export class RoomsView extends LitElement {
     updateWhenLocaleChanges(this)
     this.projectName = ''
     this.devices = []
+    this.layouts = []
     this.loaded = false
     this.failed = false
     this.refused = undefined
@@ -103,6 +113,7 @@ export class RoomsView extends LitElement {
   private onProjectChanged = (): void => {
     this.resolved = undefined
     this.devices = []
+    this.layouts = []
     this.editing = undefined
     void this.load()
   }
@@ -137,9 +148,13 @@ export class RoomsView extends LitElement {
   private async load(): Promise<void> {
     const generation = ++this.loadGeneration
     try {
-      const devices = await this.repos().devices.list()
+      const [devices, { heads }] = await Promise.all([
+        this.repos().devices.list(),
+        this.repos().layouts.list(),
+      ])
       if (generation !== this.loadGeneration) return
       this.devices = devices
+      this.layouts = heads
       this.loaded = true
       this.failed = false
       // Cleared by every successful read, like `failed`: `onRename` re-reads *before* it sets
@@ -156,19 +171,21 @@ export class RoomsView extends LitElement {
 
   /** In the interface's locale, so the list sorts as the device list does. */
   private rooms(): readonly Room[] {
-    return roomsOf(this.devices, displayOrder())
+    return roomsOf(this.devices, displayOrder(), this.layouts)
   }
 
   /**
-   * Renames a room, or merges its spellings, by rewriting every device in it.
+   * Renames a room, or merges its spellings, by rewriting every device and layout head in it.
    *
    * `renameRoom` takes the whole subtree: renaming `Ground Floor` takes `Ground Floor/Kitchen`
    * with it. Renaming onto a room that exists files the devices there too, which is a merge and
-   * the intended result.
+   * the intended result. `renameRoomLayouts` does the same for plans, stamping `roomAt`, so an
+   * offline rename still wins the head merge against a placement saved elsewhere on the old room
+   * (#143). Heads are always local, so a plan moves offline too, without its drawing.
    *
-   * The devices are saved one at a time, so a failure can leave some renamed. The page re-reads
-   * before reporting it, and a second attempt plans from what was saved: a device already
-   * renamed is no longer in the old room, so it is not renamed twice.
+   * The documents are saved one at a time, devices first, so a failure can leave some renamed.
+   * The page re-reads before reporting it, and a second attempt plans from what was saved: a
+   * document already renamed is no longer in the old room, so it is not renamed twice.
    */
   private async onRename(room: Room, to: string): Promise<void> {
     const target = to.trim()
@@ -183,7 +200,14 @@ export class RoomsView extends LitElement {
     this.editing = undefined
 
     const planned = renameRoom(this.devices, room.spellings[0], target)
-    if (planned.length === 0) return
+    // The rename's moment, for `roomAt`. This browser's clock, as the repository's own stamps are.
+    const plans = renameRoomLayouts(
+      this.layouts,
+      room.spellings[0],
+      target,
+      new Date().toISOString(),
+    )
+    if (planned.length === 0 && plans.length === 0) return
 
     this.busy = true
     this.refused = undefined
@@ -191,6 +215,10 @@ export class RoomsView extends LitElement {
     try {
       for (const device of planned) {
         await this.repos().devices.save(device)
+        saved += 1
+      }
+      for (const head of plans) {
+        await this.repos().layouts.save(head)
         saved += 1
       }
       await this.load()

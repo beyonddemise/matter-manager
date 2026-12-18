@@ -19,34 +19,11 @@
  * @module
  */
 
-/**
- * The id prefix of a layout's drawing (`drawing:<uuid>`, ADR 0023), the one kind of document the
- * routine pull leaves on the server.
- */
-export const DRAWING_ID_PREFIX = 'drawing:'
+// The one kind of document the routine pull leaves on the server (ADR 0023), spelled in a
+// module that imports nothing so the CouchDB measurement can import it (see there).
+import { ROUTINE_PULL_SELECTOR } from '../../domain/layouts/drawing-id.js'
 
-/**
- * Which documents the routine pull takes: everything except a layout drawing.
- *
- * A Mango selector, so that **CouchDB** applies it (`_changes?filter=_selector`) and a drawing,
- * up to 2 MiB of SVG twice over, never crosses the wire. A function filter would not do: PouchDB
- * reads the feed with whole documents and judges them in the browser, after the bytes arrived
- * (spike #155).
- *
- * **It names the id, not the type.** A deletion is `{ _id, _rev, _deleted }` with no `type`, so
- * a selector on `type` risks filtering out every tombstone, device deletions included, and a
- * deleted device would come back unnoticed. The `_id` is the one field a tombstone always has.
- *
- * **`$not` wraps the field, not the operator.** The field-level `{ _id: { $not: { $regex } } }` is
- * valid for CouchDB, but PouchDB's own matcher refuses it (`bad_request`), and PouchDB is what
- * judges a local source. The top-level form means the same to both.
- *
- * Bandwidth, not a security boundary (ADR 0003): a member who can read the database can read the
- * drawings, and fetches one by id when a layout is opened ({@link pullOnce} with `docIds`).
- */
-export const ROUTINE_PULL_SELECTOR = {
-  $not: { _id: { $regex: `^${DRAWING_ID_PREFIX}` } },
-} as const
+export { ROUTINE_PULL_SELECTOR }
 
 /** What replication is doing, in terms an interface can show. */
 export type SyncState =
@@ -424,8 +401,11 @@ export function pullOnce(
       ...pullNarrowing(options),
     })
     const onAbort = (): void => {
-      pull.cancel()
+      // Rejected before cancelling, never after: PouchDB answers a cancel with `complete`, and
+      // the first settlement wins, so the other order reported a pull given up as a success
+      // that fetched nothing.
       reject(new Error('The pull was cancelled'))
+      pull.cancel()
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     const done = (): void => options.signal?.removeEventListener('abort', onAbort)

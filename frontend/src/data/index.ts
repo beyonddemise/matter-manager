@@ -24,6 +24,15 @@ export {
   watchConflicts,
 } from './conflicts.js'
 export { isConflict } from './errors.js'
+export type {
+  DrawingAvailability,
+  DrawingContent,
+  DrawingFetch,
+  LayoutListing,
+  LayoutRepository,
+  StoredDrawing,
+  UnreadableLayout,
+} from './layouts.js'
 export {
   BILLING_OFFER_ID,
   type CachedBillingOffer,

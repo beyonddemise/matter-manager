@@ -1,19 +1,34 @@
 /**
  * The repositories of one `project_<uuid>` database, and the conflict policy they run under.
  *
- * A project database holds devices; their rooms are a property of each device (ADR 0021), so
- * there is nothing else to pair them with. This is also the one place the merge strategies are
- * wired, to reads and to the change feed alike, so the two cannot disagree.
+ * A project database holds devices, whose rooms are a property of each device (ADR 0021), and
+ * layouts (#143, ADR 0023), each a head and a drawing. This is also the one place the merge
+ * strategies are wired, to reads and to the change feed alike, so the two cannot disagree.
  *
  * @module
  */
 
-import { documentTypeOf, mergeDevice, type StoredDevice } from '../domain/index.js'
 import {
+  documentTypeOf,
+  type LayoutHead,
+  mergeDevice,
+  type Revision,
+  type StoredDevice,
+} from '../domain/index.js'
+import {
+  type Conflicted,
   type ConflictWatch,
   conflictResolver,
+  type MergeStrategy,
   watchConflicts as watchDatabaseConflicts,
 } from './conflicts.js'
+import {
+  isDrawingId,
+  keepWinningDrawing,
+  type LayoutRepository,
+  layoutRepository,
+  mergeReadableHeads,
+} from './layouts.js'
 import {
   type KeyState,
   type KeyStateProvider,
@@ -26,6 +41,8 @@ import { readsNewerSchema } from './schema-gate.js'
 /** Everything M2 reads and writes in a project database. */
 export interface ProjectRepositories {
   readonly devices: Repository<StoredDevice>
+  /** Layout heads and drawings (#143). */
+  readonly layouts: LayoutRepository
   /**
    * Starts resolving conflicts as replication delivers them.
    *
@@ -33,6 +50,14 @@ export interface ProjectRepositories {
    * for everything else: ADR 0010 requires resolution on every change event, because a conflict
    * arrives asynchronously by replication, on a device whose user may be doing nothing at all,
    * and `_conflicts` accumulate on every document nobody happens to open.
+   *
+   * Devices merge with `mergeDevice`, layout heads with `mergeLayoutHead` (over their readable
+   * revisions), and a drawing keeps CouchDB's winner. A layout head's deletion also deletes the
+   * local drawing: the routine pull leaves drawings on the server, so the drawing's own deletion
+   * never arrives, and without this the drawing would stay here with nothing pointing at it.
+   * Nothing in the application starts this watch yet (#457), so for now none of this runs there.
+   * And it reads the feed from `since: 'now'`: a deletion that arrived before it started, or
+   * while the project was locked, is not seen again.
    *
    * @param onError called when a resolution fails; unhandled otherwise
    */
@@ -71,29 +96,61 @@ export function projectRepositories(
     newerSchema,
   )
 
+  const heads = repository<LayoutHead>(
+    database,
+    'layout',
+    now,
+    (document) => resolver.resolve(document, mergeReadableHeads),
+    keyState,
+    newerSchema,
+  )
+  const layouts = layoutRepository(database, heads, resolver, now, keyState, newerSchema)
+
+  /**
+   * Whether the watch may write now. Locked, it leaves everything alone for the reason the
+   * repository's reads do (#302): resolution writes, and the locked contract refuses every
+   * write. The conflict keeps replicating untouched and the first unlocked resolver merges it.
+   * Of a newer schema, likewise (#373): this build may not know every shape it would be merging.
+   */
+  const mayWrite = async (): Promise<boolean> =>
+    (await keyStateOf(keyState))?.kind !== 'locked' && !(await newerSchema())
+
+  /**
+   * The strategy for a changed document, by id. The change feed reports every document down one
+   * channel, so the id is what says which type it is — through `core`'s own prefix table rather
+   * than a literal here, because a second copy of "what a device id looks like" is a copy that
+   * can drift. A document this application did not write (or no longer writes, like a `room:`
+   * document from before ADR 0021) gets none, and is left alone rather than merged by a guess.
+   *
+   * The casts are the honest shape of a change feed: it yields documents of no particular type,
+   * and this is the point at which the id says which one it is.
+   */
+  const strategyFor = (id: string): MergeStrategy<Revision> | undefined => {
+    if (isDrawingId(id)) return keepWinningDrawing
+    switch (documentTypeOf(id)) {
+      case 'device':
+        return mergeDevice as unknown as MergeStrategy<Revision>
+      case 'layout':
+        return mergeReadableHeads as unknown as MergeStrategy<Revision>
+      default:
+        return undefined
+    }
+  }
+
   return {
     devices,
+    layouts,
 
     watchConflicts(onError?: (error: unknown) => void): ConflictWatch {
       return watchDatabaseConflicts(database, {
-        onConflicted: async (document) => {
-          // The change feed reports every document down one channel, so the strategy is chosen
-          // by id — through `core`'s own prefix table rather than a literal here, because a
-          // second copy of "what a device id looks like" is a copy that can drift. A document
-          // this application did not write (or no longer writes, like a `room:` document from
-          // before ADR 0021) is left alone rather than merged by a guess.
-          //
-          // The cast is the honest shape of a change feed: it yields documents of no
-          // particular type, and this is the point at which the id says which one it is.
-          if (documentTypeOf(document._id) !== 'device') return undefined
-          // Locked, the watch leaves the conflict alone for the reason the repository's reads
-          // do (#302): resolution writes, and the locked contract refuses every write. The
-          // conflict keeps replicating untouched and the first unlocked resolver merges it.
-          if ((await keyStateOf(keyState))?.kind === 'locked') return undefined
-          // Of a newer schema, likewise (#373): the merge writes, and this build may not know
-          // every shape it would be merging. The first build that does resolves it.
-          if (await newerSchema()) return undefined
-          return resolver.resolve(document as StoredDevice, mergeDevice)
+        onConflicted: async (document: Conflicted<Revision>) => {
+          const merge = strategyFor(document._id)
+          if (merge === undefined || !(await mayWrite())) return undefined
+          return resolver.resolve(document, merge)
+        },
+        onDeleted: async (id: string) => {
+          if (documentTypeOf(id) !== 'layout' || !(await mayWrite())) return undefined
+          return layouts.dropDrawing(id)
         },
         ...(onError === undefined ? {} : { onError }),
       })

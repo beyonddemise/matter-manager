@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ProjectNeedsUpdateError, type ProjectRepositories } from '../../../src/data/index.js'
 import {
   type DeviceDocument,
+  documentId,
+  type LayoutHead,
   roomPathKey,
   type StoredDevice,
   type Unsaved,
@@ -72,6 +74,34 @@ const filed = async (): Promise<Record<string, string>> =>
 /** The row of the room `path` names, by key, so any spelling finds it. */
 const row = (element: RoomsView, path: string): HTMLElement =>
   element.querySelector(`[data-room-key="${CSS.escape(key(path))}"]`) as HTMLElement
+
+/** Imports a layout (#143) filed under `room`, as the import dialog will: drawing, then head. */
+const plan = (uuid: string, room: string): Promise<LayoutHead> =>
+  database.repositories.layouts.create(
+    {
+      _id: documentId('layout', uuid),
+      type: 'layout',
+      room,
+      title: `${room} plan`,
+      viewBox: [0, 0, 100, 100],
+      plan: { bytes: 6, digest: `sha256-${'A'.repeat(43)}=` },
+      placements: {},
+      roomAt: '2026-11-24T09:58:00.000Z',
+      titleAt: '2026-11-24T09:58:00.000Z',
+      createdAt: '2026-11-24T09:58:00.000Z',
+    },
+    {
+      plan: new TextEncoder().encode('<svg/>'),
+      woven: new TextEncoder().encode('<svg/>'),
+      wovenFrom: 'sha256-x',
+    },
+  )
+
+/** The room each layout head is filed under, by id. */
+const plansFiled = async (): Promise<Record<string, string>> =>
+  Object.fromEntries(
+    (await database.repositories.layouts.list()).heads.map((head) => [head._id, head.room]),
+  )
 
 /** Opens the dialog through `button` in a row, types `name` and saves. */
 async function rename(
@@ -177,6 +207,41 @@ describe('renaming a room', () => {
       'device:floor': 'Erdgeschoss',
       'device:kitchen': 'Erdgeschoss/Kitchen',
     })
+  })
+
+  it('moves the plans filed in it and beneath it, and no others (#143)', async () => {
+    await database.repositories.devices.save(device('device:floor', 'Ground Floor'))
+    const before = await plan('floor-plan', 'Ground Floor')
+    await plan('kitchen-plan', 'Ground Floor/Kitchen')
+    await plan('attic-plan', 'Attic')
+
+    const element = await view()
+    await rename(element, 'ground floor', 'Erdgeschoss')
+
+    await waitUntil(async () => (await filed())['device:floor'] === 'Erdgeschoss', 'never renamed')
+    await waitUntil(() => !element.busy, 'never finished')
+    expect(await plansFiled()).toEqual({
+      'layout:attic-plan': 'Attic',
+      'layout:floor-plan': 'Erdgeschoss',
+      'layout:kitchen-plan': 'Erdgeschoss/Kitchen',
+    })
+    // `roomAt` moves with the room: it is what lets this rename win a merge against a placement
+    // saved on a replica that still had the old room.
+    const after = await database.repositories.layouts.get('layout:floor-plan')
+    expect(after?.roomAt).not.toBe(before.roomAt)
+    expect(after !== undefined && after.roomAt > before.roomAt).toBe(true)
+  })
+
+  it('lists a room only a plan is in, and renames it (#143)', async () => {
+    // A floor plan can be imported before any device is filed under the floor.
+    await plan('basement-plan', 'Basement')
+
+    const element = await view()
+    expect(keys(element)).toEqual([key('basement')])
+    await rename(element, 'basement', 'Keller')
+
+    await waitUntil(() => keys(element).includes(key('Keller')), 'never renamed')
+    expect(await plansFiled()).toEqual({ 'layout:basement-plan': 'Keller' })
   })
 
   it('prefills the dialog with the room as it is spelled', async () => {

@@ -21,7 +21,7 @@
  */
 
 import PouchDB from 'pouchdb-browser'
-import { isLocalOnlyDatabase, type LocalCache } from '../data/index.js'
+import { type DrawingFetch, isLocalOnlyDatabase, type LocalCache } from '../data/index.js'
 import { DOCUMENT_PREFIX } from '../domain/documents/ids.js'
 import { SCHEMA_MARKER_PREFIX } from '../domain/documents/schema.js'
 import { type AuthMethodsApi, authMethodsApi, probeAuthMethods } from './auth-methods.js'
@@ -353,6 +353,12 @@ function serverCopy(dbName: string): RemoteDatabase {
 const KEPT_PULL_TIMEOUT_MS = 60_000
 
 /**
+ * How long fetching layout drawings may take before it is given up (#143). As long as the kept
+ * copy's pull: "Download plans for offline use" may fetch several 2 MiB plans in one pull.
+ */
+const DRAWING_PULL_TIMEOUT_MS = 60_000
+
+/**
  * Whether a server document belongs in a kept copy (#429): devices — their deletions included —
  * and schema markers, so a newer client's documents still mark the copy read-only to this build
  * (#373). Everything else stays out: the `project` document is the service's and would bring
@@ -379,6 +385,37 @@ export function pullServerChanges(
     filter: followedByKeptCopy,
     signal: AbortSignal.timeout(KEPT_PULL_TIMEOUT_MS),
   })
+}
+
+/**
+ * The on-demand fetch of layout drawings (#143), as the layout repository's `openDrawing` and
+ * `fetchDrawings` take it: a one-shot `pullOnce` of exactly these ids from the server copy.
+ *
+ * The routine pull leaves drawings on the server (`ROUTINE_PULL_SELECTOR`), so this is the only
+ * way one arrives. Rejects when the server cannot be reached, and when the pull could not store
+ * what it fetched: the repository would otherwise read "not here" as "deleted on another
+ * device". A local-only project has no server copy, so there is nothing to fetch and no request.
+ *
+ * Bounded in time, as the kept copy's pull is: a server that accepts the request and never
+ * answers would otherwise hold the view on "Downloading the plan" for good. A pull given up
+ * rejects, which the repository reports as `unavailable`.
+ *
+ * @param timeoutMs the deadline; the default suits a 2 MiB plan on a slow line, and a test
+ *   passes its own
+ */
+export function drawingFetch(
+  dbName: string,
+  timeoutMs: number = DRAWING_PULL_TIMEOUT_MS,
+): DrawingFetch {
+  return async (docIds) => {
+    if (isLocalOnlyDatabase(dbName)) return
+    const { failed } = await pullOnce(
+      rawDatabase(dbName) as unknown as Syncable,
+      serverCopy(dbName),
+      { docIds, signal: AbortSignal.timeout(timeoutMs) },
+    )
+    if (failed > 0) throw new Error(`${failed} of the fetched drawings could not be stored.`)
+  }
 }
 
 /**

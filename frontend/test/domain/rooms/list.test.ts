@@ -283,6 +283,24 @@ describe('renaming a room', () => {
     expect(JSON.stringify(devices)).toBe(snapshot)
   })
 
+  it('is safe to repeat a rename into the room’s own subtree', () => {
+    // `Floor` to `Floor/New`: a device already moved is still inside `Floor`, and renaming it
+    // again would file it under `Floor/New/New`. What is already under the target stays.
+    const devices = [device('a', 'Floor/New'), device('b', 'Floor'), device('c', 'Floor/Hall')]
+    const retry = renameRoom(devices, 'Floor', 'Floor/New')
+    expect(Object.fromEntries(retry.map((entry) => [entry._id, entry.room]))).toEqual({
+      [documentId('device', 'b')]: 'Floor/New',
+      [documentId('device', 'c')]: 'Floor/New/Hall',
+    })
+  })
+
+  it('still merges every spelling of a room into one, which is not a move into the subtree', () => {
+    const devices = [device('a', 'kitchen'), device('b', 'Kitchen')]
+    expect(renameRoom(devices, 'kitchen', 'Kitchen').map((entry) => entry.room)).toEqual([
+      'Kitchen',
+    ])
+  })
+
   it('passes over a device with no room', () => {
     expect(renameRoom([legacy('old'), device('a', '')], 'Attic', 'Loft')).toEqual([])
   })
@@ -426,6 +444,14 @@ describe('layouts in rooms (#143)', () => {
     const { updatedAt: _stamp, ...rest } = original
     expect(renamed).toEqual({ ...rest, room: 'Loft', roomAt: RENAMED_AT })
     expect(renamed).not.toHaveProperty('updatedAt')
+  })
+
+  it('is safe to repeat a rename into the room’s own subtree', () => {
+    const heads = [layout('p', 'Floor/New'), layout('q', 'Floor')]
+    const retry = renameRoomLayouts(heads, 'Floor', 'Floor/New', RENAMED_AT)
+    expect(retry.map((head) => [head._id, head.room])).toEqual([
+      [documentId('layout', 'q'), 'Floor/New'],
+    ])
   })
 
   it('returns nothing for a rename that changes no plan', () => {
