@@ -2457,13 +2457,19 @@ components:
             not say.
         cancelAtPeriodEnd:
           type: boolean
-          description: True when the subscription ends at `currentPeriodEnd` instead of renewing.
+          description: >-
+            True when the subscription ends at `currentPeriodEnd` instead of renewing: set to
+            cancel at the period end, or (flexible billing mode) a `cancel_at` at exactly the period
+            end.
         pendingChange:
           type: object
           description: >-
-            A downgrade Stripe has scheduled (backend #98), announced before it happens: a
-            cancellation at the period end (`plan` is `free`, `at` is `currentPeriodEnd`), or a
-            switch to a lower plan at the next billing period. The profile's `plan` stays the
+            A downgrade Stripe has scheduled (backend #98, #110), announced before it happens: the
+            first moment the plan the account's subscriptions grant together drops, and the plan it
+            drops to. Typically a cancellation (`plan` is `free`, `at` is `currentPeriodEnd`, or the
+            subscription's `cancel_at` in flexible billing mode) or a switch to a lower plan at the
+            next billing period. With several subscriptions, `plan` is what the others still grant:
+            cancelling Pro while also holding Home reports `home`. The profile's `plan` stays the
             current one until then. Absent when nothing is scheduled.
           required: [plan, at]
           properties:
