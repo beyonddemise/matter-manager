@@ -29,12 +29,12 @@ import {
 import { projectActionRunning } from '../../../src/ui/project-busy.js'
 import {
   type NewProject,
+  type OfferTransferRequest,
   type Project,
   ProjectCreationError,
   type ProjectPatch,
   type ProjectsApi,
   ProjectUpdateError,
-  type TransferOffer,
 } from '../../../src/ui/projects.js'
 import type { ProjectsInput, Row } from '../../../src/ui/projects-model.js'
 import type { SyncableProject } from '../../../src/ui/sync/manager.js'
@@ -74,7 +74,7 @@ const project = (over: Partial<Project> = {}): Project => ({
 interface Recorded {
   readonly created: NewProject[]
   readonly updated: [string, ProjectPatch][]
-  readonly offered: [string, TransferOffer][]
+  readonly offered: [string, OfferTransferRequest][]
   readonly synced: (readonly SyncableProject[])[]
   readonly localCreated: { name: string; client?: string }[]
   readonly renamed: [string, string][]

@@ -1,6 +1,6 @@
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type TemplateResult } from 'lit'
-import type { TransferOffer } from '../projects.js'
+import type { OfferTransferRequest } from '../projects.js'
 
 /**
  * The hand-over dialog on the projects page (#399): the installer offers a project to its new
@@ -69,7 +69,7 @@ export class ProjectTransferDialog extends LitElement {
 
   /** Hands the offer over. Reached only while the address is plausible and the page idle. */
   private confirm(): void {
-    const detail: TransferOffer = {
+    const detail: OfferTransferRequest = {
       toEmail: this.email.trim(),
       ...(this.retain ? { retainAccess: 'read' as const } : {}),
     }

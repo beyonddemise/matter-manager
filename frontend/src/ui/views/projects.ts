@@ -32,13 +32,13 @@ import {
 } from '../project-actions.js'
 import {
   type NewProject,
+  type OfferTransferRequest,
   offerTransfer,
   type Project,
   ProjectCreationError,
   type ProjectPatch,
   type ProjectsApi,
   ProjectUpdateError,
-  type TransferOffer,
   updateProject,
 } from '../projects.js'
 import {
@@ -591,16 +591,12 @@ export class ProjectsView extends LitElement {
   }
 
   /**
-   * Runs the export the dialog settled on, with its password or none (#307). The dialog closes
-   * first, so a failure is read on the page like any other action's.
-   */
-  /**
    * Sends the hand-over offer the dialog asked for (#399). Nothing changes here or in the list
    * until the recipient accepts, so the list is not read again; the page says the offer went
    * out. A refusal is said like any other: `plan-no-transfer` names the upgrade, for a page
    * whose plan was out of date when the menu offered it.
    */
-  private runTransfer(offer: TransferOffer): void {
+  private runTransfer(offer: OfferTransferRequest): void {
     const row = this.transferring
     this.transferring = undefined
     if (row?.projectId === undefined) return
@@ -615,6 +611,10 @@ export class ProjectsView extends LitElement {
     })
   }
 
+  /**
+   * Runs the export the dialog settled on, with its password or none (#307). The dialog closes
+   * first, so a failure is read on the page like any other action's.
+   */
   private runExport(detail: ExportConfirmDetail): void {
     const row = this.exporting
     if (row === undefined) return
@@ -760,7 +760,7 @@ export class ProjectsView extends LitElement {
           ?open=${this.transferring !== undefined}
           .projectName=${this.transferring?.name ?? ''}
           ?busy=${this.busy}
-          @transfer-confirm=${(event: CustomEvent<TransferOffer>) => this.runTransfer(event.detail)}
+          @transfer-confirm=${(event: CustomEvent<OfferTransferRequest>) => this.runTransfer(event.detail)}
           @transfer-cancel=${() => {
             this.transferring = undefined
           }}

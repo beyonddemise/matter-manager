@@ -245,12 +245,13 @@ export type UpdateFailure =
   /**
    * A transfer offer from an owner whose plan does not include handing projects over (`403`,
    * `plan-no-transfer`, #399): upgrading is the way. A pending offer stays acceptable.
-   * TODO(backend PR #107): the contract mirror (PlanHasNoTransfer) arrives after #107 merges.
+   * TODO(contract mirror): `openapi.yaml` gains `PlanHasNoTransfer` when it is next copied
+   * from the backend; backend PR #107 declared it.
    */
   | 'plan-no-transfer'
 
 /** What offering a project to a new owner sends (`POST /projects/{projectId}/transfer`). */
-export interface TransferOffer {
+export interface OfferTransferRequest {
   /** Whom it is offered to: they accept by signing in with this address. */
   readonly toEmail: string
   /** `read` to keep read access once they accept; absent to leave entirely. */
@@ -278,7 +279,7 @@ export interface ProjectsApi {
    * Offers the project to a new owner (#399). Ownership moves only when they accept.
    * Optional, so a fake that never hands anything over needs no stub.
    */
-  offerTransfer?(projectId: string, offer: TransferOffer): Promise<void>
+  offerTransfer?(projectId: string, offer: OfferTransferRequest): Promise<void>
 }
 
 /** What `createProject` needs besides the API. */
@@ -392,7 +393,7 @@ export function projectsApi(
       if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
       return parsed((await response.json()) as Project)
     },
-    async offerTransfer(projectId: string, offer: TransferOffer): Promise<void> {
+    async offerTransfer(projectId: string, offer: OfferTransferRequest): Promise<void> {
       const response = await fetchImpl(
         `${base}/projects/${encodeURIComponent(projectId)}/transfer`,
         {
@@ -415,7 +416,7 @@ export function projectsApi(
 export async function offerTransfer(
   deps: CreateDependencies,
   projectId: string,
-  offer: TransferOffer,
+  offer: OfferTransferRequest,
 ): Promise<void> {
   if (!deps.online()) throw new ProjectUpdateError('offline')
   const send = deps.api.offerTransfer
