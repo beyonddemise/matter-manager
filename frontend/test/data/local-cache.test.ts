@@ -360,6 +360,7 @@ describe('the local project index', () => {
 
   it('claims an unstamped entry for an account, keeping every other field (#391)', async () => {
     const cache = localCache(memoryDatabase())
+    await cache.writeProfile({ ...PROFILE, sub: 'google|1' })
     await cache.addLocalProject({ ...entry('project_local_a', 'A'), client: 'Acme' })
 
     await cache.claimLocalProject('project_local_a', 'google|1')
@@ -371,11 +372,30 @@ describe('the local project index', () => {
 
   it('never claims an entry another account already stamped (#391)', async () => {
     const cache = localCache(memoryDatabase())
+    await cache.writeProfile({ ...PROFILE, sub: 'google|1' })
     await cache.addLocalProject({ ...entry('project_local_a', 'A'), account: 'github|2' })
 
     await cache.claimLocalProject('project_local_a', 'google|1')
 
     expect((await cache.readLocalProjects())[0]?.account).toBe('github|2')
+  })
+
+  it('claims only for the account the cached profile still names (#391)', async () => {
+    // Another tab's sign-in forgets the profile, or caches the next account's: a claim begun
+    // for the last account must not land after that.
+    const cache = localCache(memoryDatabase())
+    await cache.addLocalProject(entry('project_local_a', 'A'))
+
+    await cache.claimLocalProject('project_local_a', 'google|1')
+    expect((await cache.readLocalProjects())[0]?.account).toBeUndefined()
+
+    await cache.writeProfile({ ...PROFILE, sub: 'github|2' })
+    await cache.claimLocalProject('project_local_a', 'google|1')
+    expect((await cache.readLocalProjects())[0]?.account).toBeUndefined()
+
+    await cache.writeProfile({ ...PROFILE, sub: 'google|1' })
+    await cache.claimLocalProject('project_local_a', 'google|1')
+    expect((await cache.readLocalProjects())[0]?.account).toBe('google|1')
   })
 
   it('does not invent an entry when claiming one that is not there (#391)', async () => {
@@ -460,12 +480,14 @@ describe('the local project index under contention and failure', () => {
     // already somebody's, so it is left alone rather than re-stamped.
     const database = memoryDatabase()
     await localCache(database).addLocalProject(entry)
+    // Both tabs see the same cached profile; the other tab's claim stands in for any stamp.
+    await localCache(database).writeProfile({ ...PROFILE, sub: 'google|1' })
     let raced = false
     const wrapped = withOverrides(database, {
       put: async (...args: never[]) => {
         if (!raced) {
           raced = true
-          await localCache(database).claimLocalProject(entry.dbName, 'github|2')
+          await localCache(database).updateLocalProject(entry.dbName, { account: 'github|2' })
         }
         return database.put(...(args as unknown as [PouchDB.Core.PutDocument<object>]))
       },

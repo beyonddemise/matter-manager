@@ -139,6 +139,30 @@ export function forgetTokens(): void {
 }
 
 /**
+ * The stored refresh token, read strictly: `undefined` only when none is stored, and a store that
+ * fails rejects (#391).
+ *
+ * Why beside {@link pouchRefreshTokenStore}'s forgiving `read`: that one answers a failure as "no
+ * token", right for a refresher that then simply asks to sign in. Whether this device is signed
+ * in decides which local projects are listed, though, and a passing IndexedDB failure read as
+ * signed out would hide every stamped project and replace the open one with a fallback for good.
+ * Callers that decide visibility treat a rejection as "unknown" instead.
+ *
+ * @param db the database holding `_local/refresh-token` (`mm-local`)
+ */
+export async function readStoredRefreshToken(db: PouchDB.Database): Promise<string | undefined> {
+  try {
+    return ((await db.get(REFRESH_TOKEN_ID)) as unknown as { token?: string }).token
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return undefined
+    throw error
+  }
+}
+
+/** Where the refresh token is kept: a `_local/` document, never replicated. */
+const REFRESH_TOKEN_ID = '_local/refresh-token'
+
+/**
  * Keeps the refresh token in a `_local/` document of the given database.
  *
  * `_local/` documents are never replicated, so the token stays on this device even if `mm-local`
@@ -150,7 +174,7 @@ export function forgetTokens(): void {
  * never a wrongly kept session.
  */
 export function pouchRefreshTokenStore(db: PouchDB.Database): RefreshTokenStore {
-  const id = '_local/refresh-token'
+  const id = REFRESH_TOKEN_ID
   return {
     async read() {
       try {

@@ -562,7 +562,9 @@ export class ProjectsController implements ReactiveController {
     const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
     // Its epoch with it: a newer list landing while this reads must not vouch for this one.
     const freshAsked = this.freshEpoch
-    const facts = await readProjectFacts(store.cache(), fresh, signedIn)
+    // `checked`, not `signedIn`: a check that failed is unknown, and the facts read it as
+    // pending, never as signed out (#391), so the stored choice is not overwritten.
+    const facts = await readProjectFacts(store.cache(), fresh, checked)
     if (generation !== this.sessionGeneration) return
     // Read across an action: possibly from before it, so neither shown nor applied. Applying it
     // after the action let go would undo the action — resurrect a removed copy's replication,

@@ -407,6 +407,10 @@ describe('claiming what nobody’s account put here (#391)', () => {
     })
   }
 
+  /** A refresh token as the server mints it: a JWT whose `sub` is the account's (unsigned here). */
+  const tokenFor = (sub: string) =>
+    `e30.${btoa(JSON.stringify({ sub })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.sig`
+
   const accounts = async () =>
     Object.fromEntries(
       (await localProfileCache().readLocalProjects()).map((entry) => [entry.dbName, entry.account]),
@@ -414,7 +418,7 @@ describe('claiming what nobody’s account put here (#391)', () => {
 
   it('stamps every unstamped local-only project for the signed-in account', async () => {
     await seed()
-    await pouchRefreshTokenStore(localDatabase()).write('refresh-token')
+    await pouchRefreshTokenStore(localDatabase()).write(tokenFor('google|1'))
     await localProfileCache().writeProfile(profile)
 
     await claimUnstampedProjects()
@@ -431,7 +435,19 @@ describe('claiming what nobody’s account put here (#391)', () => {
 
   it('claims nothing while the account is not known yet: the profile may be the last one’s', async () => {
     await seed()
-    await pouchRefreshTokenStore(localDatabase()).write('refresh-token')
+    await pouchRefreshTokenStore(localDatabase()).write(tokenFor('google|1'))
+
+    await claimUnstampedProjects()
+
+    expect((await accounts()).project_local_a).toBeUndefined()
+  })
+
+  it('claims nothing when the cached profile is not the stored token’s account', async () => {
+    // Another tab signed in as somebody else, and the last account's profile survived (its
+    // forgetting failed, or a stale tab cached it again): the stamp would be the wrong one.
+    await seed()
+    await pouchRefreshTokenStore(localDatabase()).write(tokenFor('github|2'))
+    await localProfileCache().writeProfile(profile)
 
     await claimUnstampedProjects()
 

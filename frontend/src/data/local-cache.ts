@@ -385,7 +385,8 @@ export interface LocalCache {
   /**
    * Stamps an entry with `account` if, and only if, it has no account yet (#391): the first
    * account signed in on this device claims what was made while nobody was, so the next one
-   * does not see it. Does nothing for a name that is not indexed, or an entry already stamped.
+   * does not see it. Does nothing for a name that is not indexed, or an entry already stamped,
+   * or once the cached profile no longer names `account` (checked just before the write).
    *
    * Why its own operation rather than {@link updateLocalProject}: a patch would overwrite a stamp
    * another tab wrote since the caller read the entry. Here the "unstamped" test is made on the
@@ -484,10 +485,13 @@ export function localCache(database: PouchDB.Database): LocalCache {
    * (or `undefined`) and returns what to store, or `undefined` to delete it. Returning the very
    * entry it was given means "leave it": nothing is written, so a conditional change such as
    * {@link LocalCache.claimLocalProject} costs no revision when its condition does not hold.
+   * `stillWanted`, when given, is asked just before each put; answering false abandons the write,
+   * for a change that depends on state outside the entry (the cached profile).
    */
   const rewriteEntry = async (
     dbName: string,
     change: (stored: LocalProjectEntry | undefined) => LocalProjectEntry | undefined,
+    stillWanted: () => Promise<boolean> = async () => true,
   ): Promise<void> => {
     const id = localProjectId(dbName)
     for (let remaining = WRITE_ATTEMPTS; ; remaining -= 1) {
@@ -505,6 +509,8 @@ export function localCache(database: PouchDB.Database): LocalCache {
       const given = stored === undefined ? undefined : (entry as LocalProjectEntry)
       const changed = change(given)
       if (changed === given) return
+      // Asked on every attempt, as late as it can be: the last moment before the write.
+      if (!(await stillWanted())) return
       try {
         await database.put({
           ...(changed ?? {}),
@@ -688,8 +694,15 @@ export function localCache(database: PouchDB.Database): LocalCache {
     },
 
     async claimLocalProject(dbName: string, account: string): Promise<void> {
-      await rewriteEntry(dbName, (stored) =>
-        stored === undefined || stored.account !== undefined ? stored : { ...stored, account },
+      // The profile is asked again right before each write: another tab's sign-in forgets it, or
+      // caches the next account's, while a claim begun for the last account is still running.
+      const stillThisAccount = async () =>
+        (await readSingleton<CachedProfile>(PROFILE_ID))?.sub === account
+      await rewriteEntry(
+        dbName,
+        (stored) =>
+          stored === undefined || stored.account !== undefined ? stored : { ...stored, account },
+        stillThisAccount,
       )
     },
 

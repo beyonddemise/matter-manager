@@ -1277,7 +1277,7 @@ describe('another account’s local data on a shared browser (#391)', () => {
   const theirCatalogue = entry({ dbName: 'project_local', name: 'Theirs', account: 'google|2' })
 
   it('claims a local project nobody’s account put here for the first account signed in', async () => {
-    const store = signedInStore()
+    const store = { ...signedInStore(), sessionAccount: async () => 'google|1' }
     await mount({ store, local: [entry()], cachedProfile: profile() })
 
     await waitUntil(
@@ -1310,6 +1310,28 @@ describe('another account’s local data on a shared browser (#391)', () => {
       () => currentProjectDatabaseName() === NO_PROJECT_DATABASE_NAME,
       `opened ${currentProjectDatabaseName()}`,
     )
+  })
+})
+
+describe('a sign-in check that fails (#391)', () => {
+  it('is not signed out: the open project stays chosen, to come back once the check does', async () => {
+    // A passing IndexedDB failure reading the token. Read as signed out it hid every stamped
+    // project, and the fallback was written over the choice, so the project was lost for good.
+    localStorage.setItem(CURRENT_PROJECT_KEY, 'project_local_a')
+    const store = {
+      ...isolatedProjectStore(),
+      signedIn: async (): Promise<boolean> => {
+        throw new Error('storage refused')
+      },
+    }
+    await mount({
+      store,
+      local: [entry({ account: 'google|1' }), entry({ dbName: 'project_local_b', name: 'Device' })],
+      cachedProfile: profile(),
+    })
+
+    await waitUntil(() => currentProjectDatabaseName() === 'project_local_b', 'no fallback')
+    expect(localStorage.getItem(CURRENT_PROJECT_KEY)).toBe('project_local_a')
   })
 })
 

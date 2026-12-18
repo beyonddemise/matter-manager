@@ -74,8 +74,9 @@ export interface ProjectFacts {
   readonly accountState?: Account
   /**
    * Signed in, but whose session this is is not known yet: no profile is cached (a new token
-   * forgets it). {@link local} then holds only unstamped entries, so a choice it lacks may only be
-   * waiting for the profile - something to fall back from for now, not to overwrite.
+   * forgets it), or the stored token could not be read at all (#391). {@link local} then holds
+   * only unstamped entries, so a choice it lacks may only be waiting for the profile or the next
+   * read - something to fall back from for now, not to overwrite.
    */
   readonly accountPending: boolean
 }
@@ -156,13 +157,14 @@ export async function fetchProjectList(
  * @param fresh this signed-in session's list, if it was fetched; otherwise the remembered one is
  *   used, flagged stale. The caller passes `undefined` whenever the session is not signed in, so
  *   a list nobody is entitled to have just heard is never presented as fresh.
- * @param signedIn whether this device holds a session (a stored refresh token). Signed out,
- *   every stamped entry is hidden (#391); signed in, entries stamped for any other account are
+ * @param signedIn whether this device holds a session (a stored refresh token), or `undefined`
+ *   when that could not be read, which is read as pending rather than signed out (#391). Signed
+ *   out, every stamped entry is hidden (#391); signed in, entries stamped for any other account are
  */
 export async function readProjectFacts(
   cache: LocalCache,
   fresh: readonly ListedProject[] | undefined,
-  signedIn: boolean,
+  signedIn: boolean | undefined,
 ): Promise<ProjectFacts> {
   let localUnreadable = false
   const [local, profile, cachedList] = await Promise.all([
@@ -216,6 +218,8 @@ export async function readProjectFacts(
     ...(request === undefined ? {} : { request }),
     ...(billing === undefined ? {} : { billing }),
     ...(accountState === undefined ? {} : { accountState }),
-    accountPending: signedIn && sub === undefined,
+    // Unknown counts as pending (#391): not signed out, which would hide every stamped entry
+    // and let the shell write a fallback over the stored choice for a passing read failure.
+    accountPending: signedIn !== false && sub === undefined,
   }
 }
