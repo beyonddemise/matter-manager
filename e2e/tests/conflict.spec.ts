@@ -238,15 +238,19 @@ test('two browsers edit one device offline: both remarks survive, the newer name
     await expect(page.locator('h1')).toContainText('Kitchen ceiling light', { timeout: 30_000 })
   }
 
-  // And the server converged with them: one live revision, holding both remarks.
-  const merged = [...server.couch.documents(DB_NAME).values()].find((stored) =>
-    String(stored.doc._id).startsWith('device:'),
-  )?.doc as { name?: string; remarks?: { text: string }[] } | undefined
-  expect(merged?.name).toBe('Kitchen ceiling light')
-  expect(merged?.remarks?.map((remark) => remark.text).sort()).toEqual([
-    'Behind the panel, needs the long screwdriver',
-    'Replaced the batteries',
-  ])
+  // And the server converged with them: one live revision, holding both remarks. Polled, as the
+  // push above is: a browser shows the merge before it has pushed it, so until then the server's
+  // winner is one of the two unmerged branches.
+  const onServer = () => {
+    const merged = [...server.couch.documents(DB_NAME).values()].find((stored) =>
+      String(stored.doc._id).startsWith('device:'),
+    )?.doc as { name?: string; remarks?: { text: string }[] } | undefined
+    return { name: merged?.name, remarks: merged?.remarks?.map((remark) => remark.text).sort() }
+  }
+  await expect.poll(onServer, { timeout: 30_000 }).toEqual({
+    name: 'Kitchen ceiling light',
+    remarks: ['Behind the panel, needs the long screwdriver', 'Replaced the batteries'],
+  })
 
   await second.close()
 })
