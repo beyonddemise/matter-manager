@@ -130,6 +130,7 @@ export {
 export {
   type LayoutDevices,
   layoutDevices,
+  layoutsPlacing,
   type MarkerOffset,
   markerOffset,
   type PlacedDevice,

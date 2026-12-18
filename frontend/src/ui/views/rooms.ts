@@ -54,7 +54,9 @@ interface Editing {
  * Merge button. Merging is a rename to one name, so every spelling ends up the same.
  *
  * Each room lists its plans (#143) and offers **Add a plan**; the page offers it too, for a floor
- * plan imported before the floor's first device.
+ * plan imported before the floor's first device. **Download plans for offline use** fetches
+ * every drawing of the project in one pull, for the person about to walk into a basement: the
+ * routine sync leaves drawings on the server.
  *
  * @module
  */
@@ -70,6 +72,8 @@ export class RoomsView extends LitElement {
     projectName: { attribute: false },
     unreadable: { state: true },
     importing: { state: true },
+    downloading: { state: true },
+    downloaded: { state: true },
     deleting: { state: true },
     deleteOffline: { state: true },
     devices: { state: true },
@@ -83,7 +87,7 @@ export class RoomsView extends LitElement {
   }
 
   declare repositories?: ProjectRepositories
-  /** Bound by a test; otherwise the open project's `drawingFetch`, which a deletion needs. */
+  /** Bound by a test; otherwise the open project's `drawingFetch`, for downloads and deletions. */
   declare fetchDrawing?: DrawingFetch
   /** The open project's name, from the shell; see `projectLine`. */
   declare projectName: string
@@ -98,6 +102,10 @@ export class RoomsView extends LitElement {
   declare unreadable: readonly UnreadableLayout[]
   /** The room the import dialog was opened on (`''` from the page's button), or closed. */
   declare importing: string | undefined
+  /** "Download plans for offline use" is running. */
+  declare downloading: boolean
+  /** How the last download ended: every plan here, some still missing, or no connection. */
+  declare downloaded: 'all' | 'some' | 'failed' | undefined
   /** The unreadable plan whose deletion is being confirmed. */
   declare deleting: UnreadableLayout | undefined
   /** The confirmed deletion did nothing: its drawing had to be fetched first, and could not be. */
@@ -125,6 +133,7 @@ export class RoomsView extends LitElement {
     this.devices = []
     this.layouts = []
     this.unreadable = []
+    this.downloading = false
     this.loaded = false
     this.failed = false
     this.refused = undefined
@@ -146,6 +155,7 @@ export class RoomsView extends LitElement {
     this.unreadable = []
     this.editing = undefined
     this.importing = undefined
+    this.downloaded = undefined
     this.deleting = undefined
     void this.load()
   }
@@ -268,6 +278,32 @@ export class RoomsView extends LitElement {
     }
   }
 
+  /**
+   * Fetches every drawing of the project that is not here yet, in one pull.
+   *
+   * The sanitiser is loaded too: it is reached with `import()`, so it is not in the shell's
+   * precache, and a plan downloaded for the basement must also be drawable there.
+   */
+  private async onDownload(): Promise<void> {
+    this.downloading = true
+    this.downloaded = undefined
+    try {
+      const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
+      const [missing] = await Promise.all([
+        this.repos().layouts.fetchDrawings(fetch),
+        import('../layouts/sanitise.js'),
+      ])
+      // Still missing after a fetch that worked: deleted on another device, or written without
+      // its plan. No connection would help, so `some` does not ask for one; each plan says
+      // which when it is opened.
+      this.downloaded = missing.length === 0 ? 'all' : 'some'
+    } catch {
+      this.downloaded = 'failed'
+    } finally {
+      this.downloading = false
+    }
+  }
+
   /** Deletes a plan that cannot be shown: its drawing, then its head. */
   private async onDeleteUnreadable(layout: UnreadableLayout): Promise<void> {
     this.busy = true
@@ -363,21 +399,55 @@ export class RoomsView extends LitElement {
     ]
   }
 
-  /** "Add a plan" for a room no device is in yet: a floor plan before the floor's first device. */
+  /** "Add a plan" for a new room, and "Download plans for offline use" with its outcome. */
   private renderPlanActions(editable: boolean): TemplateResult | typeof nothing {
-    if (!editable) return nothing
+    const offer = this.layouts.length > 0
+    if (!editable && !offer) return nothing
     return html`
-      <div class="wa-cluster wa-gap-s">
-        <wa-button
-          data-add-plan-page
-          appearance="outlined"
-          @click=${() => {
-            this.importing = ''
-          }}
-        >
-          <wa-icon slot="start" name="map"></wa-icon>
-          ${msg('Add a plan')}
-        </wa-button>
+      <div class="wa-stack wa-gap-xs">
+        <div class="wa-cluster wa-gap-s">
+          ${
+            editable
+              ? html`<wa-button
+                  data-add-plan-page
+                  appearance="outlined"
+                  @click=${() => {
+                    this.importing = ''
+                  }}
+                >
+                  <wa-icon slot="start" name="map"></wa-icon>
+                  ${msg('Add a plan')}
+                </wa-button>`
+              : nothing
+          }
+          ${
+            offer
+              ? html`<wa-button
+                  data-download-plans
+                  appearance="outlined"
+                  ?loading=${this.downloading}
+                  @click=${() => void this.onDownload()}
+                >
+                  <wa-icon slot="start" name="download"></wa-icon>
+                  ${msg('Download plans for offline use')}
+                </wa-button>`
+              : nothing
+          }
+        </div>
+        <!-- Always present, so the outcome is announced when it arrives (WCAG 4.1.3). -->
+        <p role="status" class="app-empty" data-download-status>
+          ${
+            this.downloaded === 'all'
+              ? msg('Every plan of this project is on this device.')
+              : this.downloaded === 'some'
+                ? msg(
+                    'Some plans could not be downloaded: they were deleted or are incomplete. Open one to see which.',
+                  )
+                : this.downloaded === 'failed'
+                  ? msg('The plans could not be downloaded. Try again when this device is online.')
+                  : ''
+          }
+        </p>
       </div>
     `
   }

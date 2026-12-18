@@ -19,8 +19,8 @@ import '../../../src/ui/views/rooms.js'
 import { browserDatabase, type TestDatabase } from '../support/browser-database.js'
 
 /**
- * Plans on the Rooms page (#143, spec *Import*): each room's plans, and adding one through the
- * import dialog.
+ * Plans on the Rooms page (#143, spec *Import* and *Fetching a drawing on demand*): each room's
+ * plans, adding one through the import dialog, and "Download plans for offline use".
  *
  * The import checks themselves are `layouts/import.browser.test.ts`; here, the dialog says what
  * they found and saves only what passed.
@@ -63,6 +63,15 @@ const plan = (uuid: string, room: string, title = `${room} plan`): Promise<Layou
       wovenFrom: '',
     },
   )
+
+/** A head whose drawing is not on this device, as if it had never been fetched. */
+const headWithoutDrawing = async (uuid: string) => {
+  await plan('template', 'Attic')
+  const { _rev, ...head } = (await database.repositories.layouts.get(
+    'layout:template',
+  )) as LayoutHead
+  await database.repositories.layouts.save({ ...head, _id: `layout:${uuid}` })
+}
 
 const view = async (
   repositories: ProjectRepositories = database.repositories,
@@ -272,5 +281,53 @@ describe('adding a plan', () => {
     await element.updateComplete
     expect(field(element, 'room').getAttribute('hint')).toBe('A room needs a name.')
     expect((await database.repositories.layouts.list()).heads).toEqual([])
+  })
+})
+
+describe('downloading plans for offline use', () => {
+  it('is offered once the project has a plan, and fetches every missing drawing', async () => {
+    await plan('a', 'Attic')
+    const asked: (readonly string[])[] = []
+    const element = await view(database.repositories, async (ids) => {
+      asked.push(ids)
+    })
+    ;(element.querySelector('[data-download-plans]') as HTMLElement).click()
+    await waitUntil(() => text(element.querySelector('[data-download-status]')) !== '', 'no answer')
+    // The drawing is already here, so nothing is fetched, and the page says all are here.
+    expect(asked).toEqual([])
+    expect(text(element.querySelector('[data-download-status]'))).toBe(
+      'Every plan of this project is on this device.',
+    )
+    expect(element.querySelector('[data-download-status]')?.getAttribute('role')).toBe('status')
+  })
+
+  it('says when it could not download them', async () => {
+    await headWithoutDrawing('a')
+    const element = await view(database.repositories, () =>
+      Promise.reject(new TypeError('Failed to fetch')),
+    )
+    ;(element.querySelector('[data-download-plans]') as HTMLElement).click()
+    await waitUntil(() => text(element.querySelector('[data-download-status]')) !== '', 'no answer')
+    expect(text(element.querySelector('[data-download-status]'))).toBe(
+      'The plans could not be downloaded. Try again when this device is online.',
+    )
+  })
+
+  it('says which it could not, when the fetch worked but a drawing is gone or unusable', async () => {
+    // Deleted on another device, or written without its plan: no connection would help, so the
+    // sentence does not ask for one. Each plan says which when it is opened.
+    await headWithoutDrawing('gone')
+    const element = await view(database.repositories, async () => {})
+    ;(element.querySelector('[data-download-plans]') as HTMLElement).click()
+    await waitUntil(() => text(element.querySelector('[data-download-status]')) !== '', 'no answer')
+    expect(text(element.querySelector('[data-download-status]'))).toBe(
+      'Some plans could not be downloaded: they were deleted or are incomplete. Open one to see which.',
+    )
+  })
+
+  it('is not offered when there is no plan', async () => {
+    await database.repositories.devices.save(device('device:a', 'Attic'))
+    const element = await view()
+    expect(element.querySelector('[data-download-plans]')).toBeNull()
   })
 })

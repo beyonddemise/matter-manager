@@ -101,3 +101,19 @@ export function layoutDevices(
   }
   return { placed, unplaced }
 }
+
+/**
+ * The layouts a device has a marker on, by title: the device page's "On plans" list.
+ *
+ * The same rule as {@link layoutDevices}: a position on a plan whose room the device has left
+ * does not count.
+ */
+export function layoutsPlacing(
+  heads: readonly LayoutHead[],
+  device: StoredDevice,
+  compare: (a: string, b: string) => number,
+): readonly LayoutHead[] {
+  return heads
+    .filter((head) => inRoomOf(head, device) && positionOn(head, device) !== undefined)
+    .sort((a, b) => compare(a.title, b.title))
+}
