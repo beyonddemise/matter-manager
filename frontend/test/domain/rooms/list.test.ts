@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { DeviceDocument, DraftDeviceDocument } from '../../../src/domain/index.js'
 import {
   documentId,
+  type LayoutHead,
   RoomPathError,
   renameRoom,
+  renameRoomLayouts,
   roomPathKey,
   roomsOf,
 } from '../../../src/domain/index.js'
@@ -68,17 +70,24 @@ describe('the rooms the devices are in', () => {
     ])
 
     expect(rooms).toEqual([
-      { key: roomPathKey('Attic'), spellings: ['Attic'], deviceCount: 1, draftCount: 0 },
+      {
+        key: roomPathKey('Attic'),
+        spellings: ['Attic'],
+        deviceCount: 1,
+        draftCount: 0,
+        layoutCount: 0,
+      },
       {
         key: roomPathKey('Ground Floor/Kitchen'),
         spellings: ['Ground Floor/Kitchen'],
         deviceCount: 2,
         draftCount: 0,
+        layoutCount: 0,
       },
     ])
   })
 
-  it('is empty when there are no devices, because a room cannot exist without one', () => {
+  it('is empty when there are no devices and no plans, because a room cannot exist without one', () => {
     expect(roomsOf([])).toEqual([])
   })
 
@@ -112,7 +121,13 @@ describe('the rooms the devices are in', () => {
     const rooms = roomsOf([device('a', 'Cellar', { disabled: true })])
 
     expect(rooms).toEqual([
-      { key: roomPathKey('Cellar'), spellings: ['Cellar'], deviceCount: 1, draftCount: 0 },
+      {
+        key: roomPathKey('Cellar'),
+        spellings: ['Cellar'],
+        deviceCount: 1,
+        draftCount: 0,
+        layoutCount: 0,
+      },
     ])
   })
 
@@ -213,7 +228,13 @@ describe('renaming a room', () => {
     ])
     const after = devices.map((one) => renamed.find((entry) => entry._id === one._id) ?? one)
     expect(roomsOf(after as DeviceDocument[])).toEqual([
-      { key: roomPathKey('Kitchen'), spellings: ['Kitchen'], deviceCount: 3, draftCount: 0 },
+      {
+        key: roomPathKey('Kitchen'),
+        spellings: ['Kitchen'],
+        deviceCount: 3,
+        draftCount: 0,
+        layoutCount: 0,
+      },
     ])
   })
 
@@ -309,12 +330,130 @@ describe('drafts in rooms (#358)', () => {
   it('a draft with a room is in it, and counted as a draft; one without is in none', () => {
     const rooms = roomsOf([device('a', 'Hall'), draft('b', 'Hall'), draft('c')])
     expect(rooms).toEqual([
-      { key: roomPathKey('Hall'), spellings: ['Hall'], deviceCount: 2, draftCount: 1 },
+      {
+        key: roomPathKey('Hall'),
+        spellings: ['Hall'],
+        deviceCount: 2,
+        draftCount: 1,
+        layoutCount: 0,
+      },
     ])
   })
 
   it('renames a draft with the room, like any device in it', () => {
     const [moved] = renameRoom([draft('b', 'Hall')], 'Hall', 'Lobby')
     expect(moved).toMatchObject({ room: 'Lobby', status: 'draft' })
+  })
+})
+
+describe('layouts in rooms (#143)', () => {
+  const layout = (uuid: string, room: string): LayoutHead => ({
+    _id: documentId('layout', uuid),
+    _rev: `1-${uuid}`,
+    updatedAt: '2026-11-24T10:00:00.000Z',
+    type: 'layout',
+    room,
+    title: `${room} plan`,
+    viewBox: [0, 0, 1200, 800],
+    plan: { bytes: 1024, digest: `sha256-${'A'.repeat(43)}=` },
+    placements: { a: { x: 1, y: 2, at: '2026-11-24T10:00:00.000Z' } },
+    roomAt: '2026-11-24T09:00:00.000Z',
+    titleAt: '2026-11-24T09:00:00.000Z',
+    createdAt: '2026-11-24T09:00:00.000Z',
+  })
+  const RENAMED_AT = '2026-12-18T12:00:00.000Z'
+
+  it('lists a room that has a plan and no device yet', () => {
+    // A writer may import the floor plan before filing anything under the floor (ADR 0023).
+    expect(roomsOf([], undefined, [layout('p', 'Ground Floor')])).toEqual([
+      {
+        key: roomPathKey('Ground Floor'),
+        spellings: ['Ground Floor'],
+        deviceCount: 0,
+        draftCount: 0,
+        layoutCount: 1,
+      },
+    ])
+  })
+
+  it("counts plans beside devices, and adds a plan's spelling to the room's", () => {
+    const rooms = roomsOf(
+      [device('a', 'Ground Floor'), device('b', 'Ground Floor/Kitchen')],
+      undefined,
+      [layout('p', 'ground floor'), layout('q', 'Ground Floor')],
+    )
+
+    expect(rooms).toEqual([
+      {
+        key: roomPathKey('Ground Floor'),
+        spellings: ['Ground Floor', 'ground floor'],
+        deviceCount: 1,
+        draftCount: 0,
+        layoutCount: 2,
+      },
+      {
+        key: roomPathKey('Ground Floor/Kitchen'),
+        spellings: ['Ground Floor/Kitchen'],
+        deviceCount: 1,
+        draftCount: 0,
+        layoutCount: 0,
+      },
+    ])
+  })
+
+  it('renames the plans in the subtree and nothing outside it', () => {
+    const heads = [
+      layout('p', 'Floor 1'),
+      layout('q', 'floor 1/Kitchen'),
+      layout('r', 'Floor 10'),
+      layout('s', 'Attic'),
+    ]
+
+    const renamed = renameRoomLayouts(heads, 'Floor 1', 'Ground Floor', RENAMED_AT)
+
+    expect(renamed.map((head) => [head._id, head.room])).toEqual([
+      [documentId('layout', 'p'), 'Ground Floor'],
+      [documentId('layout', 'q'), 'Ground Floor/Kitchen'],
+    ])
+  })
+
+  it('stamps roomAt with the rename and leaves everything else as it was', () => {
+    // roomAt is what lets this rename win against a placement save made on a replica that still
+    // had the old room (the head merge orders room by roomAt, not updatedAt).
+    const original = layout('p', 'Attic')
+    const [renamed] = renameRoomLayouts([original], 'Attic', 'Loft', RENAMED_AT)
+
+    const { updatedAt: _stamp, ...rest } = original
+    expect(renamed).toEqual({ ...rest, room: 'Loft', roomAt: RENAMED_AT })
+    expect(renamed).not.toHaveProperty('updatedAt')
+  })
+
+  it('returns nothing for a rename that changes no plan', () => {
+    expect(renameRoomLayouts([layout('p', 'Attic')], 'Attic', 'Attic', RENAMED_AT)).toEqual([])
+    expect(renameRoomLayouts([layout('p', 'Attic')], 'Cellar', 'Loft', RENAMED_AT)).toEqual([])
+  })
+
+  it('is safe to repeat after a partial failure', () => {
+    const heads = [layout('p', 'Floor 1'), layout('q', 'Floor 1/Hall')]
+    const [first] = renameRoomLayouts(heads, 'Floor 1', 'Ground Floor', RENAMED_AT)
+    if (first === undefined) throw new Error('the rename should have changed plan p')
+
+    const retry = renameRoomLayouts(
+      [{ ...first, updatedAt: '2026-12-18T12:00:01.000Z' } as LayoutHead, heads[1] as LayoutHead],
+      'Floor 1',
+      'Ground Floor',
+      RENAMED_AT,
+    )
+
+    expect(retry.map((head) => head._id)).toEqual([documentId('layout', 'q')])
+  })
+
+  it('refuses an unusable path at either end', () => {
+    expect(() => renameRoomLayouts([layout('p', 'Attic')], '', 'Loft', RENAMED_AT)).toThrow(
+      RoomPathError,
+    )
+    expect(() => renameRoomLayouts([layout('p', 'Attic')], 'Attic', 'Lo//ft', RENAMED_AT)).toThrow(
+      RoomPathError,
+    )
   })
 })

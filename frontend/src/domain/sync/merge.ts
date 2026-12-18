@@ -15,7 +15,9 @@
  * winner, and then the replicas **never converge**: each is internally consistent, they
  * disagree permanently, and no amount of further replication repairs it. That is strictly
  * worse than picking the "wrong" winner, because there is no longer a single answer to
- * converge on. Scalars order by `(updatedAt, _rev)`, remarks by `(createdAt, id)`.
+ * converge on. Scalars order by `(updatedAt, _rev)`, remarks by `(createdAt, id)`, a layout's
+ * placements by `(at, removed, x, y)` and its room and title by `(roomAt, room)` and
+ * `(titleAt, title)`.
  *
  * **Nothing outside the documents may be consulted.** Not the clock, not arrival order, not
  * which replica is running. Every replica must compute the same result independently, with no
@@ -209,4 +211,143 @@ export function mergeDevice<T extends RemarkBearing & CatalogBearing & StatusBea
   const merged = { ...latest, remarks: mergeRemarks(revisions) }
   const source = catalogueSource(revisions, latest)
   return source === undefined || source === latest ? merged : withCatalogBlock(merged, source)
+}
+/** Where a device sits on a layout (#143), in the plan's SVG user units: the marker's centre. */
+export interface PlacedEntry {
+  readonly x: number
+  readonly y: number
+  /** When this position was set. ISO-8601 UTC; the entry's own clock, not the head's. */
+  readonly at: string
+  readonly removed?: never
+}
+
+/**
+ * A device taken off a layout. Kept, not deleted: without it, an older replica that still has
+ * the placement would bring the device back in the next merge.
+ */
+export interface RemovedEntry {
+  readonly removed: true
+  readonly at: string
+  readonly x?: never
+  readonly y?: never
+}
+
+/** One entry of a layout's `placements` map, keyed by the device's uuid. */
+export type Placement = PlacedEntry | RemovedEntry
+
+/**
+ * What the merge needs from a layout head (`layouts/head.ts`).
+ *
+ * Declared here, as {@link RemarkBearing} is, so that the head type extends the merge's input
+ * rather than the merge importing the layout module: the strategy and the document are then one
+ * type, not two shapes that happen to agree.
+ */
+export interface LayoutRevision extends Revision {
+  readonly room: string
+  /** When `room` was last set (import, rename, merge). Orders `room`, so a placement save cannot undo a rename. */
+  readonly roomAt: string
+  readonly title: string
+  /** When `title` was last set. Orders `title`, for the same reason. */
+  readonly titleAt: string
+  readonly placements: Readonly<Record<string, Placement>>
+}
+
+/**
+ * Orders two entries for one device: `at`, then a removal over a placement, then the larger
+ * `x`, then the larger `y`.
+ *
+ * Why the entry and never the head that carries it: a merged head keeps the `updatedAt` of its
+ * newest input, so a tie broken by the head would change when an unrelated head joins the
+ * merge, and two replicas could keep different positions for one device forever. Every key here
+ * is a value of the entry, so equal keys mean equal entries and the order is total.
+ *
+ * Why a removal wins a tie: a remove and a place at the same instant are both deliberate, and
+ * keeping the device off the plan is the outcome that cannot show a marker nobody placed.
+ */
+function comparePlacements(a: Placement, b: Placement): number {
+  const byTime = compareText(a.at, b.at)
+  if (byTime !== 0) return byTime
+  if (a.removed === true || b.removed === true) {
+    return (a.removed === true ? 1 : 0) - (b.removed === true ? 1 : 0)
+  }
+  return a.x !== b.x ? a.x - b.x : a.y - b.y
+}
+
+/**
+ * Unions every revision's placements by device, keeping the greatest entry of each by
+ * {@link comparePlacements}, with the keys in code-point order so equal merges serialise alike.
+ *
+ * A `Map` and `Object.fromEntries`, never assignment into an object: a device uuid may be
+ * `__proto__` (letters and underscores), and assigning that key would set a prototype instead
+ * of adding an entry.
+ */
+function mergePlacements(
+  revisions: readonly LayoutRevision[],
+): Readonly<Record<string, Placement>> {
+  const byDevice = new Map<string, Placement>()
+  for (const revision of revisions) {
+    for (const [device, entry] of Object.entries(revision.placements)) {
+      const existing = byDevice.get(device)
+      if (existing === undefined || comparePlacements(entry, existing) > 0) {
+        byDevice.set(device, entry)
+      }
+    }
+  }
+  return Object.fromEntries([...byDevice].sort(([a], [b]) => compareText(a, b)))
+}
+
+/**
+ * The revision whose value of one field wins: the latest by the field's own timestamp, a tie
+ * going to the larger value in code-point order. Both keys are the field's, so the answer does
+ * not depend on which head carried it.
+ */
+function latestBy<T>(
+  revisions: readonly [T, ...T[]],
+  at: (revision: T) => string,
+  value: (revision: T) => string,
+): T {
+  return revisions.reduce((best, candidate) =>
+    (compareText(at(candidate), at(best)) || compareText(value(candidate), value(best))) > 0
+      ? candidate
+      : best,
+  )
+}
+
+/**
+ * Merges conflicting revisions of a layout head (#143, ADR 0023).
+ *
+ * - `placements` is a union by device, each entry last-write-wins by its own `at`, removals
+ *   included (see {@link comparePlacements} for ties).
+ * - `room` and `title` are last-write-wins **per field**, by `roomAt` and `titleAt`, not by
+ *   `updatedAt`. A placement save touches neither stamp, so a save made on a replica that still
+ *   had the old room carries a newer `updatedAt` than an offline rename and would otherwise move
+ *   the plan back.
+ * - Everything else (`viewBox`, `plan`, `createdAt`, `updatedAt`, `_rev`, fields a later version
+ *   adds) comes from the latest revision by `(updatedAt, _rev)`, as a device's scalars do. The
+ *   import sets those once, so in practice they agree.
+ *
+ * Every rule is a function of the set of revisions, so the merge is commutative, associative
+ * and idempotent, and does not depend on which revision CouchDB labelled the winner.
+ */
+export function mergeLayoutHead<T extends LayoutRevision>(winner: T, conflicts: readonly T[]): T {
+  const revisions: readonly [T, ...T[]] = [winner, ...conflicts]
+  const latest = latestRevision(revisions)
+  const room = latestBy(
+    revisions,
+    (revision) => revision.roomAt,
+    (revision) => revision.room,
+  )
+  const title = latestBy(
+    revisions,
+    (revision) => revision.titleAt,
+    (revision) => revision.title,
+  )
+  return {
+    ...latest,
+    room: room.room,
+    roomAt: room.roomAt,
+    title: title.title,
+    titleAt: title.titleAt,
+    placements: mergePlacements(revisions),
+  }
 }

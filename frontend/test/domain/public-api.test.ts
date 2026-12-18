@@ -138,12 +138,17 @@ const EXPECTED: ReadonlyArray<
   ['latestRevision', 'function'],
   ['mergeDevice', 'function'],
   ['mergeRemarks', 'function'],
+  ['mergeLayoutHead', 'function'],
+  // layouts (#143)
+  ['readLayoutHead', 'function'],
+  ['wovenDeviceOf', 'function'],
   // room paths
   ['ROOM_PATH_SEPARATOR', 'string'],
   ['RoomPathError', 'function'],
   ['isSameRoom', 'function'],
   // the room list
   ['renameRoom', 'function'],
+  ['renameRoomLayouts', 'function'],
   ['roomsOf', 'function'],
   ['isValidRoomPath', 'function'],
   ['isWithinRoom', 'function'],

@@ -22,7 +22,7 @@
 import { CATALOG_FIELD_KEYS, isHttpsUrl } from '../catalog/copy.js'
 import { DraftError } from '../documents/draft.js'
 import { planDraftDevice } from '../documents/draft-device.js'
-import { documentTypeOf, uuidOf } from '../documents/ids.js'
+import { documentTypeOf, isSafeUuid, uuidOf } from '../documents/ids.js'
 import { planNewDevice } from '../documents/new-device.js'
 import { schemaVersionOf } from '../documents/schema.js'
 import type { CatalogSource, DeviceDocument, StoredDevice, Unsaved } from '../documents/types.js'
@@ -147,15 +147,6 @@ export function projectArchiveEntries(
   ]
 }
 
-/**
- * The characters a device's uuid may hold: those `crypto.randomUUID` writes, and underscores.
- *
- * Why: the uuid names the device's file on the next export (`devices/<uuid>.json`). A slash or
- * a dot there would write an archive that `readZip` refuses as unsafe, and a colon an id that
- * `documentId` refuses.
- */
-const SAFE_UUID = /^[A-Za-z0-9_-]+$/
-
 /** One file parsed as JSON, or `undefined` when it is not JSON at all. */
 function parsed(entry: ZipEntry): unknown {
   try {
@@ -274,7 +265,7 @@ function readDevice(entry: ZipEntry): {
 
   const id = value._id
   const uuid = typeof id === 'string' && documentTypeOf(id) === 'device' ? uuidOf(id) : undefined
-  if (uuid === undefined || !SAFE_UUID.test(uuid)) return refuse('not a device id.')
+  if (uuid === undefined || !isSafeUuid(uuid)) return refuse('not a device id.')
 
   const addedAt = timestamp(value.addedAt)
   if (addedAt === undefined) return refuse('no valid "added" timestamp.')
