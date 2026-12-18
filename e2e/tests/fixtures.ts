@@ -88,8 +88,23 @@ export async function answerApi(context: BrowserContext, session: Session): Prom
  */
 export async function goOffline(context: BrowserContext): Promise<void> {
   await context.setOffline(true)
-  for (const pattern of ['**/api/**', '**/db/**'])
-    await context.route(pattern, (route) => route.abort('internetdisconnected'))
+  for (const pattern of OFFLINE_PATTERNS) await context.route(pattern, disconnected)
+}
+
+/** The API and the CouchDB proxy, which {@link goOffline} takes away. */
+const OFFLINE_PATTERNS = ['**/api/**', '**/db/**'] as const
+
+/** What {@link goOffline} answers with; one function, so {@link reconnect} can lift exactly it. */
+const disconnected = (route: Route) => route.abort('internetdisconnected')
+
+/**
+ * Brings the network back and lifts {@link goOffline}'s aborts, leaving every other route as the
+ * test laid it — a server fake, a profile — where {@link goOnline} lays the suite's defaults
+ * over them.
+ */
+export async function reconnect(context: BrowserContext): Promise<void> {
+  await context.setOffline(false)
+  for (const pattern of OFFLINE_PATTERNS) await context.unroute(pattern, disconnected)
 }
 
 /**

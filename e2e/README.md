@@ -11,7 +11,17 @@ Journeys that cross layers and cannot be verified any other way:
 - **Offline behaviour** via `context.setOffline(true)`: create devices with no connectivity,
   reconnect, confirm they sync
 - **Conflict behaviour**: two browser contexts edit the same device offline, both reconnect,
-  and both remarks survive
+  and both remarks survive while the newer name wins (`tests/conflict.spec.ts`, ADR 0010)
+
+## The server
+
+There is no backend and no CouchDB in this suite. `tests/fixtures.ts` answers the API, and
+`tests/fake-couch.ts` answers `/db/**` with an in-memory CouchDB that keeps a revision tree per
+document. One fake installed on two contexts is one server both reach, which is how the
+conflict journey meets two browsers. The fake keeps both branches of a conflict and merges
+nothing, so what converges was merged by the shipped bundle. It is a stand-in for CouchDB's
+replication protocol, not CouchDB: the access model is checked against a real CouchDB in the
+backend repository's CI.
 
 ## What does not
 
