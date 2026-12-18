@@ -93,7 +93,9 @@ or `changing` (today's callout, unchanged).
 > differences. A scheduled end or lowering of a complimentary plan makes the account `changing`,
 > with `change.kind` `comp-end`; the design names only `cancel` and `downgrade`. An `unpaid` or
 > `canceled` subscription leaves the account on `free`, because the sync already sets the plan to
-> Free; only `past_due` stays on `renewing` or `changing`. A paid plan with no subscription
+> Free — unless a complimentary grant holds the plan (a grant cancels the subscription and keeps
+> its paid plan), which makes it `complimentary`; only `past_due` stays on `renewing` or
+> `changing`. A paid plan with no subscription
 > behind it (an operator's plan without a grant, rare after the migration) is `renewing` with no
 > payment fields.
 

@@ -75,8 +75,9 @@ it. An end is scheduled on a day and announced like any downgrade (ADR 0025). Gr
 paying subscriber cancels the subscription and refunds the unused part.
 
 **Free extension** — An operator lets a paying Stripe subscription run free of charge until a
-chosen day. Nothing is charged before that day; then the subscription renews, or a scheduled
-cancellation or downgrade takes effect. Not a state: the account stays `renewing` or `changing`
+chosen day. Nothing is charged before that day unless the subscriber upgrades: Stripe then ends
+the free period at the change, and the confirm screen shows the charge (design #431); otherwise the subscription renews then, or a
+scheduled cancellation or downgrade takes effect. Not a state: the account stays `renewing` or `changing`
 and shows `freeUntil`.
 
 ## CouchDB

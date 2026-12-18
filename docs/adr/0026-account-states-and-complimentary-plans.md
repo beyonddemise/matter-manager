@@ -28,7 +28,9 @@ The design, its options and the issue list are in
    derived in one place (`AccountState`) from the record's `plan`, `complimentary`, `billing` and
    free extension. Answering it never calls Stripe.
    - `free`: the Free plan, nothing scheduled. An `unpaid` or `canceled` subscription is here too,
-     because the sync has already set the plan to Free.
+     because the sync has already set the plan to Free — unless a complimentary grant holds the
+     plan: a grant cancels the subscription and keeps its paid plan through every later sync, so
+     that account is `complimentary`.
    - `renewing`: a paid plan that renews. `past_due` stays here; the payment problem is shown from
      `billing.status`. A paid plan with no subscription behind it is `renewing` with no payment
      fields.
@@ -39,7 +41,9 @@ The design, its options and the issue list are in
    A free extension is not a state: it is `freeUntil` on `renewing` or `changing`. `nextPayment`
    (amount including tax, currency, date) comes from Stripe's invoice preview, cached on the record
    by every sync.
-2. **Each plan change opens a Stripe Portal deep link for exactly that change** (approach A).
+2. **Each plan change on a paid subscription opens a Stripe Portal deep link for exactly that
+   change** (approach A). A Free account's first subscription still goes through Checkout
+   (`POST /billing/checkout`).
    Upgrades apply at once and are prorated; downgrades and cancellations wait for the period end
    (ADR 0025). Undoing a scheduled change is a backend call, because no money moves. **Decided but
    not yet built**: `POST /billing/change`, `POST /billing/undo` and the Portal configuration are

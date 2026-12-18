@@ -73,7 +73,18 @@ read this database, so profiles are served by `GET /profile` and cached client-s
     "endsTo": "free",               // "free" | "home"; present exactly when endsAt is
     "announcedAt": 1797000000,      // epoch seconds the end was mailed (#99); internal
     "remindedAt": 1797600000        // epoch seconds of the reminder in the week before; internal
-  },
+  }
+}
+```
+
+The fields above are shown together for brevity; a real record is consistent. With
+`complimentary` set, `plan` equals `complimentary.plan` (here `"pro"`), and a grant removes any
+`extension`. A paying subscriber's free extension looks like this instead:
+
+```jsonc
+{
+  "plan": "home",
+  "billing": { /* a Stripe subscription that can charge */ },
   "extension": {                    // free extension (#120); absent means none is running
     "until": "2027-04-30",          // the UTC day Stripe charges again
     "paidThrough": "2026-12-31T00:00:00Z", // the paid period's end at the first extension
@@ -120,8 +131,9 @@ removes it too.
 
 **`billing`** is the Stripe linkage, written only by the billing service from Stripe's answers.
 Since #118 it also caches `nextPayment {amount, currency, at}` from Stripe's invoice preview at
-the last sync, so `GET /profile` never calls Stripe. It is absent when the account will not pay
-again (free, cancelling, complimentary).
+the last sync, so `GET /profile` never calls Stripe. `nextPayment` is absent when the account will
+not pay again (free, cancelling, complimentary); `billing` itself stays while a subscription
+exists, a cancelling one included.
 
 A record merge moves `plan`, `billing`, `complimentary` and `extension` together, from one side.
 
