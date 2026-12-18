@@ -353,6 +353,12 @@ function serverCopy(dbName: string): RemoteDatabase {
 const KEPT_PULL_TIMEOUT_MS = 60_000
 
 /**
+ * How long fetching layout drawings may take before it is given up (#143). As long as the kept
+ * copy's pull: "Download plans for offline use" may fetch several 2 MiB plans in one pull.
+ */
+const DRAWING_PULL_TIMEOUT_MS = 60_000
+
+/**
  * Whether a server document belongs in a kept copy (#429): devices — their deletions included —
  * and schema markers, so a newer client's documents still mark the copy read-only to this build
  * (#373). Everything else stays out: the `project` document is the service's and would bring
@@ -389,16 +395,24 @@ export function pullServerChanges(
  * way one arrives. Rejects when the server cannot be reached, and when the pull could not store
  * what it fetched: the repository would otherwise read "not here" as "deleted on another
  * device". A local-only project has no server copy, so there is nothing to fetch and no request.
+ *
+ * Bounded in time, as the kept copy's pull is: a server that accepts the request and never
+ * answers would otherwise hold the view on "Downloading the plan" for good. A pull given up
+ * rejects, which the repository reports as `unavailable`.
+ *
+ * @param timeoutMs the deadline; the default suits a 2 MiB plan on a slow line, and a test
+ *   passes its own
  */
-export function drawingFetch(dbName: string): DrawingFetch {
+export function drawingFetch(
+  dbName: string,
+  timeoutMs: number = DRAWING_PULL_TIMEOUT_MS,
+): DrawingFetch {
   return async (docIds) => {
     if (isLocalOnlyDatabase(dbName)) return
     const { failed } = await pullOnce(
       rawDatabase(dbName) as unknown as Syncable,
       serverCopy(dbName),
-      {
-        docIds,
-      },
+      { docIds, signal: AbortSignal.timeout(timeoutMs) },
     )
     if (failed > 0) throw new Error(`${failed} of the fetched drawings could not be stored.`)
   }

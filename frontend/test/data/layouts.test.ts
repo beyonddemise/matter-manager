@@ -76,8 +76,10 @@ async function stored(database: PouchDB.Database, id: string) {
       _conflicts?: string[]
       [field: string]: unknown
     }
-  } catch {
-    return undefined
+  } catch (error) {
+    // Only "not there": any other failure is the test's to see, not an absent document.
+    if ((error as { status?: unknown }).status === 404) return undefined
+    throw error
   }
 }
 
@@ -135,9 +137,36 @@ const fetchFrom =
     await local.replicate.from(server, { doc_ids: [...docIds] })
   }
 
-/** A fetch for a test whose drawing is local: being asked anything is the failure. */
-const notAsked: DrawingFetch = async (docIds) => {
-  throw new Error(`fetched ${docIds.join(', ')} though the drawing was here`)
+/** The fetch of a project with no server copy, as `drawingFetch` answers a local-only one. */
+const noServer: DrawingFetch = async () => {}
+
+/**
+ * The database with a schema marker from a newer build arriving the first time `id` is read,
+ * as replication can deliver one while a write is between its gate and its commit.
+ */
+function markerArrivesOnRead(database: PouchDB.Database, id: string): PouchDB.Database {
+  let arrived = false
+  return new Proxy(database, {
+    get(target, property, receiver): unknown {
+      if (property === 'get') {
+        return async (docId: string, ...rest: unknown[]) => {
+          if (docId === id && !arrived) {
+            arrived = true
+            await target.put(schemaMarker(99))
+          }
+          return (target.get as (...args: unknown[]) => Promise<unknown>)(docId, ...rest)
+        }
+      }
+      const value = Reflect.get(target, property, receiver)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+/** Writes a new revision of the drawing on top of the stored one, as another writer would. */
+async function writeOnTop(database: PouchDB.Database): Promise<void> {
+  const current = await database.get(DRAWING)
+  await database.put({ ...current, wovenFrom: `sha256-${Math.random()}` })
 }
 
 /** The routine pull: everything but drawings, as the live sync takes it. */
@@ -268,6 +297,25 @@ describe('reading heads', () => {
     expect(Object.keys((await stored(database, LAYOUT))?.placements as object)).toHaveLength(2)
   })
 
+  it('answers nothing for an id that is not a layout’s, and resolves nothing', async () => {
+    // Read through the layout merge, a conflicted device would keep its winner and lose every
+    // other revision: somebody's offline edit, deleted by a lookup that answered "no layout".
+    const three = replicas()
+    const lamp = documentId('device', LAMP)
+    await three.deviceA.put({ _id: lamp, type: 'device', name: 'Lamp', updatedAt: T0 })
+    await reconnect(three)
+    for (const [database, name] of [
+      [three.deviceA, 'Lamp A'],
+      [three.deviceB, 'Lamp B'],
+    ] as const) {
+      await database.put({ ...(await database.get(lamp)), name, updatedAt: T1 })
+    }
+    await reconnect(three)
+
+    expect(await on(three.deviceA).layouts.get(lamp)).toBeUndefined()
+    expect((await stored(three.deviceA, lamp))?._conflicts).toHaveLength(1)
+  })
+
   it('saves a head with a fresh stamp, as a rename does', async () => {
     const database = memoryDatabase()
     const layouts = on(database, T1, T2).layouts
@@ -303,6 +351,20 @@ describe('the woven copy', () => {
     expect(text((await layouts.drawing(LAYOUT))?.plan)).toBe(PLAN)
   })
 
+  it('is refused when a newer build’s marker arrives before the write', async () => {
+    const database = memoryDatabase()
+    await on(database).layouts.create(newHead(), content())
+    const before = await stored(database, DRAWING)
+    const layouts = on(markerArrivesOnRead(database, DRAWING), T2).layouts
+    const drawing = await on(database).layouts.drawing(LAYOUT)
+    if (drawing === undefined) throw new Error('no drawing')
+
+    await expect(layouts.saveWoven(drawing, bytes('<svg/>'), 'x')).rejects.toBeInstanceOf(
+      ProjectNeedsUpdateError,
+    )
+    expect((await stored(database, DRAWING))?._rev).toBe(before?._rev)
+  })
+
   it('is refused in a locked project', async () => {
     const database = memoryDatabase()
     await on(database).layouts.create(newHead(), content())
@@ -330,7 +392,7 @@ describe('deleting a layout', () => {
       },
     })
 
-    await expect(on(refusing).layouts.remove(head, notAsked)).rejects.toBeInstanceOf(AggregateError)
+    await expect(on(refusing).layouts.remove(head, noServer)).rejects.toBeInstanceOf(AggregateError)
     // The other order would leave a drawing nothing can reach, here and on every replica.
     expect(await stored(database, LAYOUT)).toBeDefined()
   })
@@ -355,9 +417,67 @@ describe('deleting a layout', () => {
     await expect(layouts.drawing(LAYOUT)).rejects.toThrow('IndexedDB is gone')
     await expect(layouts.dropDrawing(LAYOUT)).rejects.toThrow('IndexedDB is gone')
     // Nor may a deletion take "not here" for granted and delete the head alone.
-    await expect(layouts.remove({ _id: LAYOUT, _rev: '1-x' }, notAsked)).rejects.toThrow(
+    await expect(layouts.remove({ _id: LAYOUT, _rev: '1-x' }, noServer)).rejects.toThrow(
       'IndexedDB is gone',
     )
+  })
+
+  it('refuses the drawing’s deletion when a newer build’s marker arrives during it', async () => {
+    const database = memoryDatabase()
+    const head = await on(database).layouts.create(newHead(), content())
+    const layouts = on(markerArrivesOnRead(database, DRAWING)).layouts
+
+    await expect(layouts.remove(head, noServer)).rejects.toBeInstanceOf(ProjectNeedsUpdateError)
+
+    // Refused before the drawing was touched, not between the drawing and the head.
+    expect(await stored(database, DRAWING)).toBeDefined()
+    expect(await stored(database, LAYOUT)).toBeDefined()
+  })
+
+  it('deletes a revision written on top while the deletion ran', async () => {
+    const database = memoryDatabase()
+    const head = await on(database).layouts.create(newHead(), content())
+    let raced = false
+    const racing = new Proxy(database, {
+      get(target, property, receiver): unknown {
+        if (property === 'bulkDocs') {
+          return async (documents: Array<{ _id: string }>, ...rest: unknown[]) => {
+            if (!raced && documents.some((document) => document._id === DRAWING)) {
+              raced = true
+              await writeOnTop(target)
+            }
+            return (target.bulkDocs as (...args: unknown[]) => Promise<unknown>)(documents, ...rest)
+          }
+        }
+        const value = Reflect.get(target, property, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+
+    await on(racing).layouts.remove(head, noServer)
+
+    // The tombstone for the read revision answers `conflict`; the new child is still live.
+    expect(await stored(database, DRAWING)).toBeUndefined()
+  })
+
+  it('gives up, keeping the head, when revisions keep arriving on top', async () => {
+    const database = memoryDatabase()
+    const head = await on(database).layouts.create(newHead(), content())
+    const racing = new Proxy(database, {
+      get(target, property, receiver): unknown {
+        if (property === 'bulkDocs') {
+          return async (documents: Array<{ _id: string }>, ...rest: unknown[]) => {
+            if (documents.some((document) => document._id === DRAWING)) await writeOnTop(target)
+            return (target.bulkDocs as (...args: unknown[]) => Promise<unknown>)(documents, ...rest)
+          }
+        }
+        const value = Reflect.get(target, property, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+
+    await expect(on(racing).layouts.remove(head, noServer)).rejects.toThrow('still')
+    expect(await stored(database, LAYOUT)).toBeDefined()
   })
 
   it('deletes the drawing first, then the head', async () => {
@@ -367,7 +487,7 @@ describe('deleting a layout', () => {
     const head = await layouts.create(newHead(), content())
     writes.length = 0
 
-    await layouts.remove(head, notAsked)
+    await layouts.remove(head, noServer)
 
     expect(writes).toEqual([`delete ${DRAWING}`, `delete ${LAYOUT}`])
     expect(await stored(database, DRAWING)).toBeUndefined()
@@ -392,7 +512,7 @@ describe('deleting a layout', () => {
     const head = await on(database).layouts.create(newHead(), content())
     const locked = projectRepositories(database, fixedClock(T2), { kind: 'locked' }).layouts
 
-    await expect(locked.remove(head, notAsked)).rejects.toBeInstanceOf(ProjectLockedError)
+    await expect(locked.remove(head, noServer)).rejects.toBeInstanceOf(ProjectLockedError)
     expect(await stored(database, DRAWING)).toBeDefined()
   })
 })
@@ -435,6 +555,78 @@ describe('fetching a drawing on demand', () => {
     }
     const opened = await on(three.deviceB).layouts.openDrawing(LAYOUT, offline)
     expect(opened.kind).toBe('unavailable')
+  })
+
+  it('does not count a drawing without its plan as here, and says so', async () => {
+    // A direct write, as any member's client could make: the woven copy and no plan.
+    const database = memoryDatabase()
+    const layouts = on(database).layouts
+    await layouts.create(newHead(), content())
+    const current = (await database.get(DRAWING)) as { _attachments: PouchDB.Core.Attachments }
+    await database.put({
+      ...current,
+      _attachments: { 'woven.svg': current._attachments['woven.svg'] as PouchDB.Core.Attachment },
+    })
+
+    expect(await layouts.drawing(LAYOUT)).toBeUndefined()
+    expect((await layouts.openDrawing(LAYOUT, noServer)).kind).toBe('incomplete')
+    // Not ready for offline use either.
+    expect(await layouts.fetchDrawings(noServer)).toEqual([LAYOUT])
+  })
+
+  it('raises a failed read after the fetch rather than calling the drawing missing', async () => {
+    const database = memoryDatabase()
+    await on(database).layouts.create(newHead(), content())
+    const current = (await database.get(DRAWING)) as { _attachments: PouchDB.Core.Attachments }
+    await database.put({
+      ...current,
+      _attachments: { 'woven.svg': current._attachments['woven.svg'] as PouchDB.Core.Attachment },
+    })
+    // Only the bare read fails: the one that asks whether anything is here at all.
+    const failing = new Proxy(database, {
+      get(target, property, receiver): unknown {
+        if (property === 'get') {
+          return async (id: string, ...rest: unknown[]) => {
+            if (rest.length === 0)
+              throw Object.assign(new Error('IndexedDB is gone'), { status: 500 })
+            return (target.get as (...args: unknown[]) => Promise<unknown>)(id, ...rest)
+          }
+        }
+        const value = Reflect.get(target, property, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+
+    await expect(on(failing).layouts.openDrawing(LAYOUT, noServer)).rejects.toThrow(
+      'IndexedDB is gone',
+    )
+  })
+
+  it('takes a complete drawing the fetch brings in place of an incomplete one', async () => {
+    const current = (await three.server.get(DRAWING)) as { _attachments: PouchDB.Core.Attachments }
+    const { _attachments, ...body } = current
+    // B gets a revision without the plan; the server then gets its plan back on top of it.
+    const broken = await three.server.put({
+      ...body,
+      _attachments: { 'woven.svg': _attachments['woven.svg'] as PouchDB.Core.Attachment },
+    } as PouchDB.Core.PutDocument<object>)
+    await three.deviceB.replicate.from(three.server, { doc_ids: [DRAWING] })
+    await three.server.put({
+      ...body,
+      _rev: broken.rev,
+      _attachments: {
+        'plan.svg': { content_type: 'image/svg+xml', data: btoa(PLAN.replace('ü', 'u')) },
+      },
+    })
+
+    const opened = await on(three.deviceB).layouts.openDrawing(
+      LAYOUT,
+      fetchFrom(three.deviceB, three.server),
+    )
+    expect(opened.kind).toBe('local')
+    expect(text(opened.kind === 'local' ? opened.drawing.plan : undefined)).toBe(
+      PLAN.replace('ü', 'u'),
+    )
   })
 
   it('says the drawing is missing when the server has none either', async () => {
@@ -618,17 +810,24 @@ describe('conflicts', () => {
 
   it('keeps the winning drawing from the change feed too', async () => {
     watches.push(on(three.deviceA).watchConflicts())
+    const revisions: string[] = []
     for (const database of [three.deviceA, three.deviceB]) {
       const layouts = on(database, T2).layouts
       const drawing = await layouts.drawing(LAYOUT)
       if (drawing === undefined) throw new Error('no drawing')
-      await layouts.saveWoven(drawing, bytes('<svg/>'), `sha256-${String(Math.random())}`)
+      revisions.push(
+        (await layouts.saveWoven(drawing, bytes('<svg/>'), `sha256-${database.name}`))._rev,
+      )
     }
+    // CouchDB's deterministic winner between two leaves of one generation: the larger revision.
+    const winner = [...revisions].sort().at(-1)
     await reconnect(three)
 
     await eventually(async () => {
       expect((await stored(three.deviceA, DRAWING))?._conflicts).toBeUndefined()
     })
+    // That winner, still live: not a loser promoted, and not the drawing deleted.
+    expect((await stored(three.deviceA, DRAWING))?._rev).toBe(winner)
   })
 
   it('deletes every revision of a conflicted drawing, so no loser comes back as the drawing', async () => {
@@ -644,10 +843,40 @@ describe('conflicts', () => {
     const head = await layouts.get(LAYOUT)
     if (head === undefined) throw new Error('no head')
 
-    await layouts.remove(head, notAsked)
+    await layouts.remove(head, noServer)
 
     // Deleting only the winner would promote the losing branch to winner: a live drawing again.
     expect(await stored(three.deviceA, DRAWING)).toBeUndefined()
+  })
+
+  it('deletes the server’s newer drawing too, when the one here is behind it', async () => {
+    // The routine pull never brings drawings, so a copy fetched once falls behind the server
+    // when another writer saves. Deleting only the local revisions would leave the server's live.
+    const a = on(three.deviceA, T2).layouts
+    const drawing = await a.drawing(LAYOUT)
+    if (drawing === undefined) throw new Error('no drawing')
+    await a.saveWoven(drawing, bytes('<svg id="newer"/>'), 'sha256-newer')
+    await syncOnce(three.deviceA, three.server)
+    const b = on(three.deviceB).layouts
+    const head = await b.get(LAYOUT)
+    if (head === undefined) throw new Error('no head')
+
+    expect(await b.remove(head, fetchFrom(three.deviceB, three.server))).toEqual({
+      kind: 'removed',
+    })
+    await syncOnce(three.deviceB, three.server)
+
+    expect(await stored(three.server, DRAWING)).toBeUndefined()
+  })
+
+  it('keeps the drawing of a head that is live again when the clean-up runs', async () => {
+    // The head's deletion arrived, but another device's revision of the head came back before
+    // the clean-up ran: that layout is live, and its drawing must stay.
+    expect(await stored(three.deviceA, LAYOUT)).toBeDefined()
+
+    await on(three.deviceA).layouts.dropDrawing(LAYOUT)
+
+    expect(await stored(three.deviceA, DRAWING)).toBeDefined()
   })
 
   it('deletes the local drawing when the head’s deletion arrives', async () => {
@@ -657,7 +886,7 @@ describe('conflicts', () => {
     watches.push(on(three.deviceB).watchConflicts())
     const head = await on(three.deviceA).layouts.get(LAYOUT)
     if (head === undefined) throw new Error('no head')
-    await on(three.deviceA).layouts.remove(head, notAsked)
+    await on(three.deviceA).layouts.remove(head, noServer)
     await syncOnce(three.deviceA, three.server)
     await routinePull(three.deviceB, three.server)
     expect(await stored(three.deviceB, LAYOUT)).toBeUndefined()
@@ -684,7 +913,7 @@ describe('conflicts', () => {
     watches.push(on(failing).watchConflicts((error) => errors.push(error)))
     const head = await on(three.deviceA).layouts.get(LAYOUT)
     if (head === undefined) throw new Error('no head')
-    await on(three.deviceA).layouts.remove(head, notAsked)
+    await on(three.deviceA).layouts.remove(head, noServer)
     await syncOnce(three.deviceA, three.server)
     await routinePull(three.deviceB, three.server)
 
@@ -699,7 +928,7 @@ describe('conflicts', () => {
     watches.push(locked.watchConflicts())
     const head = await on(three.deviceA).layouts.get(LAYOUT)
     if (head === undefined) throw new Error('no head')
-    await on(three.deviceA).layouts.remove(head, notAsked)
+    await on(three.deviceA).layouts.remove(head, noServer)
     await syncOnce(three.deviceA, three.server)
     await routinePull(three.deviceB, three.server)
 

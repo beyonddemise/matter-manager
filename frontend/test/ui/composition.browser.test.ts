@@ -124,6 +124,20 @@ describe('the drawing fetch it hands out', () => {
     }
   })
 
+  it('gives up after its deadline when the server never answers', async () => {
+    // A server that accepts the request and never responds would otherwise hold the layout view
+    // on "Downloading the plan" for good.
+    vi.stubGlobal('fetch', () => new Promise<Response>(() => {}))
+    try {
+      rememberAccessToken({ accessToken: 'access-1', expiresIn: 3600 })
+      await expect(drawingFetch('project_6ba7b810', 50)(['drawing:3b0c6f0e'])).rejects.toThrow(
+        'cancelled',
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('asks the project’s server copy, and rejects when it cannot be reached', async () => {
     const urls: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
