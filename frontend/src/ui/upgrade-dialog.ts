@@ -50,12 +50,24 @@ export function planName(plan: Plan): string {
  * The price row's words. No amount: the published matrix and Stripe's Checkout state it (ADR
  * 0009, update 2026-11-24), and this row only shows when no matrix was ever heard.
  */
-const PRICES: Readonly<Record<'free' | 'subscription', () => string>> = {
+const PRICES: Readonly<Record<'free' | 'subscription' | 'complimentary', () => string>> = {
   /* why: this shares its id with the plan name "Free"; a `desc` alone does not split the two
      translations, so a different German word here would need an explicit `{id: …}`. */
   free: () => msg('Free'),
   subscription: () => msg('Subscription'),
+  /** A complimentary account's own plan (#432): an operator's grant, nothing to pay. */
+  complimentary: () => msg('Complimentary'),
 }
+
+/**
+ * The published matrix's price row, by the label the backend's plans document gives it. The
+ * matrix is operator copy with no row ids, so the label is all there is to find it by; a
+ * matrix that names it otherwise keeps its own words.
+ */
+const MATRIX_PRICE_ROW = 'price'
+
+/** Whether a matrix row label is the price row: compared without regard to case or edges. */
+const isPriceRow = (label: string): boolean => label.trim().toLowerCase() === MATRIX_PRICE_ROW
 
 /** A check or a dash, labelled, so the table reads correctly to a screen reader. */
 function included(yes: boolean): TemplateResult {
@@ -69,7 +81,8 @@ function included(yes: boolean): TemplateResult {
 interface Row {
   readonly id: string
   readonly label: () => string
-  readonly value: (plan: Plan) => TemplateResult | string
+  /** The row's value for `plan`; `complimentary` when it is the account's own, granted plan. */
+  readonly value: (plan: Plan, complimentary: boolean) => TemplateResult | string
 }
 
 /**
@@ -90,7 +103,12 @@ const ROWS: readonly Row[] = [
     label: () => msg('Project transfer'),
     value: (plan) => included(PLAN_FEATURES[plan].transfer),
   },
-  { id: 'price', label: () => msg('Price'), value: (plan) => PRICES[PLAN_FEATURES[plan].price]() },
+  {
+    id: 'price',
+    label: () => msg('Price'),
+    value: (plan, complimentary) =>
+      PRICES[complimentary ? 'complimentary' : PLAN_FEATURES[plan].price](),
+  },
 ]
 
 /**
@@ -106,7 +124,10 @@ function yourPlan(): TemplateResult {
 }
 
 /** The plans as columns, with the rows as row headers. Desktop only. */
-function comparisonTable(isCurrent: (plan: Plan) => boolean): TemplateResult {
+function comparisonTable(
+  isCurrent: (plan: Plan) => boolean,
+  isGranted: (plan: Plan) => boolean,
+): TemplateResult {
   const highlight = (plan: Plan) => (isCurrent(plan) ? 'app-plan-current' : '')
   return html`<table data-plan-table class="app-plan-table wa-desktop-only">
     <caption class="wa-visually-hidden">${msg('The plans compared')}</caption>
@@ -131,7 +152,7 @@ function comparisonTable(isCurrent: (plan: Plan) => boolean): TemplateResult {
             <th scope="row" class="app-plan-label">${row.label()}</th>
             ${PLANS.map(
               (plan) =>
-                html`<td data-plan=${plan} class=${highlight(plan)}>${row.value(plan)}</td>`,
+                html`<td data-plan=${plan} class=${highlight(plan)}>${row.value(plan, isGranted(plan))}</td>`,
             )}
           </tr>`,
       )}
@@ -140,7 +161,10 @@ function comparisonTable(isCurrent: (plan: Plan) => boolean): TemplateResult {
 }
 
 /** One card per plan, stacked, with the rows as a description list. Phone width only. */
-function comparisonCards(isCurrent: (plan: Plan) => boolean): TemplateResult {
+function comparisonCards(
+  isCurrent: (plan: Plan) => boolean,
+  isGranted: (plan: Plan) => boolean,
+): TemplateResult {
   return html`<div data-plan-cards class="wa-stack wa-gap-s wa-mobile-only">
     ${PLANS.map(
       (plan) =>
@@ -154,7 +178,7 @@ function comparisonCards(isCurrent: (plan: Plan) => boolean): TemplateResult {
               (row) =>
                 html`<div class="wa-split wa-gap-s" data-row=${row.id}>
                   <dt class="app-plan-label">${row.label()}</dt>
-                  <dd>${row.value(plan)}</dd>
+                  <dd>${row.value(plan, isGranted(plan))}</dd>
                 </div>`,
             )}
           </dl>
@@ -175,13 +199,35 @@ interface MatrixColumn {
 }
 
 /** The matrix's columns in the server's order, the account's own marked. */
-function matrixColumns(matrix: PlanMatrix, current: Plan): readonly MatrixColumn[] {
-  return Object.entries(matrix).map(([key, rows]) => ({
-    key,
-    rows,
+function matrixColumns(
+  matrix: PlanMatrix,
+  current: Plan,
+  complimentary: boolean,
+): readonly MatrixColumn[] {
+  return Object.entries(matrix).map(([key, rows]) => {
     // Two Plan variables compared, never a tier literal (ADR 0009): `readPlan` is the lookup.
-    current: readPlan(key) === current,
-  }))
+    const isCurrent = readPlan(key) === current
+    return {
+      key,
+      rows: isCurrent && complimentary ? granted(rows) : rows,
+      current: isCurrent,
+    }
+  })
+}
+
+/**
+ * A complimentary account's own column (#432): its price row says the plan is granted, not what
+ * it would cost, since the account pays nothing for it. Every other row stays the operator's.
+ */
+function granted(
+  rows: Readonly<Record<string, string | number>>,
+): Readonly<Record<string, string | number>> {
+  return Object.fromEntries(
+    Object.entries(rows).map(([label, value]) => [
+      label,
+      isPriceRow(label) ? PRICES.complimentary() : value,
+    ]),
+  )
 }
 
 /**
@@ -273,15 +319,22 @@ function matrixCards(columns: readonly MatrixColumn[]): TemplateResult {
  *
  * @param current the account's plan, from the cached profile
  * @param matrix the published matrix — fetched, or the cache's last good answer
+ * @param complimentary the account's plan is an operator's grant (#432): its price row then
+ *   says "Complimentary" instead of what the plan costs
  */
-export function renderPlanComparison(current: Plan, matrix?: PlanMatrix): TemplateResult {
+export function renderPlanComparison(
+  current: Plan,
+  matrix?: PlanMatrix,
+  complimentary = false,
+): TemplateResult {
   if (matrix !== undefined) {
-    const columns = matrixColumns(matrix, current)
+    const columns = matrixColumns(matrix, current, complimentary)
     return html`${matrixTable(columns)}${matrixCards(columns)}`
   }
   // Two variables compared, never a tier literal (ADR 0009).
   const isCurrent = (plan: Plan): boolean => plan === current
-  return html`${comparisonTable(isCurrent)}${comparisonCards(isCurrent)}`
+  const isGranted = (plan: Plan): boolean => complimentary && isCurrent(plan)
+  return html`${comparisonTable(isCurrent, isGranted)}${comparisonCards(isCurrent, isGranted)}`
 }
 
 /**

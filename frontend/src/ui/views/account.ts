@@ -5,6 +5,7 @@ import '@awesome.me/webawesome-pro/dist/components/format-date/format-date.js'
 import { msg, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit'
 import { isLegacyLimit, type Plan, planOf, planSyncs } from '../../domain/plan.js'
+import { type Account, isComplimentary } from '../account-state.js'
 import type { Billing, BillingActions, SessionOutcome } from '../billing.js'
 import type { CredentialsLike } from '../passkey-signin.js'
 import type { PlanMatrix } from '../plans.js'
@@ -15,6 +16,7 @@ import {
   type BillingPending,
   type BillingProblem,
   problemOf,
+  renderAccountState,
   renderBilling,
 } from './account-billing.js'
 import { legacyText } from './projects-text.js'
@@ -51,6 +53,7 @@ export class AccountView extends LitElement {
     online: { attribute: false },
     offer: { attribute: false },
     billing: { attribute: false },
+    accountState: { attribute: false },
     billingActions: { attribute: false },
     redirect: { attribute: false },
     checkoutReturn: { attribute: false },
@@ -137,6 +140,12 @@ export class AccountView extends LitElement {
 
   /** The account's Stripe subscription, from the cached profile. */
   declare billing?: Billing
+
+  /**
+   * The account's state (#432), from the cached profile: what the Plan card leads with. Absent
+   * from a backend that sends none, and the card is then what it was before.
+   */
+  declare accountState?: Account
 
   /** Starts a Checkout or a portal session. Injected by the shell; a test binds a stub. */
   declare billingActions?: BillingActions
@@ -595,7 +604,8 @@ export class AccountView extends LitElement {
   }
 
   /**
-   * The plans with what each includes, from the published matrix, the account's own marked
+   * The account's state first (#432): its plan, and what it pays next and when. Then the plans
+   * with what each includes, from the published matrix, the account's own marked
    * (#263), and below them the subscription: Subscribe, Manage billing and the billing dates
    * (`account-billing.ts`), on a deployment that sells plans through Stripe.
    *
@@ -618,13 +628,14 @@ export class AccountView extends LitElement {
       <wa-card>
         <div class="wa-stack wa-gap-m">
           <h2>${msg('Plan')}</h2>
+          ${renderAccountState(this.accountState)}
           ${legacy}
           ${
             this.planMatrix === undefined
               ? html`<p data-plans-absent>
                   ${msg('The plans appear here once this device has had a connection.')}
                 </p>`
-              : renderPlanComparison(plan, this.planMatrix)
+              : renderPlanComparison(plan, this.planMatrix, isComplimentary(this.accountState))
           }
           ${renderBilling(
             {
@@ -637,6 +648,7 @@ export class AccountView extends LitElement {
               pending: this.billingPending,
               problem: this.billingProblem,
               checkoutReturn: this.checkoutReturn,
+              account: this.accountState,
             },
             { onSubscribe: this.onSubscribe, onManage: this.onManageBilling },
           )}

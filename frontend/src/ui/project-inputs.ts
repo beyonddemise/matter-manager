@@ -17,8 +17,15 @@
 
 import type { LocalCache, LocalProjectEntry, ServerProject } from '../data/index.js'
 import { DEFAULT_PLAN, type Plan } from '../domain/plan.js'
+import type { Account } from './account-state.js'
 import type { Billing } from './billing.js'
-import { cachedBilling, cachedPlan, cachedRequest, type PlanRequest } from './profile.js'
+import {
+  cachedAccount,
+  cachedBilling,
+  cachedPlan,
+  cachedRequest,
+  type PlanRequest,
+} from './profile.js'
 import { type Project, readKeepOnDowngrade, readLifecycle } from './projects.js'
 import type { ListedProject } from './projects-model.js'
 
@@ -52,6 +59,11 @@ export interface ProjectFacts {
   readonly request?: PlanRequest
   /** The Stripe subscription, when the cached profile reports one (#263). */
   readonly billing?: Billing
+  /**
+   * The account's state, when the cached profile reports one the build can read (#432). Named
+   * apart from {@link account}, which is the `sub`.
+   */
+  readonly accountState?: Account
   /**
    * Signed in, but whose session this is is not known yet: no profile is cached (a new token
    * forgets it). {@link local} then holds only unstamped entries, so a choice it lacks may only be
@@ -172,6 +184,7 @@ export async function readProjectFacts(
   const server = fresh ?? (lastHeard.length === 0 ? undefined : lastHeard)
   const request = cachedRequest(profile)
   const billing = cachedBilling(profile)
+  const accountState = cachedAccount(profile)
   return {
     local: visible,
     ...(localUnreadable ? { localUnreadable: true as const } : {}),
@@ -187,6 +200,7 @@ export async function readProjectFacts(
     ...(profile?.email === undefined ? {} : { email: profile.email }),
     ...(request === undefined ? {} : { request }),
     ...(billing === undefined ? {} : { billing }),
+    ...(accountState === undefined ? {} : { accountState }),
     accountPending: signedIn && sub === undefined,
   }
 }

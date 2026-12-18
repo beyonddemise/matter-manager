@@ -2193,6 +2193,54 @@
   <source>Picks up members’ changes until <x id="0" equiv-text="${dateText(until)}"/>.</source>
   <target>Übernimmt Änderungen der Mitglieder bis zum <x id="0" equiv-text="${dateText(until)}"/>.</target>
 </trans-unit>
+<trans-unit id="s9a342707389547e5">
+  <source>Complimentary</source>
+  <target>Kostenfrei</target>
+</trans-unit>
+<trans-unit id="s3390cde2cd235383">
+  <source>Next payment <x id="0" equiv-text="${amount}"/> on <x id="1" equiv-text="${date}"/></source>
+  <target>Nächste Zahlung <x id="0" equiv-text="${amount}"/> am <x id="1" equiv-text="${date}"/></target>
+</trans-unit>
+<trans-unit id="sb0f5ccd680d6e10e">
+  <source>Free plan</source>
+  <target>Tarif Kostenlos</target>
+</trans-unit>
+<trans-unit id="s484334371381d3f6">
+  <source><x id="0" equiv-text="${plan}"/> · complimentary</source>
+  <target><x id="0" equiv-text="${plan}"/> · kostenfrei</target>
+</trans-unit>
+<trans-unit id="s8e732b69c69e171a">
+  <source><x id="0" equiv-text="${plan}"/>, complimentary until <x id="1" equiv-text="${until}"/>, then <x id="2" equiv-text="${next}"/></source>
+  <target><x id="0" equiv-text="${plan}"/>, kostenfrei bis <x id="1" equiv-text="${until}"/>, danach <x id="2" equiv-text="${next}"/></target>
+</trans-unit>
+<trans-unit id="sbe60517ec90fbf40">
+  <source><x id="0" equiv-text="${plan}"/>, free until <x id="1" equiv-text="${until}"/>, then <x id="2" equiv-text="${next}"/></source>
+  <target><x id="0" equiv-text="${plan}"/>, kostenlos bis <x id="1" equiv-text="${until}"/>, danach <x id="2" equiv-text="${next}"/></target>
+</trans-unit>
+<trans-unit id="s16da6b310f35c686">
+  <source><x id="0" equiv-text="${plan}"/> until <x id="1" equiv-text="${until}"/>, then <x id="2" equiv-text="${next}"/></source>
+  <target><x id="0" equiv-text="${plan}"/> bis <x id="1" equiv-text="${until}"/>, danach <x id="2" equiv-text="${next}"/></target>
+</trans-unit>
+<trans-unit id="s26f0bc169b88e0c5">
+  <source>Free until <x id="0" equiv-text="${until}"/></source>
+  <target>Kostenlos bis <x id="0" equiv-text="${until}"/></target>
+</trans-unit>
+<trans-unit id="s484eecd74b5de255">
+  <source>Free until <x id="0" equiv-text="${until}"/>, then <x id="1" equiv-text="${amount}"/> per month</source>
+  <target>Kostenlos bis <x id="0" equiv-text="${until}"/>, danach <x id="1" equiv-text="${amount}"/> pro Monat</target>
+</trans-unit>
+<trans-unit id="s02beb5e0e216ab4b">
+  <source>No further payment for <x id="0" equiv-text="${plan}"/>.</source>
+  <target>Für <x id="0" equiv-text="${plan}"/> fällt keine weitere Zahlung an.</target>
+</trans-unit>
+<trans-unit id="s296202843b615702">
+  <source>No further payment for <x id="0" equiv-text="${plan}"/>. From <x id="1" equiv-text="${from}"/>: <x id="2" equiv-text="${amount}"/> per month.</source>
+  <target>Für <x id="0" equiv-text="${plan}"/> fällt keine weitere Zahlung an. Ab <x id="1" equiv-text="${from}"/>: <x id="2" equiv-text="${amount}"/> pro Monat.</target>
+</trans-unit>
+<trans-unit id="s0bb4d411d68e68e6">
+  <source>Upgrade to <x id="0" equiv-text="${planName(plan)}"/></source>
+  <target>Auf <x id="0" equiv-text="${planName(plan)}"/> upgraden</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

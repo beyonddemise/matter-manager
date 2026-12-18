@@ -22,6 +22,7 @@
 
 import type { CachedProfile, LocalCache } from '../data/index.js'
 import { isWaitlistPlan, type Plan, type PlanName, planOf, readPlan } from '../domain/plan.js'
+import { type Account, isAccount } from './account-state.js'
 import { type Billing, isBilling } from './billing.js'
 import { accessToken } from './tokens.js'
 
@@ -67,6 +68,13 @@ export interface Profile {
    * Absent unless the account has one.
    */
   readonly billing?: Billing
+  /**
+   * The account's state (#432, backend #118): which of the four it is in, what it pays next and
+   * what is scheduled. `unknown` as received: absent from a backend older than #118, and a value
+   * this build cannot read is treated as absent rather than refusing the profile, so the pages
+   * fall back to what they showed before. Read it through {@link cachedAccount}.
+   */
+  readonly account?: unknown
 }
 
 const LOCALES: readonly string[] = ['auto', 'en', 'de']
@@ -189,6 +197,7 @@ export function cachedProfileOf(profile: Profile, fetchedAt: string): CachedProf
       ? {}
       : { planRequested: requested, requestedAt: profile.requestedAt }),
     ...(profile.billing === undefined ? {} : { billing: profile.billing }),
+    ...(isAccount(profile.account) ? { account: profile.account } : {}),
     fetchedAt,
   }
 }
@@ -199,6 +208,15 @@ export function cachedProfileOf(profile: Profile, fetchedAt: string): CachedProf
  */
 export function cachedBilling(cached: CachedProfile | undefined): Billing | undefined {
   return isBilling(cached?.billing) ? cached.billing : undefined
+}
+
+/**
+ * The cached account state (#432), or `undefined` when the backend sent none or the cache holds a
+ * shape this build cannot read. No state is the safe reading: every page then shows what it
+ * showed before the backend computed one.
+ */
+export function cachedAccount(cached: CachedProfile | undefined): Account | undefined {
+  return isAccount(cached?.account) ? cached.account : undefined
 }
 
 /**

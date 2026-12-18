@@ -65,6 +65,11 @@ export interface CachedProfile {
    * of it.
    */
   readonly billing?: unknown
+  /**
+   * The account's state as the profile's `account` last reported it (#432). `unknown`, for the
+   * reason `billing` is: `cachedAccount` decides what this build makes of it.
+   */
+  readonly account?: unknown
   /** When this was fetched, ISO-8601. For showing how stale a cached answer is. */
   readonly fetchedAt: string
 }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { CachedProfile, LocalCache } from '../../src/data/index.js'
 import {
+  cachedAccount,
   cachedBilling,
   cachedLocale,
   cachedPlan,
@@ -527,5 +528,40 @@ describe('the subscription in the profile and the cache (#263)', () => {
     ['a shape another build wrote', { sub: 'x', billing: { status: 'gone' }, fetchedAt }],
   ])('reads no subscription for %s', (_case, cached) => {
     expect(cachedBilling(cached)).toBeUndefined()
+  })
+})
+
+describe('the account state in the profile and the cache (#432)', () => {
+  const fetchedAt = '2026-12-18T09:00:00.000Z'
+  const ACCOUNT = {
+    state: 'renewing',
+    plan: 'home',
+    nextPayment: { amount: 900, currency: 'eur', at: '2027-01-14T00:00:00Z' },
+  } as const
+
+  it('caches the account state with the profile, and reads it back', () => {
+    const cached = cachedProfileOf({ ...PROFILE, account: ACCOUNT }, fetchedAt)
+    expect(cached.account).toEqual(ACCOUNT)
+    expect(cachedAccount(cached)).toEqual(ACCOUNT)
+  })
+
+  it('keeps the profile but not an account state it cannot read', () => {
+    const odd = { ...PROFILE, account: { state: 'gifted', plan: 'pro' } }
+    // Unlike a malformed subscription, an unreadable state costs nothing else: the page then
+    // shows what it showed before the backend sent one.
+    expect(isProfile(odd)).toBe(true)
+    expect(cachedProfileOf(odd, fetchedAt)).not.toHaveProperty('account')
+  })
+
+  it('caches no account state from a backend that sends none', () => {
+    expect(cachedProfileOf(PROFILE, fetchedAt)).not.toHaveProperty('account')
+  })
+
+  it.each([
+    ['nothing cached', undefined],
+    ['no account state', { sub: 'x', fetchedAt }],
+    ['a shape another build wrote', { sub: 'x', account: { state: 'gone' }, fetchedAt }],
+  ])('reads no account state for %s', (_case, cached) => {
+    expect(cachedAccount(cached)).toBeUndefined()
   })
 })
