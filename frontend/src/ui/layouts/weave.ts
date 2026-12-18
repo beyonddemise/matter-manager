@@ -33,8 +33,14 @@ import {
   wovenPlacements,
 } from '../../domain/index.js'
 
-/** The version of the group's format: `data-mm-format`, and an input of `wovenFrom`. */
-export const WEAVE_FORMAT = 1
+/**
+ * The version of the group's format: `data-mm-format`, and an input of `wovenFrom`, so a change
+ * of what the weave writes makes every stored copy stale and regenerated.
+ *
+ * 2: forced clipping, effects and geometry (#461's security review), and marker sizes that keep
+ * their precision on plans measured in tiny units.
+ */
+export const WEAVE_FORMAT = 2
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -86,6 +92,14 @@ function cleaned(text: string): string {
 
 /** A number in one fixed format: at most two decimals, no exponent, no trailing zeros. */
 const number = (value: number): string => String(Math.round(value * 100) / 100)
+
+/**
+ * A marker's size (radius, stroke, dashes): as {@link number} from 1 up, so an ordinary plan's
+ * file is unchanged, and to three significant digits below it. Two decimals would round the
+ * radius on a plan of `viewBox="0 0 0.1 0.1"` to 0, and SVG draws no circle of radius 0.
+ */
+const size = (value: number): string =>
+  value >= 1 ? number(value) : String(Number(value.toPrecision(3)))
 
 /**
  * The inline style every element of the group carries, `!important` throughout.
@@ -167,21 +181,21 @@ function link(
   const paint = {
     fill: device.draft ? HALO : FILL,
     stroke: device.draft ? DRAFT_RING : HALO,
-    'stroke-width': number(radius / 4),
-    'stroke-dasharray': device.draft ? `${number(radius / 2)} ${number(radius / 4)}` : 'none',
+    'stroke-width': size(radius / 4),
+    'stroke-dasharray': device.draft ? `${size(radius / 2)} ${size(radius / 4)}` : 'none',
   }
   anchor.append(
     element(document, 'circle', {
       cx: number(x),
       cy: number(y),
-      r: number(radius),
+      r: size(radius),
       ...paint,
       // Geometry is CSS too (`circle { r: 0 }`), so the position and size are forced as well.
       // `px` is one user unit inside an SVG, so these are the attributes' values exactly.
       style: forcedStyle({
         cx: `${number(x)}px`,
         cy: `${number(y)}px`,
-        r: `${number(radius)}px`,
+        r: `${size(radius)}px`,
         ...paint,
       }),
     }),

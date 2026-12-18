@@ -123,6 +123,19 @@ describe('placementsAfter', () => {
     })
   })
 
+  it('drops a pending move of a device that has meanwhile moved out of the plan room', () => {
+    const before = head({ attic: { x: 5, y: 6, at: AT } })
+    const changes = new Map<string, PlacingChange>([
+      ['attic', { x: 600, y: 300 }],
+      ['kitchen', { x: 700, y: 400 }],
+      ['unknown', { x: 1, y: 1 }],
+    ])
+    expect(placementsAfter(before, changes, LATER, [kitchen, attic])).toEqual({
+      kitchen: { x: 700, y: 400, at: LATER },
+      unknown: { x: 1, y: 1, at: LATER },
+    })
+  })
+
   it('keeps the entry of a device this replica does not know, which may not have arrived yet', () => {
     const before = head({ elsewhere: { x: 1, y: 2, at: AT } })
     expect(placementsAfter(before, new Map(), LATER, [kitchen])).toEqual({

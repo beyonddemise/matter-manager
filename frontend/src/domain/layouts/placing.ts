@@ -99,7 +99,8 @@ export function planPercent(
  * - **Every other entry is kept as it is**, `at` included. Restamping it would let this save win
  *   the per-entry merge over a move made meanwhile on another device.
  * - **A device that has moved out of the plan's room is pruned** (spec, *Who writes what*): it
- *   shows on no plan of this room, and its entry would only travel.
+ *   shows on no plan of this room, and its entry would only travel. So is a change of this
+ *   session for such a device: it moved out while it was being placed.
  * - **A device this replica does not know is kept.** It may be deleted, or it may simply not have
  *   arrived yet while the head has; nothing here can tell which, and dropping the entry of a
  *   device placed on another phone a moment ago would lose that placement for good.
@@ -117,16 +118,23 @@ export function placementsAfter(
   devices: readonly StoredDevice[],
 ): Readonly<Record<string, Placement>> {
   const rooms = new Map(devices.map((device) => [uuidOf(device._id), device.room]))
-  const kept = Object.entries(head.placements).filter(([uuid]) => {
+  /** Unknown devices stay; known ones only while they are filed in the plan's room. */
+  const belongs = (uuid: string): boolean => {
     if (!rooms.has(uuid)) return true
     const room = rooms.get(uuid)
     return room !== undefined && room !== '' && isWithinRoom(room, head.room)
-  })
-  const changed = [...changes].map(([uuid, change]): [string, Placement] => [
-    uuid,
-    change === 'removed' ? { removed: true, at } : { x: change.x, y: change.y, at },
-  ])
-  const byDevice = new Map<string, Placement>(kept)
-  for (const [uuid, entry] of changed) byDevice.set(uuid, entry)
+  }
+  const byDevice = new Map<string, Placement>(
+    Object.entries(head.placements).filter(([uuid]) => belongs(uuid)),
+  )
+  // The same rule for the moves of this session: a device moved out of the room while it was
+  // being placed would otherwise be written back by the very save that prunes it.
+  for (const [uuid, change] of changes) {
+    if (!belongs(uuid)) continue
+    byDevice.set(
+      uuid,
+      change === 'removed' ? { removed: true, at } : { x: change.x, y: change.y, at },
+    )
+  }
   return Object.fromEntries(byDevice)
 }

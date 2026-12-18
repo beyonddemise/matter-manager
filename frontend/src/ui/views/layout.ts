@@ -508,8 +508,13 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.saveFailure = undefined
   }
 
-  /** Back to view mode, every unsaved move dropped. */
+  /**
+   * Back to view mode, every unsaved move dropped. A leave question still open is withdrawn (as
+   * `AddDeviceView.releaseAndLeave` does): after a save it would warn about moves already stored,
+   * and after Cancel about moves already gone, while holding every other navigation.
+   */
   private endPlacing(): void {
+    this.querySelector<LeaveDialog>('leave-dialog')?.withdraw()
     this.session = undefined
     this.announcement = ''
     this.saveFailure = undefined
@@ -566,9 +571,17 @@ export class LayoutView extends LitElement implements LeaveGuard {
     target?.focus()
   }
 
+  /**
+   * The session, while it may take a move: not during a save. The save writes a snapshot of the
+   * session and then ends it, so a move accepted meanwhile would be dropped, under "saved".
+   */
+  private openSession(): PlacingSession | undefined {
+    return this.saving ? undefined : this.session
+  }
+
   /** Selects a device from the list or a marker: it appears at the centre if it had no place. */
   private selectDevice(head: LayoutHead, uuid: string): void {
-    const session = this.session
+    const session = this.openSession()
     // The rule `wovenDeviceOf` and `readLayoutHead` apply: an id a placement key cannot hold is
     // never placed, so Save never writes a key every reader would drop.
     if (session === undefined || !isSafeUuid(uuid)) return
@@ -580,7 +593,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
 
   /** The keys of a selected marker (spec, *Placing*, Keyboard). */
   private onMarkerKey(head: LayoutHead, uuid: string, event: KeyboardEvent): void {
-    const session = this.session
+    const session = this.openSession()
     if (session === undefined || session.selected !== uuid) return
     const arrows: Readonly<Record<string, readonly [-1 | 0 | 1, -1 | 0 | 1]>> = {
       ArrowLeft: [-1, 0],
@@ -629,7 +642,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
    * to dragging (WCAG 2.5.7), so placing never requires a drag.
    */
   private onPlanClick(head: LayoutHead, event: MouseEvent): void {
-    const session = this.session
+    const session = this.openSession()
     const uuid = session?.selected
     if (session === undefined || uuid === undefined) return
     if ((event.target as Element).closest('[data-marker]') !== null) return
@@ -643,7 +656,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
 
   /** A pointer pressed on a marker selects it and starts a drag, unless one is under way. */
   private onMarkerPointerDown(head: LayoutHead, uuid: string, event: PointerEvent): void {
-    const session = this.session
+    const session = this.openSession()
     if (session === undefined || event.button !== 0 || !session.beginDrag(event.pointerId)) return
     if (session.selected !== uuid) this.selectDevice(head, uuid)
     // Captured, so the drag follows the pointer past the marker's edge and past the plan's.
@@ -654,7 +667,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
   }
 
   private onMarkerPointerMove(head: LayoutHead, uuid: string, event: PointerEvent): void {
-    const session = this.session
+    const session = this.openSession()
     if (session === undefined || !session.drags(event.pointerId)) return
     const at = this.pointerPosition(head, event)
     if (at === undefined) return
@@ -981,6 +994,13 @@ export class LayoutView extends LitElement implements LeaveGuard {
    * A marker in placing mode: a button, so Tab, Enter and Space behave as people expect, with the
    * same 24 px minimum target as a link. The selected one carries a ring the plan cannot cover,
    * since the markers live outside the canvas's shadow root.
+   *
+   * A native `<button>`, not `<wa-button>`, deliberately, as the spec says: the marker is a dot
+   * positioned and sized on the plan's overlay, the same box as the view mode's `<a>` marker, and
+   * a `<wa-button>` draws its own surface inside a shadow root (control height, padding, label)
+   * that would have to be undone through `::part(base)`. Its name is an `aria-label`, which on a
+   * `<wa-button>` host does not reach the inner button (found in PR 7's e2e run), and the drag
+   * captures the pointer on the element the events arrive at.
    */
   private renderPlacingMarker(
     head: LayoutHead,

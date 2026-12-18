@@ -551,31 +551,45 @@ describe('placing devices', () => {
       button.getAttribute('data-device'),
     )
     expect(order).toEqual(['lamp', 'hall', 'kitchen'])
+    // And Tab really walks them so: each marker is in the focus order, one after the other.
+    marker(element, 'lamp')?.focus()
+    for (const next of ['hall', 'kitchen']) {
+      await userEvent.keyboard('{Tab}')
+      expect(document.activeElement).toBe(marker(element, next))
+    }
   })
 
   it('moves the selected device to a point clicked on the plan, at any size', async () => {
-    for (const width of ['300px', '800px']) {
+    // Odd widths too: the plan's box then has fractional edges, while a click lands on whatever
+    // coordinates the event carries. The expectation is derived from those, never assumed.
+    for (const width of ['300px', '333px', '517px', '800px']) {
       const element = await placing()
       element.style.display = 'block'
       element.style.width = width
       await select(element, 'lamp')
       const box = (element.querySelector('.app-plan') as HTMLElement).getBoundingClientRect()
       const canvas = element.querySelector('mm-plan-canvas') as HTMLElement
-      canvas.dispatchEvent(
-        new MouseEvent('click', {
-          bubbles: true,
-          clientX: box.left + box.width * 0.25,
-          clientY: box.top + box.height * 0.75,
-        }),
-      )
+      const click = new MouseEvent('click', {
+        bubbles: true,
+        clientX: box.left + box.width * 0.25,
+        clientY: box.top + box.height * 0.75,
+      })
+      canvas.dispatchEvent(click)
       await element.updateComplete
-      // Within a pixel: a MouseEvent's coordinates are whole pixels.
+      // Where the click really landed, as a percentage of the box: what the marker must show,
+      // to the two decimals of user units a position keeps.
+      const across = ((click.clientX - box.left) / box.width) * 100
+      const down = ((click.clientY - box.top) / box.height) * 100
       const [left, top] = position(marker(element, 'lamp')).map((value) =>
         Number.parseFloat(value ?? ''),
       )
-      expect(left).toBeCloseTo(25, 0)
-      expect(top).toBeCloseTo(75, 0)
-      expect(announced(element)).toBe('Floor lamp, 25% across, 75% down')
+      expect(left).toBeCloseTo(across, 1)
+      expect(top).toBeCloseTo(down, 1)
+      expect(Math.abs(across - 25)).toBeLessThan(1)
+      expect(Math.abs(down - 75)).toBeLessThan(1)
+      expect(announced(element)).toBe(
+        `Floor lamp, ${Math.round(left ?? 0)}% across, ${Math.round(top ?? 0)}% down`,
+      )
     }
   })
 
@@ -758,6 +772,65 @@ describe('placing devices', () => {
     await hidden
     element.release()
     expect(element.holdsInput()).toBe(false)
+  })
+
+  it('takes back the leave question once a save has stored the moves', async () => {
+    const element = await placing()
+    await select(element, 'kitchen')
+    await userEvent.keyboard('{ArrowRight}{Enter}')
+    const answer = element.confirmLeave()
+    await waitUntil(
+      () => element.querySelector('[data-leave-dialog][open]') !== null,
+      'no question',
+    )
+    ;(element.querySelector('[data-save-placing]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-place-devices]') !== null, 'not saved')
+    // Withdrawn as Stay: nothing is unsaved any more, and the shell then reads where it is.
+    expect(await answer).toBe(false)
+    await waitUntil(
+      () => element.querySelector('[data-leave-dialog][open]') === null,
+      'the question still warns about saved moves',
+    )
+  })
+
+  it('takes no move while a save is under way, so none is dropped as saved', async () => {
+    const element = await placing()
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { saveWoven } = repos.layouts
+    repos.layouts.saveWoven = async (...args) => {
+      await gate
+      return saveWoven(...args)
+    }
+    const lamp = await select(element, 'lamp')
+    await userEvent.keyboard('{ArrowRight}')
+    await element.updateComplete
+    ;(element.querySelector('[data-save-placing]') as HTMLElement).click()
+    await waitUntil(() => element.saving, 'never saving')
+    // Every way of moving, during the save: arrows, a click on the plan, a drag, the list.
+    lamp.focus()
+    await userEvent.keyboard('{Shift>}{ArrowDown}{/Shift}')
+    const box = (element.querySelector('.app-plan') as HTMLElement).getBoundingClientRect()
+    ;(element.querySelector('mm-plan-canvas') as HTMLElement).dispatchEvent(
+      new MouseEvent('click', { bubbles: true, clientX: box.left + 5, clientY: box.top + 5 }),
+    )
+    const kitchen = marker(element, 'kitchen') as HTMLButtonElement
+    kitchen.dispatchEvent(pointer(element, 'pointerdown', 1, 0.5, 0.5))
+    kitchen.dispatchEvent(pointer(element, 'pointermove', 1, 0.1, 0.1))
+    kitchen.dispatchEvent(pointer(element, 'pointerup', 1, 0.1, 0.1))
+    ;(element.querySelector('[data-place="hall"]') as HTMLElement).click()
+    await element.updateComplete
+    expect(position(marker(element, 'lamp'))).toEqual(['51%', '50%'])
+    expect(position(marker(element, 'kitchen'))).toEqual(['50%', '50%'])
+    expect(marker(element, 'hall')).toBeNull()
+    release()
+    await waitUntil(() => element.querySelector('[data-place-devices]') !== null, 'not saved')
+    const saved = await repos.layouts.get(LAYOUT)
+    expect(saved?.placements.lamp).toMatchObject({ x: 102, y: 50 })
+    expect(saved?.placements.kitchen).toEqual({ x: 100, y: 50, at: AT })
+    expect(saved?.placements.hall).toBeUndefined()
   })
 
   it('discards every change with Cancel', async () => {
