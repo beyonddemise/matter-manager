@@ -1,18 +1,26 @@
-import { msg, updateWhenLocaleChanges } from '@lit/localize'
+import './layout-import-dialog.js'
+import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyDeclarations, type TemplateResult } from 'lit'
-import type { ProjectRepositories } from '../../data/index.js'
+import type { DrawingFetch, ProjectRepositories, UnreadableLayout } from '../../data/index.js'
 import {
   type LayoutHead,
   type Room,
   type RoomPathProblem,
   renameRoom,
   renameRoomLayouts,
+  roomPathKey,
   roomPathProblem,
   roomsOf,
   type StoredDevice,
+  uuidOf,
 } from '../../domain/index.js'
+import { drawingFetch } from '../composition.js'
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
-import { projectDatabase, projectIsEditable } from '../db/project-database.js'
+import {
+  currentProjectDatabaseName,
+  projectDatabase,
+  projectIsEditable,
+} from '../db/project-database.js'
 import { deviceCountText, draftCountText } from '../i18n/counts.js'
 import { displayOrder } from '../i18n/localization.js'
 import {
@@ -21,6 +29,7 @@ import {
   type WriteRefusal,
   writeRefusalOf,
 } from '../i18n/problems.js'
+import { deleteNeedsConnectionText } from '../layouts/plan-messages.js'
 import { fieldValue } from './device-form.js'
 import { projectLine } from './project-line.js'
 import { roomSpellings } from './room-breadcrumb.js'
@@ -44,6 +53,9 @@ interface Editing {
  * A room whose devices spell it differently (`Kitchen`, `kitchen`) shows every spelling and a
  * Merge button. Merging is a rename to one name, so every spelling ends up the same.
  *
+ * Each room lists its plans (#143) and offers **Add a plan**; the page offers it too, for a floor
+ * plan imported before the floor's first device.
+ *
  * @module
  */
 export class RoomsView extends LitElement {
@@ -54,7 +66,12 @@ export class RoomsView extends LitElement {
 
   static override properties: PropertyDeclarations = {
     repositories: { attribute: false },
+    fetchDrawing: { attribute: false },
     projectName: { attribute: false },
+    unreadable: { state: true },
+    importing: { state: true },
+    deleting: { state: true },
+    deleteOffline: { state: true },
     devices: { state: true },
     layouts: { state: true },
     loaded: { state: true },
@@ -66,6 +83,8 @@ export class RoomsView extends LitElement {
   }
 
   declare repositories?: ProjectRepositories
+  /** Bound by a test; otherwise the open project's `drawingFetch`, which a deletion needs. */
+  declare fetchDrawing?: DrawingFetch
   /** The open project's name, from the shell; see `projectLine`. */
   declare projectName: string
   /** Every device: the rooms are derived from them. */
@@ -75,6 +94,14 @@ export class RoomsView extends LitElement {
    * Unreadable heads are left out: their room cannot be trusted, so they are not renamed either.
    */
   declare layouts: readonly LayoutHead[]
+  /** Heads `readLayoutHead` refused: listed as "This plan cannot be shown", with Delete. */
+  declare unreadable: readonly UnreadableLayout[]
+  /** The room the import dialog was opened on (`''` from the page's button), or closed. */
+  declare importing: string | undefined
+  /** The unreadable plan whose deletion is being confirmed. */
+  declare deleting: UnreadableLayout | undefined
+  /** The confirmed deletion did nothing: its drawing had to be fetched first, and could not be. */
+  declare deleteOffline: boolean
   declare loaded: boolean
   /** A read or a rename did not finish. */
   declare failed: boolean
@@ -97,9 +124,11 @@ export class RoomsView extends LitElement {
     this.projectName = ''
     this.devices = []
     this.layouts = []
+    this.unreadable = []
     this.loaded = false
     this.failed = false
     this.refused = undefined
+    this.deleteOffline = false
     this.busy = false
   }
 
@@ -114,7 +143,10 @@ export class RoomsView extends LitElement {
     this.resolved = undefined
     this.devices = []
     this.layouts = []
+    this.unreadable = []
     this.editing = undefined
+    this.importing = undefined
+    this.deleting = undefined
     void this.load()
   }
 
@@ -148,13 +180,14 @@ export class RoomsView extends LitElement {
   private async load(): Promise<void> {
     const generation = ++this.loadGeneration
     try {
-      const [devices, { heads }] = await Promise.all([
+      const [devices, { heads, unreadable }] = await Promise.all([
         this.repos().devices.list(),
         this.repos().layouts.list(),
       ])
       if (generation !== this.loadGeneration) return
       this.devices = devices
       this.layouts = heads
+      this.unreadable = unreadable
       this.loaded = true
       this.failed = false
       // Cleared by every successful read, like `failed`: `onRename` re-reads *before* it sets
@@ -235,8 +268,35 @@ export class RoomsView extends LitElement {
     }
   }
 
+  /** Deletes a plan that cannot be shown: its drawing, then its head. */
+  private async onDeleteUnreadable(layout: UnreadableLayout): Promise<void> {
+    this.busy = true
+    this.refused = undefined
+    this.deleteOffline = false
+    try {
+      const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
+      const removal = await this.repos().layouts.remove(layout, fetch)
+      // Nothing was written: the dialog stays open with the reason, for another try online.
+      if (removal.kind === 'unavailable') {
+        this.deleteOffline = true
+        return
+      }
+      this.deleting = undefined
+      await this.load()
+    } catch (error) {
+      this.deleting = undefined
+      await this.load()
+      const refusal = writeRefusalOf(error)
+      if (refusal === undefined) this.failed = true
+      else this.refused = refusal
+    } finally {
+      this.busy = false
+    }
+  }
+
   override render(): TemplateResult {
     const rooms = this.rooms()
+    const editable = projectIsEditable()
 
     return html`
       <div class="wa-stack wa-gap-l">
@@ -245,6 +305,7 @@ export class RoomsView extends LitElement {
           ${projectLine(this.projectName)}
         </div>
         <p data-rooms-intro>${msg('A room appears when you add the first device to a new room.')}</p>
+        ${this.renderPlanActions(editable)}
 
         ${
           this.failed
@@ -275,13 +336,131 @@ export class RoomsView extends LitElement {
               </ul>`
         }
 
+        ${this.renderUnreadable(editable)}
         ${this.renderDialog()}
+        ${
+          this.importing === undefined
+            ? nothing
+            : html`<layout-import-dialog
+                .repositories=${this.repos()}
+                .room=${this.importing}
+                .rooms=${this.roomPaths()}
+                @layout-import-closed=${() => {
+                  this.importing = undefined
+                }}
+              ></layout-import-dialog>`
+        }
+        ${this.renderDeleteDialog()}
       </div>
+    `
+  }
+
+  /** Every room path the project spells, for the import dialog's spelling reuse. */
+  private roomPaths(): readonly string[] {
+    return [
+      ...this.devices.flatMap((device) => (device.room === undefined ? [] : [device.room])),
+      ...this.layouts.map((head) => head.room),
+    ]
+  }
+
+  /** "Add a plan" for a room no device is in yet: a floor plan before the floor's first device. */
+  private renderPlanActions(editable: boolean): TemplateResult | typeof nothing {
+    if (!editable) return nothing
+    return html`
+      <div class="wa-cluster wa-gap-s">
+        <wa-button
+          data-add-plan-page
+          appearance="outlined"
+          @click=${() => {
+            this.importing = ''
+          }}
+        >
+          <wa-icon slot="start" name="map"></wa-icon>
+          ${msg('Add a plan')}
+        </wa-button>
+      </div>
+    `
+  }
+
+  /** Heads that cannot be read: no room to file them under, so listed apart, with Delete. */
+  private renderUnreadable(editable: boolean): TemplateResult | typeof nothing {
+    if (this.unreadable.length === 0) return nothing
+    return html`
+      <section class="wa-stack wa-gap-xs">
+        <h2 class="app-layout-heading">${msg('Plans that cannot be shown')}</h2>
+        <ul class="app-plain-list wa-stack wa-gap-2xs">
+          ${this.unreadable.map(
+            (layout) => html`<li class="wa-split wa-gap-s" data-unreadable-plan>
+              <span class="app-empty">${msg('This plan cannot be shown.')}</span>
+              ${
+                editable
+                  ? html`<wa-button
+                      data-delete-unreadable
+                      size="s"
+                      appearance="outlined"
+                      variant="danger"
+                      ?disabled=${this.busy}
+                      @click=${() => {
+                        this.deleting = layout
+                      }}
+                    >
+                      ${msg('Delete')}
+                    </wa-button>`
+                  : nothing
+              }
+            </li>`,
+          )}
+        </ul>
+      </section>
+    `
+  }
+
+  /** Asks before deleting an unreadable plan (DESIGN, Confirm-Before-Destroy). */
+  private renderDeleteDialog(): TemplateResult | typeof nothing {
+    const layout = this.deleting
+    if (layout === undefined) return nothing
+    return html`
+      <wa-dialog
+        open
+        label=${msg('Delete this plan?')}
+        @wa-after-hide=${(event: Event) => {
+          if (event.target !== event.currentTarget) return
+          this.deleting = undefined
+          this.deleteOffline = false
+        }}
+      >
+        <div class="wa-stack wa-gap-m">
+          <p>${msg('The plan and the positions of its devices are deleted on every device. The devices stay.')}</p>
+          ${
+            this.deleteOffline
+              ? html`<wa-callout variant="warning" data-delete-offline>
+                  <wa-icon slot="icon" name="circle-info"></wa-icon>
+                  ${deleteNeedsConnectionText()}
+                </wa-callout>`
+              : nothing
+          }
+        </div>
+        <wa-button slot="footer" data-dialog="close" appearance="outlined">${msg('Cancel')}</wa-button>
+        <wa-button
+          slot="footer"
+          data-confirm-delete-unreadable
+          variant="danger"
+          ?loading=${this.busy}
+          @click=${() => void this.onDeleteUnreadable(layout)}
+        >
+          ${msg('Delete this plan')}
+        </wa-button>
+      </wa-dialog>
     `
   }
 
   private renderRoom(room: Room): TemplateResult {
     const mixed = room.spellings.length > 1
+    // Filed in exactly this room; a sub-room lists its own. In the locale's title order.
+    const compare = displayOrder()
+    const plans = this.layouts
+      .filter((head) => roomPathKey(head.room) === room.key)
+      .sort((a, b) => compare(a.title, b.title))
 
     return html`
       <li class="wa-split wa-gap-s" data-room data-room-key=${room.key}>
@@ -299,6 +478,19 @@ export class RoomsView extends LitElement {
                 : html` · <span data-room-drafts>${draftCountText(room.draftCount)}</span>`
             }
           </small>
+          ${
+            plans.length === 0
+              ? nothing
+              : html`<ul class="app-plain-list wa-cluster wa-gap-s" aria-label=${msg(str`Plans of ${room.spellings[0]}`)}>
+                  ${plans.map(
+                    (head) => html`<li>
+                      <a data-room-plan href=${`#/layouts/${uuidOf(head._id) ?? ''}`}>
+                        <wa-icon name="map"></wa-icon> ${head.title}
+                      </a>
+                    </li>`,
+                  )}
+                </ul>`
+          }
         </div>
 
         ${
@@ -323,6 +515,16 @@ export class RoomsView extends LitElement {
                         </wa-button>`
                       : ''
                   }
+                  <wa-button
+                    data-add-plan
+                    appearance="plain"
+                    ?disabled=${this.busy}
+                    @click=${() => {
+                      this.importing = room.spellings[0]
+                    }}
+                  >
+                    <wa-icon name="map" label=${msg('Add a plan')}></wa-icon>
+                  </wa-button>
                   <wa-button
                     data-rename
                     appearance="plain"

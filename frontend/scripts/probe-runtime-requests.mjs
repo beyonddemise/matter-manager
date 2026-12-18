@@ -55,8 +55,39 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json',
 }
 
+/** The base64url of a JSON value, for a token's segments. */
+const segment = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
+
+/**
+ * The API, answered by this same server so the application gets past "Sign in once while
+ * online" and opens a project, with no backend and no request leaving the origin. The answers
+ * are the e2e suite's (`e2e/tests/fixtures.ts`): a free account signed in through the token
+ * handoff, no server projects, and the API's 404 for everything else. The client reads a
+ * token's expiry and identity, never its signature.
+ */
+function answerApi(path, response) {
+  const account = { sub: 'google|probe', email: 'probe@example.org' }
+  const json = (body, status = 200, type = 'application/json') => {
+    response.writeHead(status, { 'content-type': type })
+    response.end(JSON.stringify(body))
+  }
+  if (path === '/api/auth/methods')
+    return json({ google: true, github: false, email: true, passkeys: false })
+  if (path === '/api/auth/token') {
+    const exp = Math.floor(Date.now() / 1000) + 86_400
+    const token = `${segment({ alg: 'RS256', typ: 'JWT' })}.${segment({ ...account, exp })}.probe`
+    return json({ accessToken: 'probe-access', refreshToken: token, expiresIn: 3600 })
+  }
+  if (path === '/api/profile')
+    return json({ ...account, displayName: 'Probe', locale: 'en', plan: 'free', projectLimit: 1 })
+  if (path === '/api/projects') return json([])
+  if (path.startsWith('/db/')) return json({ error: 'not_found', reason: 'missing' }, 404)
+  return json({ title: 'Not Found', status: 404 }, 404, 'application/problem+json')
+}
+
 const server = createServer((request, response) => {
   let path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname)
+  if (path.startsWith('/api/') || path.startsWith('/db/')) return answerApi(path, response)
   if (path === '/') path = '/index.html'
   const file = join(dist, normalize(path))
   const send = (body, type) => {
@@ -111,6 +142,75 @@ for (const path of ['/', '/add', '/settings']) {
   await page.waitForTimeout(500)
 }
 
+/**
+ * A fixture layout (#143, spec *CSP and probes*): imported through the Rooms page's dialog, as
+ * a person would, then opened again from storage after a reload. The plan names another origin
+ * in every way a drawing can (an image, a stylesheet import, a `url()` fill, a `<use>`), so the
+ * layout view must render it having made **zero** cross-origin requests: the sanitiser removes
+ * them, and the policy would block what it missed.
+ */
+const FIXTURE_PLAN = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 500">
+  <style>
+    @import url(https://probe.invalid/plan.css);
+    .kitchen { fill: #fdf1d6 }
+    .living { fill: #e3f0fb }
+    .wall { fill: none; stroke: #2b2b2b; stroke-width: 8 }
+    .label { font: 22px sans-serif; fill: #444 }
+    .hostile { fill: url(https://probe.invalid/fill.svg#p) }
+  </style>
+  <g transform="translate(20 20)">
+    <rect class="kitchen" width="300" height="460"/>
+    <rect class="living" x="300" width="460" height="460"/>
+    <path id="probe-wall" class="wall" d="M0 0 H760 V460 H0 Z M300 0 V180 M300 260 V460"/>
+    <text class="label" x="30" y="40">Kitchen</text>
+    <text class="label" x="330" y="40">Living room</text>
+    <rect class="hostile" x="700" y="400" width="10" height="10"/>
+    <image href="https://probe.invalid/photo.png" width="10" height="10"/>
+    <use xlink:href="https://probe.invalid/sprite.svg#door"/>
+  </g>
+  <script>fetch('https://probe.invalid/script')</script>
+</svg>`
+
+/** Fails the probe with a reason, closing what it opened. */
+const fail = async (reason) => {
+  await browser.close()
+  server.close()
+  console.error(`The layout step failed: ${reason}`)
+  process.exit(1)
+}
+
+/** Waits for the layout view to show the plan, and that the plan really drew. */
+const planShown = async () => {
+  await page.waitForSelector('[data-plan-state="shown"]', { timeout: 15_000 })
+  const drawn = await page.evaluate(() => {
+    const canvas = document.querySelector('layout-view mm-plan-canvas')
+    const wall = canvas?.shadowRoot?.querySelector('#probe-wall')
+    return wall instanceof SVGGraphicsElement && wall.getBBox().width > 0
+  })
+  if (!drawn) await fail('the layout view did not draw the fixture plan')
+}
+
+try {
+  await page.goto(`${origin}/#/rooms`, { waitUntil: 'networkidle' })
+  await page.locator('[data-add-plan-page]').click()
+  await page.locator('[data-plan-file]').setInputFiles({
+    name: 'probe-plan.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from(FIXTURE_PLAN),
+  })
+  await page.waitForSelector('[data-plan-preview] mm-plan-canvas')
+  await page.locator('[data-import-room] input').fill('Probe Floor')
+  await page.locator('[data-save-plan]').click()
+  await page.waitForURL(/#\/layouts\/[\w-]+$/, { timeout: 15_000 })
+  await planShown()
+  // Again from storage: a reload renders `plan.svg` as stored, sanitised once more.
+  await page.reload({ waitUntil: 'networkidle' })
+  await planShown()
+  await page.waitForTimeout(500)
+} catch (error) {
+  await fail(error instanceof Error ? error.message : String(error))
+}
+
 await browser.close()
 server.close()
 
@@ -134,4 +234,6 @@ if (violations.length > 0) {
   process.exit(1)
 }
 
-console.log('runtime requests: ok (nothing left the origin, and the policy blocked nothing)')
+console.log(
+  'runtime requests: ok (nothing left the origin, and the policy blocked nothing, a fixture layout included)',
+)

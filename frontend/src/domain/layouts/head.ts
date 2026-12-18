@@ -18,7 +18,7 @@ import { roomPathProblem } from '../rooms/path.js'
 import type { LayoutRevision, Placement } from '../sync/merge.js'
 
 /** The longest title a layout may have, in characters (code points), not UTF-16 units. */
-const LAYOUT_TITLE_MAX = 120
+export const LAYOUT_TITLE_MAX = 120
 
 /** `minX`, `minY`, `width`, `height` of the sanitised plan, in SVG user units. */
 export type ViewBox = readonly [number, number, number, number]
@@ -50,7 +50,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isStamp = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
 /** Whether a title is 1 to {@link LAYOUT_TITLE_MAX} characters with something visible in it. */
-const isTitle = (value: unknown): value is string =>
+export const isTitle = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '' && [...value].length <= LAYOUT_TITLE_MAX
 
 /** Four finite numbers with a positive width and height: anything else cannot map a pointer. */

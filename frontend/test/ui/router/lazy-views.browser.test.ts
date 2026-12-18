@@ -56,6 +56,7 @@ const NAVIGATIONS: readonly { path: string; element: string }[] = [
   { path: '#/devices/6ba7b810-9dad-11d1-80b4-00c04fd430c8/edit', element: 'edit-device-view' },
   { path: '#/devices/6ba7b810-9dad-11d1-80b4-00c04fd430c8/finish', element: 'finish-device-view' },
   { path: '#/rooms', element: 'rooms-view' },
+  { path: '#/layouts/3b0c6f0e-6c1d-4c84-9a5e-2f9d8f3e7a10', element: 'layout-view' },
   { path: '#/account', element: 'account-view' },
   { path: '#/settings', element: 'settings-view' },
 ]

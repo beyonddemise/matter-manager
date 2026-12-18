@@ -855,3 +855,75 @@ wa-page[view="mobile"] .app-projects-table .app-cell-actions {
     margin: 15mm;
   }
 }
+
+/* The layout view (#143, spec *Viewing*): a plan with device markers over it, and the same
+   devices listed beside it, below it on a phone (the flank wraps). */
+layout-view {
+  display: block;
+}
+
+.app-layout {
+  --flank-size: calc(var(--wa-space-5xl) * 3);
+}
+
+.app-layout-heading {
+  margin: 0;
+  font-size: var(--wa-font-size-l);
+}
+
+/* A plan is drawn for paper: dark walls and labels over transparent areas. Its ground stays
+   light and opaque in both schemes, or the dark theme's surface would swallow the drawing, and
+   `color-scheme: light` keeps anything the plan leaves to the user agent on the light side too. */
+mm-plan-canvas {
+  color-scheme: light;
+  background-color: var(--wa-color-gray-95);
+  border-radius: var(--wa-border-radius-s);
+}
+
+/* The canvas's box and the marker layer share one box, so a percentage of one is a percentage
+   of the other. */
+.app-plan {
+  position: relative;
+}
+
+.app-plan-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* A marker is centred on its position. At least 24px square (WCAG 2.5.8), a filled brand dot in
+   a halo of the page's surface colour, so it stays visible on any plan (WCAG 1.4.11). */
+.app-plan-marker {
+  position: absolute;
+  inline-size: var(--wa-space-l);
+  block-size: var(--wa-space-l);
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  box-sizing: border-box;
+  translate: -50% -50%;
+  border-radius: 50%;
+  border: var(--wa-border-width-l) solid var(--wa-color-surface-default);
+  background-color: var(--wa-color-brand-fill-loud);
+  pointer-events: auto;
+}
+
+/* A draft is a dashed ring rather than a dot: a shape, not only a colour (WCAG 1.4.1). */
+.app-plan-marker[data-draft] {
+  border-style: dashed;
+  border-color: var(--wa-color-warning-fill-loud);
+  background-color: var(--wa-color-surface-default);
+}
+
+.app-plan-marker:focus-visible {
+  outline: var(--wa-focus-ring);
+  outline-offset: var(--wa-focus-ring-offset);
+}
+
+/* A list of links laid out by a layout utility (#143: a room's plans, the devices beside a plan,
+   the plans a device is on): no bullets, no indent. */
+.app-plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

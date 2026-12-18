@@ -2241,6 +2241,289 @@
   <source>Upgrade to <x id="0" equiv-text="${planName(plan)}"/></source>
   <target>Auf <x id="0" equiv-text="${planName(plan)}"/> upgraden</target>
 </trans-unit>
+<trans-unit id="plan.problem.too-large">
+  <source>The file is <x id="0" equiv-text="${megabytes(problem.bytes)}"/> MB. A plan can be at most 2 MB. Simplify it or export it without embedded images.</source>
+  <target>Die Datei ist <x id="0" equiv-text="${megabytes(problem.bytes)}"/> MB groß. Ein Plan darf höchstens 2 MB groß sein. Vereinfachen Sie ihn oder exportieren Sie ihn ohne eingebettete Bilder.</target>
+</trans-unit>
+<trans-unit id="s3ec36df982b281a6">
+  <source>The file is not UTF-8 text. Save the SVG as UTF-8 and try again.</source>
+  <target>Die Datei ist kein UTF-8-Text. Speichern Sie die SVG-Datei als UTF-8 und versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s634a4dac9ffefac9">
+  <source>The file is not well-formed SVG. Open it in a drawing program and save it again.</source>
+  <target>Die Datei ist kein wohlgeformtes SVG. Öffnen Sie sie in einem Zeichenprogramm und speichern Sie sie erneut.</target>
+</trans-unit>
+<trans-unit id="sf225024f8af85c5c">
+  <source>The file is not an SVG drawing.</source>
+  <target>Die Datei ist keine SVG-Zeichnung.</target>
+</trans-unit>
+<trans-unit id="se7df5ad34c00f5bc">
+  <source>The file declares a DOCTYPE, which a plan does not need. Export it again without one.</source>
+  <target>Die Datei deklariert einen DOCTYPE, den ein Plan nicht braucht. Exportieren Sie sie ohne DOCTYPE erneut.</target>
+</trans-unit>
+<trans-unit id="sef5eccf6a23a7c46">
+  <source>The drawing has more than 100,000 elements. Simplify it and try again.</source>
+  <target>Die Zeichnung hat mehr als 100.000 Elemente. Vereinfachen Sie sie und versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s3e946e336a485039">
+  <source>The drawing nests groups more than 64 levels deep. Flatten it and try again.</source>
+  <target>Die Zeichnung verschachtelt Gruppen mehr als 64 Ebenen tief. Reduzieren Sie die Verschachtelung und versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s7123423d2092b155">
+  <source>The drawing has no usable size. Give it a viewBox, or a width and height in pixels.</source>
+  <target>Die Zeichnung hat keine verwendbare Größe. Geben Sie ihr eine viewBox oder eine Breite und Höhe in Pixeln.</target>
+</trans-unit>
+<trans-unit id="sd02c9a9e5f994e67">
+  <source>The drawing has a shape that repeats itself endlessly, so it cannot be shown.</source>
+  <target>Die Zeichnung enthält eine Form, die sich endlos wiederholt, und kann daher nicht angezeigt werden.</target>
+</trans-unit>
+<trans-unit id="sd57304c81919cc80">
+  <source>The drawing repeats its shapes into more than 100,000 copies. Simplify it and try again.</source>
+  <target>Die Zeichnung vervielfacht ihre Formen auf mehr als 100.000 Kopien. Vereinfachen Sie sie und versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s37b5f79391354950">
+  <source>Nothing is left to draw once unsafe content is removed.</source>
+  <target>Nach dem Entfernen unsicherer Inhalte bleibt nichts zu zeichnen.</target>
+</trans-unit>
+<trans-unit id="sc33661c042699ccf">
+  <source>1 script</source>
+  <target>1 Skript</target>
+</trans-unit>
+<trans-unit id="s104b08242ec207a5">
+  <source><x id="0" equiv-text="${count}"/> scripts</source>
+  <target><x id="0" equiv-text="${count}"/> Skripte</target>
+</trans-unit>
+<trans-unit id="sf894d8c5426c604f">
+  <source>1 embedded document</source>
+  <target>1 eingebettetes Dokument</target>
+</trans-unit>
+<trans-unit id="s8da85d84f7e6a45f">
+  <source><x id="0" equiv-text="${count}"/> embedded documents</source>
+  <target><x id="0" equiv-text="${count}"/> eingebettete Dokumente</target>
+</trans-unit>
+<trans-unit id="see18b6d5f276ef22">
+  <source>1 animation</source>
+  <target>1 Animation</target>
+</trans-unit>
+<trans-unit id="s44fe317e48d09aa8">
+  <source><x id="0" equiv-text="${count}"/> animations</source>
+  <target><x id="0" equiv-text="${count}"/> Animationen</target>
+</trans-unit>
+<trans-unit id="sf409c35fbe70bc44">
+  <source>1 link</source>
+  <target>1 Link</target>
+</trans-unit>
+<trans-unit id="sc899ded6f5f32cec">
+  <source><x id="0" equiv-text="${count}"/> links</source>
+  <target><x id="0" equiv-text="${count}"/> Links</target>
+</trans-unit>
+<trans-unit id="seb1243d405fb9808">
+  <source>1 event handler</source>
+  <target>1 Ereignis-Handler</target>
+</trans-unit>
+<trans-unit id="sbd8e6c41701af9c2">
+  <source><x id="0" equiv-text="${count}"/> event handlers</source>
+  <target><x id="0" equiv-text="${count}"/> Ereignis-Handler</target>
+</trans-unit>
+<trans-unit id="s2fb3ef066004646e">
+  <source>1 unsafe address</source>
+  <target>1 unsichere Adresse</target>
+</trans-unit>
+<trans-unit id="s1f52a010f341d42d">
+  <source><x id="0" equiv-text="${count}"/> unsafe addresses</source>
+  <target><x id="0" equiv-text="${count}"/> unsichere Adressen</target>
+</trans-unit>
+<trans-unit id="s8b36cbfccc36ff46">
+  <source>1 external reference</source>
+  <target>1 externer Verweis</target>
+</trans-unit>
+<trans-unit id="sab41ef5c5a39345a">
+  <source><x id="0" equiv-text="${count}"/> external references</source>
+  <target><x id="0" equiv-text="${count}"/> externe Verweise</target>
+</trans-unit>
+<trans-unit id="sa0b978cdd8c66345">
+  <source>1 style rule</source>
+  <target>1 Stilregel</target>
+</trans-unit>
+<trans-unit id="sba3fe0a5353a1673">
+  <source><x id="0" equiv-text="${count}"/> style rules</source>
+  <target><x id="0" equiv-text="${count}"/> Stilregeln</target>
+</trans-unit>
+<trans-unit id="s1abb14c937ca0723">
+  <source>1 reserved name</source>
+  <target>1 reservierter Name</target>
+</trans-unit>
+<trans-unit id="s6fb8c5afdb8b8ae3">
+  <source><x id="0" equiv-text="${count}"/> reserved names</source>
+  <target><x id="0" equiv-text="${count}"/> reservierte Namen</target>
+</trans-unit>
+<trans-unit id="sa6fbf24a78d2ad5a">
+  <source>1 other element</source>
+  <target>1 weiteres Element</target>
+</trans-unit>
+<trans-unit id="s9a49f06f7ec55af4">
+  <source><x id="0" equiv-text="${count}"/> other elements</source>
+  <target><x id="0" equiv-text="${count}"/> weitere Elemente</target>
+</trans-unit>
+<trans-unit id="s44880722b191ac0e">
+  <source>1 other attribute</source>
+  <target>1 weiteres Attribut</target>
+</trans-unit>
+<trans-unit id="secb87e23dae6e4dc">
+  <source><x id="0" equiv-text="${count}"/> other attributes</source>
+  <target><x id="0" equiv-text="${count}"/> weitere Attribute</target>
+</trans-unit>
+<trans-unit id="s7275075045fbe6ad">
+  <source>The plan was not saved. Check that this device has space, and try again.</source>
+  <target>Der Plan wurde nicht gespeichert. Prüfen Sie, ob auf diesem Gerät genug Speicher frei ist, und versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s8de0ab67abe50492">
+  <source>Add a plan</source>
+  <target>Plan hinzufügen</target>
+</trans-unit>
+<trans-unit id="s26ce66b212d5a265">
+  <source>Choose an SVG drawing, up to 2 MB. Anything that could run or load from elsewhere is removed before it is saved.</source>
+  <target>Wählen Sie eine SVG-Zeichnung mit höchstens 2 MB. Alles, was ausgeführt oder von anderswo geladen werden könnte, wird vor dem Speichern entfernt.</target>
+</trans-unit>
+<trans-unit id="s380c34975d5b9e4f">
+  <source>Choose a file</source>
+  <target>Datei auswählen</target>
+</trans-unit>
+<trans-unit id="s99f110d27e30b289">
+  <source>Title</source>
+  <target>Titel</target>
+</trans-unit>
+<trans-unit id="sef7201a798716d7d">
+  <source>A plan needs a title of up to 120 characters.</source>
+  <target>Ein Plan braucht einen Titel mit höchstens 120 Zeichen.</target>
+</trans-unit>
+<trans-unit id="sdad1d35dc87bac75">
+  <source>The plan covers this room and the rooms inside it.</source>
+  <target>Der Plan umfasst diesen Raum und die Räume darin.</target>
+</trans-unit>
+<trans-unit id="safdff851b0f9e2cf">
+  <source>Add plan</source>
+  <target>Plan hinzufügen</target>
+</trans-unit>
+<trans-unit id="se04595905b6ed5c6">
+  <source>Preview of the plan</source>
+  <target>Vorschau des Plans</target>
+</trans-unit>
+<trans-unit id="s6f14831398247263">
+  <source>This plan could not be read</source>
+  <target>Dieser Plan konnte nicht gelesen werden</target>
+</trans-unit>
+<trans-unit id="s5462f1795ed6e7d5">
+  <source>There is no plan here</source>
+  <target>Hier ist kein Plan</target>
+</trans-unit>
+<trans-unit id="s7343314757698955">
+  <source>Nothing has been lost. Reload the page and try again.</source>
+  <target>Es ist nichts verloren gegangen. Laden Sie die Seite neu und versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s3e407f9d58dabbb6">
+  <source>It may have been deleted. The Rooms page lists the plans of this project.</source>
+  <target>Er wurde möglicherweise gelöscht. Die Seite „Räume“ listet die Pläne dieses Projekts.</target>
+</trans-unit>
+<trans-unit id="s5b11815bf8db7d37">
+  <source>Back to rooms</source>
+  <target>Zurück zu den Räumen</target>
+</trans-unit>
+<trans-unit id="sced051374f6dfbc3">
+  <source>Downloading the plan (<x id="0" equiv-text="${size}"/> KB)…</source>
+  <target>Der Plan wird heruntergeladen (<x id="0" equiv-text="${size}"/> KB)…</target>
+</trans-unit>
+<trans-unit id="sbf30c7b98d267e9c">
+  <source>The plan downloads the next time this device is online.</source>
+  <target>Der Plan wird heruntergeladen, sobald dieses Gerät wieder online ist.</target>
+</trans-unit>
+<trans-unit id="s1e13d75ce56d28a6">
+  <source>The drawing of this plan was deleted on another device.</source>
+  <target>Die Zeichnung dieses Plans wurde auf einem anderen Gerät gelöscht.</target>
+</trans-unit>
+<trans-unit id="s468873086b5d601f">
+  <source>On this plan</source>
+  <target>Auf diesem Plan</target>
+</trans-unit>
+<trans-unit id="s1d2c141fc70a55ba">
+  <source>No device is on this plan yet.</source>
+  <target>Auf diesem Plan ist noch kein Gerät.</target>
+</trans-unit>
+<trans-unit id="s671433e46318e337">
+  <source>Not on the plan</source>
+  <target>Nicht auf dem Plan</target>
+</trans-unit>
+<trans-unit id="s6296496c7bd32fcd">
+  <source>The plan was not deleted. Try again.</source>
+  <target>Der Plan wurde nicht gelöscht. Versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s31ae2eea962e429d">
+  <source>Plans that cannot be shown</source>
+  <target>Pläne, die nicht angezeigt werden können</target>
+</trans-unit>
+<trans-unit id="s8c1a0aceb770d7f5">
+  <source>This plan cannot be shown.</source>
+  <target>Dieser Plan kann nicht angezeigt werden.</target>
+</trans-unit>
+<trans-unit id="s738108404d3dbdd2">
+  <source>Delete this plan?</source>
+  <target>Diesen Plan löschen?</target>
+</trans-unit>
+<trans-unit id="s38cdac4a212ab94b">
+  <source>The plan and the positions of its devices are deleted on every device. The devices stay.</source>
+  <target>Der Plan und die Positionen seiner Geräte werden auf allen Geräten gelöscht. Die Geräte bleiben erhalten.</target>
+</trans-unit>
+<trans-unit id="s3bbcf44f01f16dd9">
+  <source>Delete this plan</source>
+  <target>Diesen Plan löschen</target>
+</trans-unit>
+<trans-unit id="sc5972fd203c72bfe">
+  <source>Plans of <x id="0" equiv-text="${room.spellings[0]}"/></source>
+  <target>Pläne von <x id="0" equiv-text="${room.spellings[0]}"/></target>
+</trans-unit>
+<trans-unit id="s2e5c0c3d5197073c">
+  <source><x id="0" equiv-text="${name}"/>, draft</source>
+  <note from="lit-localize">A draft device on a plan.</note>
+  <target><x id="0" equiv-text="${name}"/>, Entwurf</target>
+</trans-unit>
+<trans-unit id="s861d19da046863e1">
+  <source>Removed: <x id="0" equiv-text="${list}"/>.</source>
+  <note from="lit-localize">A list of what was removed from an imported plan.</note>
+  <target>Entfernt: <x id="0" equiv-text="${list}"/>.</target>
+</trans-unit>
+<trans-unit id="s01e3651831f90b6c">
+  <source><x id="0" equiv-text="${splitRoomPath(this.room).at(-1) ?? this.room}"/> plan</source>
+  <note from="lit-localize">The default title of a plan for a room: "Kitchen plan".</note>
+  <target>Plan <x id="0" equiv-text="${splitRoomPath(this.room).at(-1) ?? this.room}"/></target>
+</trans-unit>
+<trans-unit id="s24aec0e702f30e2e">
+  <source>The plan was not deleted: deleting it needs a connection. Try again when you are online.</source>
+  <target>Der Plan wurde nicht gelöscht: Zum Löschen ist eine Verbindung nötig. Versuchen Sie es erneut, wenn Sie online sind.</target>
+</trans-unit>
+<trans-unit id="s79f11c89faa8596a">
+  <source>The drawing of this plan is incomplete and cannot be shown.</source>
+  <target>Die Zeichnung dieses Plans ist unvollständig und kann nicht angezeigt werden.</target>
+</trans-unit>
+<trans-unit id="plan.problem.too-large-after-cleaning">
+  <source>The plan is <x id="0" equiv-text="${megabytes(problem.bytes)}"/> MB, larger than 2 MB once cleaned for safe display. Simplify it, or save it with styles as attributes, and try again.</source>
+  <target>Der Plan ist <x id="0" equiv-text="${megabytes(problem.bytes)}"/> MB groß und damit nach der Bereinigung für die sichere Anzeige größer als 2 MB. Vereinfachen Sie ihn oder speichern Sie Stile als Attribute, und versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s2d7a8851951d3a4f">
+  <source>The plan changes each time it is cleaned, so it cannot be stored. Save it again in a drawing program and try again.</source>
+  <target>Der Plan ändert sich bei jeder Bereinigung und kann daher nicht gespeichert werden. Speichern Sie ihn in einem Zeichenprogramm erneut und versuchen Sie es noch einmal.</target>
+</trans-unit>
+<trans-unit id="s883666d4bbf87f1d">
+  <source>The plan viewer could not be loaded. Connect to the internet and choose the file again.</source>
+  <target>Die Planansicht konnte nicht geladen werden. Verbinden Sie sich mit dem Internet und wählen Sie die Datei erneut.</target>
+</trans-unit>
+<trans-unit id="s58c6653bfe70abff">
+  <source>The file could not be read. Choose it again.</source>
+  <target>Die Datei konnte nicht gelesen werden. Wählen Sie sie erneut.</target>
+</trans-unit>
+<trans-unit id="s6ece7b3b72f530e3">
+  <source>The plan viewer could not be loaded. It loads the next time this device is online.</source>
+  <target>Die Planansicht konnte nicht geladen werden. Sie wird geladen, sobald dieses Gerät wieder online ist.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

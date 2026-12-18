@@ -84,6 +84,13 @@ const ALLOWED_IN_JS = new Map([
       'kit code is configured, so this branch was unreachable even before #106.',
   ],
   [
+    'http://plan.invalid',
+    'The base URL the plan sanitiser (src/ui/layouts/sanitise.ts) hands `new URL()` so the URL ' +
+      "parser, not a pattern of ours, decodes a `<use>` reference's fragment. Only `.hash` is " +
+      'read; the URL is never fetched, and `.invalid` is reserved (RFC 2606) so it could not ' +
+      'resolve if it were. It reaches the build with the layout view (#143 PR 6).',
+  ],
+  [
     'https://fontawesome.com',
     "Font Awesome's attribution comment, carried inside the bundled icon markup because CC " +
       'BY 4.0 asks for it. A comment in an SVG, not a request.',

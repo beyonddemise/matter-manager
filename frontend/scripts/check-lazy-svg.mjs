@@ -183,4 +183,43 @@ if (carrying.length === 0) {
   process.exit(1)
 }
 
-console.log(`lazy sanitiser: ok (in ${carrying.join(', ')}, reached only by dynamic import)`)
+// Not in the entry is not enough: `main.ts` warms every view chunk right after first paint, so a
+// view that imported the sanitiser statically would still hand DOMPurify to every visitor. The
+// sanitiser must be a chunk of its own, and no chunk at all may import it statically.
+const stray = carrying.filter((name) => !/^assets\/sanitise-[\w-]+\.js$/.test(name))
+const importers = [...chunks]
+  .filter(([name, code]) => staticImports(code, name).some((target) => carrying.includes(target)))
+  .map(([name]) => name)
+if (stray.length > 0 || importers.length > 0) {
+  console.error('The plan sanitiser is not in a lazy chunk of its own:\n')
+  for (const name of stray) console.error(`  ${name} carries DOMPurify`)
+  for (const name of importers) console.error(`  ${name} imports it statically`)
+  console.error('\nReach src/ui/layouts/sanitise.ts only with import(), from every module.')
+  process.exit(1)
+}
+
+// Lazy must not mean absent offline (#143): `sw.js` precaches exactly the /assets/ URLs the shell
+// names, so the shell names the sanitiser with a `prefetch` link (vite.config.ts). Never with
+// `modulepreload` or a script, which would fetch and compile it on every visit to every page.
+const linksTo = (name) =>
+  [...html.matchAll(/<link\b[^>]*>/g)]
+    .map((match) => match[0])
+    .filter((tag) => tag.includes(`href="/${name}"`))
+const preloaded = carrying.filter((name) =>
+  linksTo(name).some((tag) => /rel="modulepreload"/.test(tag)),
+)
+const unnamed = carrying.filter((name) => !linksTo(name).some((tag) => /rel="prefetch"/.test(tag)))
+if (preloaded.length > 0 || unnamed.length > 0) {
+  for (const name of preloaded) {
+    console.error(`${name} is named by a modulepreload: every visit would run it.`)
+  }
+  for (const name of unnamed) {
+    console.error(`${name} is not precached: index.html names it with no prefetch link, so an`)
+    console.error('installed application offline could not render the plans it holds.')
+  }
+  process.exit(1)
+}
+
+console.log(
+  `lazy sanitiser: ok (in ${carrying.join(', ')}, its own chunk, reached only by dynamic import, precached by the worker)`,
+)

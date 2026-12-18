@@ -55,39 +55,11 @@ export const PLAN_MAX_DEPTH = 64
 export const PLAN_MAX_INSTANCES = 100_000
 
 /**
- * The stylesheet every element that renders a plan must adopt in the shadow root it puts the
- * plan in (`shadowRoot.adoptedStyleSheets`). PR 6's `<mm-plan-canvas>` is that element.
- *
- * **Why the holder as well as the sanitiser.** A shadow root scopes selectors, not layout, and
- * the ways for a drawing to leave its box (`position`, `transform`, `overflow`, sizes) are
- * many, so the box is enforced where the box is: the host contains and clips everything inside
- * it, and the plan's root cannot be moved, transformed or allowed to overflow. The sanitiser
- * removes those properties too, and `probe:svg` proves each layer without the other.
- *
- * **Why a cascade layer.** An `!important` declaration in a layer beats every unlayered
- * `!important` declaration, whatever its specificity. A plan's own `<style>` cannot declare a
- * layer (the sanitiser drops every at-rule), so nothing in a plan can outrank these.
+ * The holder's stylesheet, re-exported where the spec names it. It lives in `plan-holder.ts`
+ * so that `<mm-plan-canvas>` can adopt it without a static import of this module, which would
+ * pull DOMPurify into the layout view's chunk (`check:lazy-svg`).
  */
-export const PLAN_HOLDER_CSS = `@layer plan-holder {
-  :host {
-    display: block;
-    contain: strict;
-    overflow: clip;
-    isolation: isolate;
-  }
-  :host > svg {
-    position: static !important;
-    transform: none !important;
-    overflow: hidden !important;
-    display: block !important;
-    width: 100% !important;
-    height: 100% !important;
-    margin: 0 !important;
-    filter: none !important;
-    clip-path: none !important;
-    mask: none !important;
-  }
-}`
+export { PLAN_HOLDER_CSS } from './plan-holder.js'
 
 /** Why a plan was refused. Each kind is one row of the spec's import-check table. */
 export type PlanProblem =

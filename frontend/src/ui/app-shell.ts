@@ -167,6 +167,8 @@ export const VIEWS: Readonly<
   'finish-device': (params) =>
     html`${keyed(params.id, html`<finish-device-view draft-id=${params.id ?? ''}></finish-device-view>`)}`,
   rooms: (_params, host) => html`<rooms-view .projectName=${host.projectName()}></rooms-view>`,
+  layout: (params, host) =>
+    html`<layout-view uuid=${params.id ?? ''} .projectName=${host.projectName()}></layout-view>`,
   account: (_params, host) => host.renderAccount(),
   settings: () => html`<settings-view></settings-view>`,
 }
