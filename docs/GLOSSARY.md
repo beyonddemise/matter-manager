@@ -64,6 +64,21 @@ today; `org` is the seam that lets organisations arrive without a migration.
 **Entitlement seam** — The single `can(principal, action, project)` service every gated
 action calls. Returns `true` for everything today; becomes the subscription check later.
 
+**Account state** — Which of four states an account is in: `free`, `renewing`, `changing` or
+`complimentary`. The backend computes it and sends it as `account` on `GET /profile`; clients
+never infer it from the plan or the subscription (ADR 0026). A free extension and a payment
+problem are not states of their own.
+
+**Complimentary plan** — A paid plan (Home or Pro) an operator grants free of charge. Stripe
+events never change it, and the account has no payment actions; only an operator changes or ends
+it. An end is scheduled on a day and announced like any downgrade (ADR 0025). Granting it to a
+paying subscriber cancels the subscription and refunds the unused part.
+
+**Free extension** — An operator lets a paying Stripe subscription run free of charge until a
+chosen day. Nothing is charged before that day; then the subscription renews, or a scheduled
+cancellation or downgrade takes effect. Not a state: the account stays `renewing` or `changing`
+and shows `freeUntil`.
+
 ## CouchDB
 
 **`_security`** — The per-database document listing `admins` and `members`. Matter Manager

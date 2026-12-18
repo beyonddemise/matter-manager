@@ -63,7 +63,24 @@ read this database, so profiles are served by `GET /profile` and cached client-s
     "label": "Laptop",              // optional; the browser sends none today
     "createdAt": "2026-10-28T08:00:00Z",
     "lastUsedAt": "2026-10-28T09:00:00Z"   // absent until a re-registration or escrow use
-  }]
+  }],
+  "complimentary": {                // #116, #117; absent means not complimentary
+    "plan": "pro",                  // "home" | "pro"; while set, the record's plan is this one
+    "grantedBy": "operator@example.com", // or "migration" for a converted record
+    "grantedAt": "2026-12-18T08:00:00Z",
+    "note": "Partner installer",    // "migrated" for a converted record
+    "endsAt": "2027-04-30T00:00:00Z", // a scheduled end or lowering; absent while none is
+    "endsTo": "free",               // "free" | "home"; present exactly when endsAt is
+    "announcedAt": 1797000000,      // epoch seconds the end was mailed (#99); internal
+    "remindedAt": 1797600000        // epoch seconds of the reminder in the week before; internal
+  },
+  "extension": {                    // free extension (#120); absent means none is running
+    "until": "2027-04-30",          // the UTC day Stripe charges again
+    "paidThrough": "2026-12-31T00:00:00Z", // the paid period's end at the first extension
+    "grantedBy": "operator@example.com",   // who last applied it
+    "grantedAt": "2026-12-18T08:00:00Z",
+    "note": "Goodwill after an outage"
+  }
 }
 ```
 
@@ -85,6 +102,73 @@ record. Removing a member is to delete the `key:<kid>` documents of the kids lis
 (matter-manager-backend#40, not yet shipped). That is best effort: a kid already evicted from
 the list can no longer be matched to its wraps, which then stay behind. They open only for a
 device that already held the key.
+
+**`complimentary`** is a paid plan an operator granted free of charge (#116). While it is set,
+`plan` equals `complimentary.plan`: `BillingService.sync` still records `billing` but never
+changes `plan`, and `PUT /customer {plan}`, an operator's `PATCH /profile {plan}` and
+`POST /billing/checkout` answer 409 `complimentary`. It changes only through the operator's
+complimentary routes (#117): `PUT /customer` with `complimentary`, `PUT /customer/complimentary`
+and `DELETE /customer/complimentary`, which sets `endsAt` and `endsTo`. An hourly job applies a
+due end: `endsTo: free` removes the grant, `endsTo: home` keeps it on Home. A grant reads as
+absent unless its `plan` is readable; other fields of the wrong type read as absent.
+`announcedAt` and `remindedAt` mark the mails about a scheduled end, and go with it.
+
+**`extension`** is the operator's record of a free extension (#120). Stripe holds the extension
+itself, as a trial ending at 00:00Z on `until`. A re-applied `until` must be later than
+`paidThrough`. A sync removes the field once `until` has passed, and a complimentary grant
+removes it too.
+
+**`billing`** is the Stripe linkage, written only by the billing service from Stripe's answers.
+Since #118 it also caches `nextPayment {amount, currency, at}` from Stripe's invoice preview at
+the last sync, so `GET /profile` never calls Stripe. It is absent when the account will not pay
+again (free, cancelling, complimentary).
+
+A record merge moves `plan`, `billing`, `complimentary` and `extension` together, from one side.
+
+### `account` on `GET /profile` — derived, never stored
+
+The account state (#118, [ADR 0026](adr/0026-account-states-and-complimentary-plans.md)) is
+computed from the record's `plan`, `complimentary`, `billing` and `extension` on every read. It
+is not a field of the record. Clients read it and never infer it.
+
+```jsonc
+"account": {
+  "state": "changing",              // "free" | "renewing" | "changing" | "complimentary"
+  "plan": "pro",                    // the plan in effect now; equal to the profile's plan
+  "nextPayment": { "amount": 900, "currency": "eur", "at": "2027-01-14T00:00:00Z" },
+                                    // renewing, and changing to a paid plan; minor units, incl. tax
+  "change": { "plan": "home", "at": "2027-01-14T00:00:00Z", "kind": "downgrade" },
+                                    // changing only; kind: "cancel" | "downgrade" | "comp-end"
+  "periodEnd": "2027-01-14T00:00:00Z", // renewing and changing accounts Stripe bills
+  "freeUntil": "2027-04-30",        // while a free extension runs; nextPayment.at falls on it
+  "complimentary": { "endsAt": "2027-04-30", "endsTo": "free" }
+                                    // only with change.kind "comp-end"
+}
+```
+
+Only `state` and `plan` are always present; every other field is absent when it does not apply.
+Moments Stripe sets are date-times. Days an operator picks (`freeUntil`,
+`complimentary.endsAt`) are dates, meaning that UTC day. `GET /customer` lists the grant
+(`complimentary`), not `account`.
+
+### `migration:complimentary` — the one-shot migration's marker
+
+Also in `matter_manager`. When #116 was deployed, every paid plan set by hand that no Stripe
+subscription can charge became complimentary (`grantedBy: "migration"`, `note: "migrated"`, no
+mail). A subscription can charge in any status but `canceled` and `incomplete_expired`.
+
+```jsonc
+{
+  "_id": "migration:complimentary",
+  "type": "migration",
+  "state": "done",                  // "pending" while some addresses are undecided
+  "remaining": [{ "email": "someone@example.com", "plan": "home" }],
+                                    // only while pending: the records still to decide
+  "completedAt": "2026-12-18T08:00:00Z" // only once done
+}
+```
+
+Once it is `done`, no later start looks at any record again.
 
 ### `escrow:keys` — the escrow key pair
 
