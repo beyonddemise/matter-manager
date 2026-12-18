@@ -5,7 +5,7 @@ import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import PouchDB from 'pouchdb-browser'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type DrawingFetch,
   type ProjectRepositories,
@@ -19,6 +19,7 @@ import {
   type Unsaved,
 } from '../../../src/domain/index.js'
 import { useProjectDatabase } from '../../../src/ui/db/project-database.js'
+import { PlanCanvas } from '../../../src/ui/layouts/plan-canvas.js'
 import type { LayoutView } from '../../../src/ui/views/layout.js'
 import '@awesome.me/webawesome-pro/dist/styles/webawesome.css'
 import '@awesome.me/webawesome-pro/dist/styles/themes/glossy.css'
@@ -228,6 +229,27 @@ describe('a layout with its drawing here', () => {
     await settled(element, 'shown')
     expect(asked).toBe(0)
   })
+})
+
+it('says the plan viewer could not load, offline, and shows the plan once back online', async () => {
+  // The sanitiser's chunk could not be fetched: an empty canvas with no word would be the worst
+  // answer, since the plan is on this device.
+  await importInto(repos)
+  const showPlan = vi
+    .spyOn(PlanCanvas.prototype, 'showPlan')
+    .mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module'))
+  try {
+    const element = await view()
+    await settled(element, 'viewer-unavailable')
+    expect(text(element.querySelector('[data-plan-status]'))).toBe(
+      'The plan viewer could not be loaded. It loads the next time this device is online.',
+    )
+    window.dispatchEvent(new Event('online'))
+    await settled(element, 'shown')
+    expect(showPlan).toHaveBeenCalledTimes(2)
+  } finally {
+    showPlan.mockRestore()
+  }
 })
 
 it('sanitises a stored plan again when it renders it', async () => {

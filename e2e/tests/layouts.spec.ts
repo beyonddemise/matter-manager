@@ -49,3 +49,26 @@ test('a plan imported here is drawn again offline', async ({ page, context }) =>
   await page.goto('/#/rooms')
   await expect(page.locator('[data-room-plan]')).toHaveText('Ground floor plan')
 })
+
+test('a plan can be imported and drawn offline on a first visit, from the precache', async ({
+  page,
+  context,
+}) => {
+  // The sanitiser is reached with import() only. Nothing here loads it while online: the worker
+  // must have precached its chunk from the shell's prefetch link, or no plan renders offline.
+  await openSignedIn(page, '/#/rooms')
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+  await goOffline(context)
+  await page.reload()
+
+  await page.locator('[data-add-plan-page]').click()
+  await page.locator('[data-plan-file]').setInputFiles({
+    name: 'cellar.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from(PLAN),
+  })
+  await expect(page.locator('[data-plan-preview] mm-plan-canvas')).toBeVisible()
+  await page.locator('[data-import-room] input').fill('Cellar')
+  await page.locator('[data-save-plan]').click()
+  await expect(page.locator('[data-plan-state="shown"]')).toBeVisible()
+})

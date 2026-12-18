@@ -31,10 +31,30 @@ export interface PreparedPlan {
   readonly digest: string
 }
 
+/**
+ * Why a chosen file cannot be imported: a check the sanitiser failed it on, or one of the
+ * import's own.
+ *
+ * - `too-large-after-cleaning`: the sanitised plan, serialised, is over `PLAN_MAX_BYTES`.
+ *   Sanitising writes styles back from the CSSOM (`fill:#000` becomes `fill: rgb(0, 0, 0);`), so
+ *   a file under the limit can come out over it, and a stored plan over the limit is refused by
+ *   every later render.
+ * - `unstable`: the stored bytes would not pass the sanitiser again. Not seen in practice; the
+ *   import refuses it rather than storing a plan nothing can show.
+ * - `viewer-unavailable`: the sanitiser's chunk could not be loaded (offline, not yet cached).
+ * - `unreadable`: the file could not be read, for instance because it moved meanwhile.
+ */
+export type ImportProblem =
+  | PlanProblem
+  | { readonly kind: 'too-large-after-cleaning'; readonly bytes: number }
+  | { readonly kind: 'unstable' }
+  | { readonly kind: 'viewer-unavailable' }
+  | { readonly kind: 'unreadable' }
+
 /** What choosing a file came to: a plan, or the check it failed. */
 export type PlanChoice =
   | { readonly ok: true; readonly plan: PreparedPlan }
-  | { readonly ok: false; readonly problem: PlanProblem }
+  | { readonly ok: false; readonly problem: ImportProblem }
 
 /** `sha256-` and the base64 of the SHA-256 of `bytes`, the form a head's `plan.digest` takes. */
 async function digestOf(bytes: Uint8Array): Promise<string> {
@@ -48,17 +68,37 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
  * Check 1 reads `size`, not the bytes: a 50 MB file is refused without being read into memory.
  * The sanitiser checks the size of the bytes again, so a `Blob` that misreports its size gains
  * nothing.
+ *
+ * What is stored is what every render sanitises again, so it is sanitised again here first: a
+ * plan is imported only if the bytes it is stored as pass, which covers both growth past the size
+ * limit and a round trip that does not hold.
  */
 export async function preparePlan(file: Blob): Promise<PlanChoice> {
-  const { PLAN_MAX_BYTES, sanitisePlan } = await import('./sanitise.js')
+  let sanitiser: typeof import('./sanitise.js')
+  try {
+    sanitiser = await import('./sanitise.js')
+  } catch {
+    return { ok: false, problem: { kind: 'viewer-unavailable' } }
+  }
+  const { PLAN_MAX_BYTES, sanitisePlan } = sanitiser
   if (file.size > PLAN_MAX_BYTES) {
     return { ok: false, problem: { kind: 'too-large', bytes: file.size } }
   }
-  const result = sanitisePlan(new Uint8Array(await file.arrayBuffer()))
+  let chosen: Uint8Array
+  try {
+    chosen = new Uint8Array(await file.arrayBuffer())
+  } catch {
+    return { ok: false, problem: { kind: 'unreadable' } }
+  }
+  const result = sanitisePlan(chosen)
   if (!result.ok) return result
   // XMLSerializer, never `outerHTML`: HTML serialisation of foreign content is where mutation
   // XSS comes from (spec, *Serialising a plan*).
   const bytes = new TextEncoder().encode(new XMLSerializer().serializeToString(result.svg))
+  if (bytes.length > PLAN_MAX_BYTES) {
+    return { ok: false, problem: { kind: 'too-large-after-cleaning', bytes: bytes.length } }
+  }
+  if (!sanitisePlan(bytes).ok) return { ok: false, problem: { kind: 'unstable' } }
   return {
     ok: true,
     plan: {

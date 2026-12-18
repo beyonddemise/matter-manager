@@ -38,6 +38,8 @@ import { roomBreadcrumb } from './room-breadcrumb.js'
  * - `rendering`: here; being sanitised into the canvas.
  * - `shown`: on screen.
  * - `unshowable`: here, but the sanitiser refused it.
+ * - `viewer-unavailable`: here, but the sanitiser's chunk could not be loaded (offline before the
+ *   service worker cached it). Tried again when the browser is back online.
  */
 type PlanState =
   | 'checking'
@@ -48,6 +50,7 @@ type PlanState =
   | 'rendering'
   | 'shown'
   | 'unshowable'
+  | 'viewer-unavailable'
 
 /**
  * One layout, `#/layouts/:id` (#143, spec *Viewing*): the plan with a marker per placed device,
@@ -151,7 +154,9 @@ export class LayoutView extends LitElement {
 
   /** A fetch that failed offline is tried again as soon as the browser says it is back. */
   private onOnline = (): void => {
-    if (this.plan === 'offline') void this.openPicture(this.generation)
+    if (this.plan === 'offline' || this.plan === 'viewer-unavailable') {
+      void this.openPicture(this.generation)
+    }
   }
 
   override connectedCallback(): void {
@@ -180,9 +185,16 @@ export class LayoutView extends LitElement {
     if (this.plan !== 'rendering' || bytes === undefined || canvas === null) return
     this.planBytes = undefined
     const generation = this.generation
-    void canvas.showPlan(bytes).then((result) => {
-      if (generation === this.generation) this.plan = result.ok ? 'shown' : 'unshowable'
-    })
+    canvas.showPlan(bytes).then(
+      (result) => {
+        if (generation === this.generation) this.plan = result.ok ? 'shown' : 'unshowable'
+      },
+      () => {
+        // Only the sanitiser's `import()` can reject here; the plan is on this device, so this
+        // is a connection to wait for, not a plan to delete.
+        if (generation === this.generation) this.plan = 'viewer-unavailable'
+      },
+    )
   }
 
   private restart(): void {
@@ -377,6 +389,10 @@ export class LayoutView extends LitElement {
         return msg('The drawing of this plan is incomplete and cannot be shown.')
       case 'unshowable':
         return msg('This plan cannot be shown.')
+      case 'viewer-unavailable':
+        return msg(
+          'The plan viewer could not be loaded. It loads the next time this device is online.',
+        )
       default:
         return ''
     }

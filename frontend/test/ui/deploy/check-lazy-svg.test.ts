@@ -36,8 +36,14 @@ const INDEX = '<!doctype html><script type="module" src="/assets/index-aaa.js"><
 /** Stands in for DOMPurify: one of the configuration keys only the library itself reads. */
 const SANITISER = 'const c={};if(c.SAFE_FOR_TEMPLATES){}'
 
+/**
+ * The shell as the build writes it once the sanitiser is wired in: the sanitiser's chunk named by
+ * a `prefetch` link, which `sw.js` precaches like every other `/assets/` URL the shell names.
+ */
+const PRECACHED_INDEX = `${INDEX}<link rel="prefetch" as="script" crossorigin href="/assets/sanitise-bbb.js">`
+
 const LAZY = {
-  'index.html': INDEX,
+  'index.html': PRECACHED_INDEX,
   'assets/index-aaa.js': 'const load=()=>import("./sanitise-bbb.js");export{load}',
   'assets/sanitise-bbb.js': SANITISER,
 }
@@ -136,6 +142,26 @@ describe('once the sanitiser is wired in', () => {
     )
     expect(code).toBe(1)
     expect(output).toContain('layout-ddd.js imports it statically')
+  })
+
+  it('refuses a shell that does not name the sanitiser, so the worker would not precache it', () => {
+    // Offline, an installed application must still render the plans it holds (#143): the
+    // worker precaches exactly the /assets/ URLs the shell names.
+    const { code, output } = scan({ ...LAZY, 'index.html': INDEX }, WIRED)
+    expect(code).toBe(1)
+    expect(output).toContain('not precached')
+  })
+
+  it('refuses a shell that preloads the sanitiser as a module, which every visit would run', () => {
+    const { code, output } = scan(
+      {
+        ...LAZY,
+        'index.html': `${INDEX}<link rel="modulepreload" crossorigin href="/assets/sanitise-bbb.js">`,
+      },
+      WIRED,
+    )
+    expect(code).toBe(1)
+    expect(output).toContain('modulepreload')
   })
 
   it('refuses a build with no sanitiser anywhere, rather than calling it lazy', () => {

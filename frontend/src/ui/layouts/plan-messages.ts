@@ -14,14 +14,15 @@
 
 import { msg, str } from '@lit/localize'
 import { getLocale } from '../i18n/localization.js'
-import type { PlanProblem, RemovedCounts } from './sanitise.js'
+import type { ImportProblem } from './import.js'
+import type { RemovedCounts } from './sanitise.js'
 
 /** A size in megabytes with one decimal, in the interface's locale. */
 const megabytes = (bytes: number): string =>
   new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 1 }).format(bytes / 1_048_576)
 
 /** Why a plan cannot be imported or shown, and what to do about it. */
-export function planProblemText(problem: PlanProblem): string {
+export function planProblemText(problem: ImportProblem): string {
   switch (problem.kind) {
     case 'too-large':
       return msg(
@@ -54,6 +55,21 @@ export function planProblemText(problem: PlanProblem): string {
       )
     case 'nothing-drawable':
       return msg('Nothing is left to draw once unsafe content is removed.')
+    case 'too-large-after-cleaning':
+      return msg(
+        str`The plan is ${megabytes(problem.bytes)} MB, larger than 2 MB once cleaned for safe display. Simplify it, or save it with styles as attributes, and try again.`,
+        { id: 'plan.problem.too-large-after-cleaning' },
+      )
+    case 'unstable':
+      return msg(
+        'The plan changes each time it is cleaned, so it cannot be stored. Save it again in a drawing program and try again.',
+      )
+    case 'viewer-unavailable':
+      return msg(
+        'The plan viewer could not be loaded. Connect to the internet and choose the file again.',
+      )
+    case 'unreadable':
+      return msg('The file could not be read. Choose it again.')
   }
 }
 

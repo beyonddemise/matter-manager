@@ -95,9 +95,8 @@ export class LayoutImportDialog extends LitElement {
       const choice = await preparePlan(file)
       if (turn === this.chosen) this.choice = choice
     } catch {
-      // Reading the file failed (it was moved or deleted meanwhile): the same answer as an
-      // unreadable file, which is what it is from here.
-      if (turn === this.chosen) this.choice = { ok: false, problem: { kind: 'malformed' } }
+      // `preparePlan` answers its own failures; anything left is a file that could not be read.
+      if (turn === this.chosen) this.choice = { ok: false, problem: { kind: 'unreadable' } }
     } finally {
       if (turn === this.chosen) this.reading = false
     }
