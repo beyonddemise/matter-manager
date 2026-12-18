@@ -262,6 +262,14 @@ export interface LocalProjectEntry {
 }
 
 /**
+ * Changes to a {@link LocalProjectEntry}: each field given is set, and one given as `undefined`
+ * is removed. See {@link LocalCache.updateLocalProject}.
+ */
+export type LocalProjectPatch = {
+  readonly [K in keyof Omit<LocalProjectEntry, 'dbName'>]?: LocalProjectEntry[K] | undefined
+}
+
+/**
  * Whether a database name is a local-only project's: today's `project_local` catalogue or a
  * `project_local_<uuid>`.
  *
@@ -362,11 +370,12 @@ export interface LocalCache {
   /**
    * Changes an entry's fields. Does nothing for a name that is not indexed: inventing an entry
    * would claim a database this device may not hold.
+   *
+   * A field patched to `undefined` is removed (#429: ending a kept copy's link). Applied to the
+   * entry as stored at the write, compare-and-swap on its `_rev`, so a field another path wrote
+   * meanwhile — a promotion's `projectId` — survives, where rewriting a snapshot would drop it.
    */
-  updateLocalProject(
-    dbName: string,
-    patch: Partial<Omit<LocalProjectEntry, 'dbName'>>,
-  ): Promise<void>
+  updateLocalProject(dbName: string, patch: LocalProjectPatch): Promise<void>
   /** Removes an entry, if there is one. Does not touch the database itself. */
   removeLocalProject(dbName: string): Promise<void>
   /**
@@ -648,9 +657,14 @@ export function localCache(database: PouchDB.Database): LocalCache {
     },
 
     async updateLocalProject(dbName, patch): Promise<void> {
-      await rewriteEntry(dbName, (stored) =>
-        stored === undefined ? undefined : { ...stored, ...patch, dbName },
-      )
+      await rewriteEntry(dbName, (stored) => {
+        if (stored === undefined) return undefined
+        const merged: Record<string, unknown> = { ...stored, ...patch, dbName }
+        for (const [key, value] of Object.entries(merged)) {
+          if (value === undefined) delete merged[key]
+        }
+        return merged as unknown as LocalProjectEntry
+      })
     },
 
     async removeLocalProject(dbName: string): Promise<void> {

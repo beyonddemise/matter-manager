@@ -1480,8 +1480,10 @@ describe('keeping a project on this device (#398)', () => {
   it('links the kept copy to a server project members can still edit (#429)', async () => {
     const w = world()
     const bravo = await w.syncedProject()
-    // The replica holds this device's wrap, so the copy shares the server project's DEK.
+    // The replica holds this device's wrap, so the copy shares the server project's DEK, and
+    // it is stamped, as every download made signed in is.
     await createProjectKeys(w.database(bravo.dbName), null)
+    await w.cache.updateLocalProject(bravo.dbName, { account: 'google|1' })
     const { model, row } = await w.view(bravo.dbName, FREE)
 
     await w.actions.keep(model, row)
@@ -1489,6 +1491,18 @@ describe('keeping a project on this device (#398)', () => {
     const [kept] = await w.cache.readLocalProjects()
     expect(kept?.keptFrom).toEqual({ projectId: bravo.projectId, dbName: bravo.dbName })
     expect((await w.view(kept?.dbName as string, FREE)).row.follows).toBe(true)
+  })
+
+  it('does not link a copy of a replica no account stamped, which nobody would follow (#429)', async () => {
+    const w = world()
+    const bravo = await w.syncedProject()
+    await createProjectKeys(w.database(bravo.dbName), null)
+    const { model, row } = await w.view(bravo.dbName, FREE)
+
+    await w.actions.keep(model, row)
+
+    const [kept] = await w.cache.readLocalProjects()
+    expect(kept).not.toHaveProperty('keptFrom')
   })
 
   it('does not link a copy of a project already read-only (#429)', async () => {

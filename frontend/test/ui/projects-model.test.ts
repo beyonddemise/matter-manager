@@ -1459,4 +1459,11 @@ describe('kept copies following their server projects (#429)', () => {
         .map((row) => row.dbName),
     ).toEqual(['project_local_kept'])
   })
+
+  it('does not promise following for a copy no account stamped, which is never followed', () => {
+    const { account: _none, ...unstamped } = kept('project_local_kept', 'charlie')
+    const model = projectsModel(input({ local: [...LOCAL, unstamped], plan: 'free' }))
+
+    expect(byKey(model, 'project_local_kept').follows).toBe(false)
+  })
 })

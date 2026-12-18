@@ -1659,6 +1659,55 @@ describe('a kept copy following its server project (#429)', () => {
     expect(await linked(store)).toBe(true)
   })
 
+  it('keeps the link of a copy whose key is not open here, its last pull still owed', async () => {
+    // No keys: this device cannot seal anything pulled into it, so nothing is pulled.
+    const store = isolatedProjectStore()
+    const { asked, pull } = recordingPull()
+    const { element } = await mount({
+      store,
+      local: [kept],
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      list: async () => [project({ readOnly: true })],
+      pullKept: pull,
+    })
+
+    await inputSettles(element, (input) => input.server !== undefined, 'no fresh list')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(asked).toEqual([])
+    expect(await linked(store)).toBe(true)
+  })
+
+  it('follows a list that arrived while a pass was still pulling', async () => {
+    const store = await keptStore()
+    let readOnly = false
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const asked: string[] = []
+    const pull: KeptCopyPull = async (_into, serverDbName) => {
+      asked.push(serverDbName)
+      if (asked.length === 1) await held
+      return { pulled: 0, failed: 0, docIds: [] }
+    }
+    const { element } = await mount({
+      store,
+      local: [kept],
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      list: async () => [project({ readOnly })],
+      pullKept: pull,
+    })
+    await waitUntil(() => asked.length === 1, 'the first pass never pulled')
+
+    // The project turns read-only while the first pass is still pulling.
+    readOnly = true
+    await projectsView(element)?.refresh?.()
+    release()
+
+    await waitUntil(async () => !(await linked(store)), 'the list that came meanwhile was lost')
+    expect(asked).toEqual(['project_p1', 'project_p1'])
+  })
+
   it('unlinks, without pulling, once a fresh list no longer names the server project', async () => {
     const store = await keptStore()
     const { asked, pull } = recordingPull()

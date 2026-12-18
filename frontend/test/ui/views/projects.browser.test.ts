@@ -2338,6 +2338,7 @@ describe('a kept copy that still follows its server project (#429)', () => {
   const kept = entry({
     dbName: 'project_local_kept',
     name: 'Kept',
+    account: 'google|1',
     keptFrom: { projectId: 'p1', dbName: 'project_p1' },
   })
   const line = (view: ProjectsView): string =>

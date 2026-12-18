@@ -1058,6 +1058,8 @@ describe('a kept copy follows its server project (#429)', () => {
    */
   async function keyedReplica() {
     await indexServerProject({ projectId: 'p1', dbName: 'project_p1', name: 'Beta', role: 'owner' })
+    // Stamped, as a download made signed in is: only a stamped copy is followed.
+    await localProfileCache().updateLocalProject('project_p1', { account: 'google|1' })
     const source = rawDatabase('project_p1')
     await source.put({ _id: PROJECT_DOCUMENT_ID, type: 'project', name: 'Beta' })
     const keyState = {
@@ -1148,6 +1150,36 @@ describe('a kept copy follows its server project (#429)', () => {
     expect(merged?.remarks.map((each) => each.id).sort()).toEqual(['mine', 'theirs'])
   })
 
+  it('seals a code an earlier pull left in plaintext, even when the next pull brings nothing', async () => {
+    const { server, entry } = await keptCopy()
+    // As if a pull had written it and its seal then failed.
+    await rawDatabase(entry.dbName).put({ ...device('device:two'), manualCode: '34970112332' })
+
+    expect(await pullKeptChanges(entry.dbName, pullFrom(server))).toEqual({ pulled: 0, failed: 0 })
+    const raw = (await rawDatabase(entry.dbName).get('device:two')) as { manualCode?: string }
+    expect(raw.manualCode).toMatch(/^enc:v1:/)
+  })
+
+  it('answers locked, pulling nothing, for a copy whose key is not open here', async () => {
+    await indexServerProject({ projectId: 'p1', dbName: 'project_p1', name: 'Beta', role: 'owner' })
+    const local = 'project_local_lockedkept'
+    await localProfileCache().addLocalProject({
+      dbName: local,
+      name: 'Beta',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      keptFrom: { projectId: 'p1', dbName: 'project_p1' },
+    })
+    let asked = false
+
+    const outcome = await pullKeptChanges(local, async () => {
+      asked = true
+      return { pulled: 0, failed: 0, docIds: [] }
+    })
+
+    expect(outcome).toBe('locked')
+    expect(asked).toBe(false)
+  })
+
   it('writes nothing on a second pull with nothing new', async () => {
     const { server, entry } = await keptCopy()
     await pullKeptChanges(entry.dbName, pullFrom(server))
@@ -1192,7 +1224,7 @@ describe('a kept copy follows its server project (#429)', () => {
 
     // Refused one way or another, never written: no store comes back, and no entry.
     await outcome.then(
-      (result) => expect(result?.pulled ?? 0).toBe(0),
+      (result) => expect(typeof result === 'object' ? result.pulled : 0).toBe(0),
       () => undefined,
     )
     expect(await onDisk()).toBe(false)

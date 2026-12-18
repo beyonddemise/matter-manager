@@ -607,7 +607,10 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
       editable: !readOnly && editable(kind, role, owner, syncs),
       ...(lifecycle === undefined ? {} : { lifecycle }),
       keepOnDowngrade: chosen,
-      follows: kind === 'local-only' && entry?.keptFrom !== undefined,
+      // Only a stamped copy is followed (`keptCopySteps`): an unstamped one would promise
+      // changes that never come.
+      follows:
+        kind === 'local-only' && entry?.keptFrom !== undefined && entry.account !== undefined,
       actions: {
         // A server-only row has nothing on this device, so it cannot be opened without the server.
         open: inert

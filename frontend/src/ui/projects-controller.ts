@@ -203,6 +203,15 @@ export class ProjectsController implements ReactiveController {
   /** Whether a {@link followKeptCopies} pass is running; a second never starts beside it. */
   private followingKept = false
 
+  /**
+   * The newest fresh list that arrived while a {@link followKeptCopies} pass ran, followed once
+   * that pass ends: skipping it outright could miss the final pull of a project that has just
+   * turned read-only, until some later list happened to come.
+   */
+  private keptWaiting:
+    | { generation: number; fresh: readonly Project[]; freshAsked: number; account: string }
+    | undefined
+
   /** The tail of the read queue. */
   private reading: Promise<void> = Promise.resolve()
 
@@ -584,8 +593,12 @@ export class ProjectsController implements ReactiveController {
     freshAsked: number,
     account: string | undefined,
   ): Promise<void> {
-    if (fresh === undefined || account === undefined || this.followingKept) return
+    if (fresh === undefined || account === undefined) return
     if (fresh === this.keptFollowedFor) return
+    if (this.followingKept) {
+      this.keptWaiting = { generation, fresh, freshAsked, account }
+      return
+    }
     if (projectActionRunning() || freshAsked !== projectActionEpoch()) return
     const steps = keptCopySteps((this.facts ?? NO_FACTS).local, fresh, account)
     this.keptFollowedFor = fresh
@@ -596,7 +609,9 @@ export class ProjectsController implements ReactiveController {
     let unlinked = false
     try {
       for (const { dbName, step } of steps) {
-        if (generation !== this.sessionGeneration) return
+        // An action begun meanwhile (a promotion, a delete) owns the index until it ends; its
+        // own refresh brings the next list, and this one may no longer be true.
+        if (generation !== this.sessionGeneration || projectActionRunning()) return
         try {
           if (step === 'unlink') {
             await unlinkKeptCopy(dbName, store)
@@ -604,9 +619,11 @@ export class ProjectsController implements ReactiveController {
             continue
           }
           const outcome = await pullKeptChanges(dbName, pull, store)
-          // A final pull that wrote everything ends the link; so does one with nothing to try
-          // (a copy whose key this device cannot open would otherwise stay linked for ever).
-          if (step === 'final' && (outcome === undefined || outcome.failed === 0)) {
+          // A final pull that wrote everything ends the link; so does finding nothing left to
+          // follow. A copy whose key is not open here stays linked: escrow recovery may yet open
+          // it, and its last pull is still owed.
+          const done = outcome === undefined || (outcome !== 'locked' && outcome.failed === 0)
+          if (step === 'final' && done) {
             if (generation !== this.sessionGeneration) return
             await unlinkKeptCopy(dbName, store)
             unlinked = true
@@ -617,6 +634,17 @@ export class ProjectsController implements ReactiveController {
       }
     } finally {
       this.followingKept = false
+      const waiting = this.keptWaiting
+      this.keptWaiting = undefined
+      // Its own gates apply as it runs: the session, an action, the list's epoch.
+      if (waiting !== undefined) {
+        void this.followKeptCopies(
+          waiting.generation,
+          waiting.fresh,
+          waiting.freshAsked,
+          waiting.account,
+        )
+      }
     }
     if (unlinked && generation === this.sessionGeneration) {
       await this.refresh(false).catch(() => undefined)
