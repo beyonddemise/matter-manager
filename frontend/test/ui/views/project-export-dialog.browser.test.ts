@@ -250,3 +250,12 @@ describe('an export with a password', () => {
     expect(confirmed).toEqual([])
   })
 })
+
+describe('plans', () => {
+  it('says they are not in the archive, and where to download them instead (#143)', async () => {
+    const { element } = await dialog()
+    expect(text(find(element, '[data-export-no-plans]'))).toBe(
+      'Plans are not in the archive. Download each one from its page.',
+    )
+  })
+})
