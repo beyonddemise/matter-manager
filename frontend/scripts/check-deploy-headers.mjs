@@ -38,6 +38,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { duplicateDirectives, matcher, parseHeaders, parsePolicy } from './lib/headers-file.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -138,25 +139,6 @@ const FORBIDDEN_SOURCES = [
 const problems = []
 
 /**
- * Turns a Cloudflare path pattern into a matcher.
- *
- * `*` spans anything including `/`; `:name` is one path segment. Everything else is literal,
- * so a `.` in `index.html` cannot quietly become "any character".
- */
-function matcher(pattern) {
-  const source = pattern
-    .split('')
-    .map((character) => {
-      if (character === '*') return '.*'
-      return /[a-zA-Z0-9/_-]/.test(character) ? character : `\\${character}`
-    })
-    .join('')
-    // Applied after escaping, so the `\:` an escaped colon produced is what is replaced.
-    .replace(/\\:[a-zA-Z0-9_]+/g, '[^/]+')
-  return new RegExp(`^${source}$`)
-}
-
-/**
  * Reads a `Cache-Control` value into directives.
  *
  * Returns `null` for anything it does not understand, and the caller treats that as a failure
@@ -182,54 +164,6 @@ function parseCacheControl(value) {
   return directives.size === 0 ? null : directives
 }
 
-/** Parses the file into `{ path, headers }`, failing closed on any line it cannot place. */
-function parseHeaders(text) {
-  const rules = []
-  text.split('\n').forEach((raw, index) => {
-    const line = raw.trim()
-    if (line === '' || line.startsWith('#')) return
-
-    if (line.startsWith('/')) {
-      rules.push({ path: line, headers: new Map(), line: index + 1 })
-      return
-    }
-
-    // Cloudflare also accepts an absolute URL as a rule — `https://site.pages.dev/sw.js`.
-    // This checker does not model host patterns, and the failure of *not* saying so is silent
-    // and specific: `https://…` contains a colon, so it parses as a header named `https`, and
-    // every `Cache-Control` beneath it attaches to whichever rule came before. The absolute
-    // rule is then never evaluated, and any complaint names the wrong line.
-    //
-    // Refused rather than handled, which is the same choice the `:placeholder` matcher makes:
-    // there is no rule this project needs whose pattern is a URL, so the safe answer is to
-    // reject the form rather than to be clever about it.
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(line)) {
-      problems.push({
-        where: `line ${index + 1}`,
-        what: 'an absolute URL as a rule, which this checker does not model',
-        detail:
-          `${line} — write it as a path pattern instead. Left as a URL it parses as a header ` +
-          'called "https", its own headers attach to the rule above it, and nothing here ever ' +
-          'checks the path it names.',
-      })
-      return
-    }
-
-    const colon = line.indexOf(':')
-    const current = rules.at(-1)
-    if (colon === -1 || current === undefined) {
-      problems.push({
-        where: `line ${index + 1}`,
-        what: current === undefined ? 'a header before any path' : 'neither a path nor a header',
-        detail: line,
-      })
-      return
-    }
-    current.headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim())
-  })
-  return rules
-}
-
 /** Whether a client must ask before reusing what it holds. */
 function revalidates(directives) {
   if (directives.has('immutable')) return false
@@ -242,7 +176,7 @@ function isImmutable(directives) {
   return directives.has('immutable') && (directives.get('max-age') ?? 0) >= A_YEAR
 }
 
-const rules = parseHeaders(readFileSync(file, 'utf8'))
+const rules = parseHeaders(readFileSync(file, 'utf8'), problems)
 
 for (const { path, want, why } of CONTRACT) {
   const matches = rules.filter((rule) => matcher(rule.path).test(path))
@@ -282,16 +216,6 @@ for (const { path, want, why } of CONTRACT) {
   }
 }
 
-/** The directives of a policy, as a map from name to its source list. */
-function parsePolicy(value) {
-  const directives = new Map()
-  for (const part of value.split(';')) {
-    const [name, ...sources] = part.trim().split(/\s+/)
-    if (name !== undefined && name !== '') directives.set(name.toLowerCase(), sources)
-  }
-  return directives
-}
-
 const servingShell = rules.filter((rule) => matcher(rule.path).test(SECURITY.path))
 
 for (const header of SECURITY.headers) {
@@ -310,6 +234,16 @@ for (const rule of servingShell.filter((candidate) =>
   candidate.headers.has('content-security-policy'),
 )) {
   const policy = parsePolicy(rule.headers.get('content-security-policy'))
+
+  // Browsers enforce the first copy of a directive and ignore the rest (CSP3), so a repeat
+  // means the policy does not say what it appears to. Refused whichever copy is the looser.
+  for (const name of duplicateDirectives(rule.headers.get('content-security-policy'))) {
+    problems.push({
+      where: `${rule.path} (line ${rule.line})`,
+      what: `the policy sets ${name} more than once`,
+      detail: 'Browsers enforce the first copy and ignore the others. Write it once.',
+    })
+  }
 
   // `script-src` falls back to `default-src`. Whichever is in force is the one to inspect —
   // and a policy with neither restricts nothing about script while still being a valid header.

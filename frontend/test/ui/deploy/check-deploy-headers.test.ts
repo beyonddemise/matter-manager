@@ -239,6 +239,24 @@ describe('the security headers the shell is served with', () => {
     expect(output).toContain('unsafe-eval')
   })
 
+  it('catches a directive written twice, where browsers enforce the first copy', () => {
+    // CSP3 ignores a repeated directive, so the first `script-src` is the one in force. Read
+    // last-wins, this policy looked like `script-src 'self'` while browsers allowed eval.
+    const { code, output } = scan(
+      GOOD.replace("script-src 'self'", "script-src 'self' 'unsafe-eval'; script-src 'self'"),
+    )
+    expect(code).toBe(1)
+    expect(output).toContain('script-src more than once')
+  })
+
+  it('catches a looser second copy of a directive too', () => {
+    const { code, output } = scan(
+      GOOD.replace("script-src 'self'", "script-src 'self'; script-src 'self' 'unsafe-eval'"),
+    )
+    expect(code).toBe(1)
+    expect(output).toContain('script-src more than once')
+  })
+
   it('catches a policy that will load script from anywhere', () => {
     const { code, output } = scan(GOOD.replace("script-src 'self'", "script-src 'self' *"))
     expect(code).toBe(1)
