@@ -2619,6 +2619,11 @@
   <target>Original</target>
   <note from="lit-localize">In the file name of the original plan, before .svg.</note>
 </trans-unit>
+<trans-unit id="s35a89c37efdb14d9">
+  <source><x id="0" equiv-text="${where}"/>, at the edge of the plan</source>
+  <target><x id="0" equiv-text="${where}"/>, am Rand des Plans</target>
+  <note from="lit-localize">Appended when an arrow key cannot move a marker further.</note>
+</trans-unit>
 </body>
 </file>
 </xliff>

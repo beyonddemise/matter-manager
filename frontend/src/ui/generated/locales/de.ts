@@ -138,6 +138,7 @@
 's343dcfba85e5f5d8': str`Eine ZIP-Datei von „${0}“ mit allen Geräten und ihren Setup-Codes, als Sicherung oder zum Import auf einem anderen Gerät.`,
 's34a55e3393f05d6a': str`${0} angezeigte als PDF exportieren`,
 's357f80cfe5e913f1': `Passkey hinzugefügt.`,
+'s35a89c37efdb14d9': str`${0}, am Rand des Plans`,
 's35baa5639f913c8f': `Etiketten drucken`,
 's3736464cf8d6fa08': `Support`,
 's379c18aec5654894': `Verschieben`,

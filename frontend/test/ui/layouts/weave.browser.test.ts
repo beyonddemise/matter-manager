@@ -196,6 +196,47 @@ describe('weave', () => {
   })
 })
 
+describe('markers against geometry, clipping and effects from the plan CSS', () => {
+  it('keeps each marker where and as large as it was woven, unclipped and opaque', () => {
+    const hostile = PLAN.replace(
+      '<style>',
+      `<style>circle { r: 0 !important; cx: 0 !important; cy: 0 !important; fill-opacity: 0 !important; stroke-opacity: 0 !important }
+g, a, circle { clip-path: inset(50%) !important; mask: url(#m) !important; filter: url(#f) !important }
+`,
+    ).replace(
+      '</svg>',
+      '<mask id="m"><rect width="1" height="1"/></mask><filter id="f"><feFlood flood-opacity="0"/></filter></svg>',
+    )
+    // The control: the sanitiser keeps these rules, so the plan really does attack the markers.
+    const kept = serialised(sanitised(hostile))
+    for (const rule of ['r: 0', 'clip-path', 'fill-opacity', 'mask', 'filter']) {
+      expect(kept, rule).toContain(rule)
+    }
+    const text = weave(sanitised(hostile), layout, [placed('a', 'One', 100, 50)])
+    const host = document.createElement('div')
+    document.body.append(host)
+    try {
+      const root = host.attachShadow({ mode: 'open' })
+      root.append(document.importNode(parse(text).documentElement, true))
+      const group = root.querySelector('#mm-devices') as SVGGElement
+      for (const element of [group, ...group.querySelectorAll('a, circle')]) {
+        const style = getComputedStyle(element)
+        expect(style.clipPath, element.localName).toBe('none')
+        expect(style.mask, element.localName).toBe('none')
+        expect(style.filter, element.localName).toBe('none')
+      }
+      const circle = root.querySelector('circle') as SVGCircleElement
+      const style = getComputedStyle(circle)
+      expect(style.fillOpacity).toBe('1')
+      expect(style.strokeOpacity).toBe('1')
+      // r = 2 (1 % of the shorter side), centred on (100, 50).
+      expect(circle.getBBox()).toMatchObject({ x: 98, y: 48, width: 4, height: 4 })
+    } finally {
+      host.remove()
+    }
+  })
+})
+
 describe('a stored woven copy is never trusted', () => {
   it('loses a hand-forged group, with its javascript: link and onclick, to the sanitiser', () => {
     const forged = PLAN.replace(

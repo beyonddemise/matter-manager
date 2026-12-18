@@ -3,11 +3,13 @@ import '@awesome.me/webawesome-pro/dist/components/dropdown-item/dropdown-item.j
 import '../layouts/plan-canvas.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit'
+import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from 'lit/directives/style-map.js'
 import type { DrawingFetch, ProjectRepositories, StoredDrawing } from '../../data/index.js'
 import {
   documentId,
   drawingIdOf,
+  isSafeUuid,
   type LayoutHead,
   layoutDevices,
   type PlacedDevice,
@@ -70,6 +72,9 @@ type PlanState =
   | 'shown'
   | 'unshowable'
   | 'viewer-unavailable'
+
+/** The pointer events after which a drag is over, wherever they are sent. */
+const DRAG_ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'] as const
 
 /**
  * One layout, `#/layouts/:id` (#143, spec *Viewing*): the plan with a marker per placed device,
@@ -223,6 +228,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
     super.connectedCallback()
     this.setAttribute(LEAVE_GUARD, '')
     window.addEventListener('beforeunload', this.onBeforeUnload)
+    for (const type of DRAG_ENDS) document.addEventListener(type, this.onPointerGone)
     window.addEventListener(PROJECT_CHANGED, this.onProjectChanged)
     window.addEventListener(PROJECT_DATA_CHANGED, this.onDataChanged)
     window.addEventListener('online', this.onOnline)
@@ -233,6 +239,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
     window.removeEventListener(PROJECT_DATA_CHANGED, this.onDataChanged)
     window.removeEventListener('online', this.onOnline)
     window.removeEventListener('beforeunload', this.onBeforeUnload)
+    for (const type of DRAG_ENDS) document.removeEventListener(type, this.onPointerGone)
     super.disconnectedCallback()
   }
 
@@ -437,6 +444,16 @@ export class LayoutView extends LitElement implements LeaveGuard {
     if (this.holdsInput()) event.preventDefault()
   }
 
+  /**
+   * Ends a drag wherever its pointer was let go. A marker removed mid-drag (its device deleted or
+   * moved out by replication) takes the pointer capture with it, and the browser then sends the
+   * release, or `lostpointercapture`, to the document rather than to the marker; without this the
+   * session would keep that pointer as dragging and refuse every later drag.
+   */
+  private readonly onPointerGone = (event: Event): void => {
+    this.session?.endDrag((event as PointerEvent).pointerId)
+  }
+
   /** Whether leaving now would lose a move that Save has not written. */
   holdsInput(): boolean {
     return this.session?.changed === true
@@ -495,7 +512,12 @@ export class LayoutView extends LitElement implements LeaveGuard {
    * across, 25% down". Whole percent, in the interface's locale, because a screen-reader user
    * places by proportion of the plan, not by the drawing's user units.
    */
-  private announce(head: LayoutHead, uuid: string, at: PlanPosition | undefined): void {
+  private announce(
+    head: LayoutHead,
+    uuid: string,
+    at: PlanPosition | undefined,
+    atEdge = false,
+  ): void {
     const device = this.deviceOf(uuid)
     const name = device === undefined ? uuid : shownName(device)
     if (at === undefined) {
@@ -506,25 +528,37 @@ export class LayoutView extends LitElement implements LeaveGuard {
     }
     const { across, down } = planPercent(head.viewBox, at)
     const percent = new Intl.NumberFormat(getLocale(), { style: 'percent' })
-    this.announcement = msg(
+    const where = msg(
       str`${name}, ${percent.format(across / 100)} across, ${percent.format(down / 100)} down`,
       { desc: 'Announced after each move while placing: how far across and down the plan.' },
     )
+    // An arrow that cannot move the marker would otherwise leave the text unchanged, and a live
+    // region says nothing when its text does not change: the key would seem to do nothing.
+    this.announcement = atEdge
+      ? msg(str`${where}, at the edge of the plan`, {
+          desc: 'Appended when an arrow key cannot move a marker further.',
+        })
+      : where
   }
 
   /** Moves focus to a device's marker once it is rendered, or to its list button without one. */
   private async focusDevice(uuid: string): Promise<void> {
     await this.updateComplete
+    // Escaped although only safe ids get here: a selector built from stored data must not be
+    // able to throw, or focus would be lost mid-placing.
+    const id = CSS.escape(uuid)
     const target =
-      this.querySelector<HTMLElement>(`button[data-marker][data-device="${uuid}"]`) ??
-      this.querySelector<HTMLElement>(`[data-place="${uuid}"]`)
+      this.querySelector<HTMLElement>(`button[data-marker][data-device="${id}"]`) ??
+      this.querySelector<HTMLElement>(`[data-place="${id}"]`)
     target?.focus()
   }
 
   /** Selects a device from the list or a marker: it appears at the centre if it had no place. */
   private selectDevice(head: LayoutHead, uuid: string): void {
     const session = this.session
-    if (session === undefined) return
+    // The rule `wovenDeviceOf` and `readLayoutHead` apply: an id a placement key cannot hold is
+    // never placed, so Save never writes a key every reader would drop.
+    if (session === undefined || !isSafeUuid(uuid)) return
     const at = session.select(head, uuid)
     this.announce(head, uuid, at)
     this.requestUpdate()
@@ -543,7 +577,9 @@ export class LayoutView extends LitElement implements LeaveGuard {
     }
     const arrow = arrows[event.key]
     if (arrow !== undefined) {
-      this.announce(head, uuid, session.nudge(head, arrow[0], arrow[1], event.shiftKey))
+      const from = session.positionOf(head, uuid)
+      const to = session.nudge(head, arrow[0], arrow[1], event.shiftKey)
+      this.announce(head, uuid, to, to !== undefined && to.x === from?.x && to.y === from?.y)
     } else if (event.key === 'Enter') {
       session.confirm()
       this.announce(head, uuid, session.positionOf(head, uuid))
@@ -845,10 +881,16 @@ export class LayoutView extends LitElement implements LeaveGuard {
               >
                 <mm-plan-canvas .label=${head.title}></mm-plan-canvas>
                 <div class="app-plan-markers" ?hidden=${this.plan !== 'shown'}>
-                  ${placed.map((entry) =>
-                    this.session === undefined
-                      ? this.renderMarker(entry)
-                      : this.renderPlacingMarker(head, entry),
+                  ${repeat(
+                    placed,
+                    // Keyed by device: a rename or deletion arriving mid-drag reorders the
+                    // markers, and an unkeyed list would hand the captured button to another
+                    // device (security review of #461).
+                    (entry) => entry.device._id,
+                    (entry) =>
+                      this.session === undefined
+                        ? this.renderMarker(entry)
+                        : this.renderPlacingMarker(head, entry),
                   )}
                 </div>
               </div>`
@@ -970,7 +1012,9 @@ export class LayoutView extends LitElement implements LeaveGuard {
           ${
             this.session === undefined
               ? html`<a href=${`#/devices/${uuid}`}>${name}</a>`
-              : html`<span>${name}</span>
+              : !isSafeUuid(uuid)
+                ? html`<span>${name}</span>`
+                : html`<span>${name}</span>
                   <wa-button
                     size="s"
                     appearance="outlined"
