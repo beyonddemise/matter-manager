@@ -312,6 +312,45 @@ describe('the woven copy', () => {
 })
 
 describe('deleting a layout', () => {
+  it('keeps the head when the drawing could not be deleted, so it can be tried again', async () => {
+    const database = memoryDatabase()
+    const head = await on(database).layouts.create(newHead(), content())
+    const refusing = new Proxy(database, {
+      get(target, property, receiver): unknown {
+        if (property === 'bulkDocs') {
+          return async () => [{ error: true, name: 'unknown_error', id: DRAWING }]
+        }
+        const value = Reflect.get(target, property, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+
+    await expect(on(refusing).layouts.remove(head)).rejects.toBeInstanceOf(AggregateError)
+    // The other order would leave a drawing nothing can reach, here and on every replica.
+    expect(await stored(database, LAYOUT)).toBeDefined()
+  })
+
+  it('raises a failed read rather than answering "no drawing"', async () => {
+    const database = memoryDatabase()
+    await on(database).layouts.create(newHead(), content())
+    const broken = new Proxy(database, {
+      get(target, property, receiver): unknown {
+        if (property === 'get') {
+          return async () => {
+            throw Object.assign(new Error('IndexedDB is gone'), { status: 500 })
+          }
+        }
+        const value = Reflect.get(target, property, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const layouts = on(broken).layouts
+
+    // "Not here" would start a fetch, or say the plan was deleted on another device.
+    await expect(layouts.drawing(LAYOUT)).rejects.toThrow('IndexedDB is gone')
+    await expect(layouts.dropDrawing(LAYOUT)).rejects.toThrow('IndexedDB is gone')
+  })
+
   it('deletes the drawing first, then the head', async () => {
     const writes: string[] = []
     const database = memoryDatabase()
@@ -568,6 +607,33 @@ describe('conflicts', () => {
     await eventually(async () => {
       expect(await stored(three.deviceB, DRAWING)).toBeUndefined()
     })
+  })
+
+  it('reports a drawing that could not be dropped, rather than losing the failure', async () => {
+    const failing = new Proxy(three.deviceB, {
+      get(target, property, receiver): unknown {
+        if (property === 'bulkDocs') {
+          return async (documents: Array<{ _id: string }>, ...rest: unknown[]) =>
+            documents.some((document) => document._id === DRAWING)
+              ? [{ error: true, name: 'unknown_error', id: DRAWING }]
+              : (target.bulkDocs as (...args: unknown[]) => Promise<unknown>)(documents, ...rest)
+        }
+        const value = Reflect.get(target, property, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const errors: unknown[] = []
+    watches.push(on(failing).watchConflicts((error) => errors.push(error)))
+    const head = await on(three.deviceA).layouts.get(LAYOUT)
+    if (head === undefined) throw new Error('no head')
+    await on(three.deviceA).layouts.remove(head)
+    await syncOnce(three.deviceA, three.server)
+    await routinePull(three.deviceB, three.server)
+
+    await eventually(async () => {
+      expect(errors).toHaveLength(1)
+    })
+    expect(errors[0]).toBeInstanceOf(AggregateError)
   })
 
   it('leaves the drawing alone when the head’s deletion arrives in a locked project', async () => {
