@@ -58,6 +58,7 @@ import {
 } from './project-action-menu.js'
 import type { ExportConfirmDetail } from './project-export-dialog.js'
 import './project-export-dialog.js'
+import './project-share-dialog.js'
 import './project-transfer-dialog.js'
 import { clearFields, fieldValue, type Sort, sortRows } from './projects-helpers.js'
 import {
@@ -266,6 +267,7 @@ export class ProjectsView extends LitElement {
     exportProject: { attribute: false },
     exporting: { state: true },
     transferring: { state: true },
+    sharing: { state: true },
     offered: { state: true },
     busy: { state: true },
     confirming: { state: true },
@@ -312,6 +314,8 @@ export class ProjectsView extends LitElement {
   declare exporting: Row | undefined
   /** The project being handed over (#399), while its dialog is open. */
   declare transferring: Row | undefined
+  /** The project whose share dialog is open (#415), if any. */
+  declare sharing: Row | undefined
   /** The last offer sent, said until the next action, so the reader knows it went out. */
   declare offered: { readonly name: string; readonly toEmail: string } | undefined
 
@@ -342,6 +346,7 @@ export class ProjectsView extends LitElement {
     this.typed = ''
     this.exporting = undefined
     this.transferring = undefined
+    this.sharing = undefined
     this.offered = undefined
   }
 
@@ -570,6 +575,11 @@ export class ProjectsView extends LitElement {
       this.transferring = row
       return
     }
+    if (action === 'share') {
+      // The dialog reads the members and sends invitations itself (#415).
+      this.sharing = row
+      return
+    }
     // Neither loses anything: a lock can be lifted the same way, and keeping one active only
     // takes a free slot. So neither is asked first.
     if (action === 'chooseWritable' || action === 'unchooseWritable') {
@@ -610,6 +620,28 @@ export class ProjectsView extends LitElement {
       )
       this.offered = { name, toEmail: offer.toEmail }
     })
+  }
+
+  /**
+   * The share dialog (#415). The member limit is shown only for a project the reader owns: the
+   * profile reports the reader's own plan's, and another owner's may differ. The upgrade dialog
+   * opens on top of it (both are modal, in the top layer), so focus returns to its Upgrade button.
+   */
+  private renderShareDialog(): TemplateResult {
+    const row = this.sharing
+    const owned = row !== undefined && (row.role === undefined || row.role === 'owner')
+    return html`<project-share-dialog
+      ?open=${row !== undefined}
+      .projectId=${row?.projectId}
+      .projectName=${row?.name ?? ''}
+      .deps=${{ api: this.api ?? projects(), online: () => this.input.online }}
+      .limit=${owned ? this.input.memberLimit : undefined}
+      .canUpgrade=${this.upgrade !== undefined && showsUpgrade(this.input.plan)}
+      @share-close=${() => {
+        this.sharing = undefined
+      }}
+      @share-upgrade=${(event: Event) => this.upgrade?.(event.target as HTMLElement)}
+    ></project-share-dialog>`
   }
 
   /**
@@ -766,6 +798,7 @@ export class ProjectsView extends LitElement {
             this.transferring = undefined
           }}
         ></project-transfer-dialog>
+        ${this.renderShareDialog()}
       </section>
     `
   }

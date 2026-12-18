@@ -360,6 +360,13 @@ device-view {
   overflow-y: auto;
 }
 
+/* The people on a project, in its share dialog (#415): a plain list, each row a wa-split. */
+.app-member-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .app-remarks {
   margin: 0;
   padding: 0;

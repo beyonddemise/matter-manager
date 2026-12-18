@@ -42,6 +42,8 @@ const MENU_ACTIONS: readonly MenuAction[] = [
   'chooseWritable',
   'unchooseWritable',
   'export',
+  // Who the project is shared with, and inviting somebody (#415).
+  'share',
   // The installer's hand-over (#399): shown locked below the plan that includes it.
   'transfer',
   'removeLocal',
@@ -61,6 +63,7 @@ export type ConfirmedAction = Exclude<
   | 'chooseWritable'
   | 'unchooseWritable'
   | 'transfer'
+  | 'share'
 >
 
 /** Whether an action asks before it runs. */

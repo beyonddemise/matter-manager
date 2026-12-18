@@ -410,6 +410,11 @@ describe('the waitlist request in the cache', () => {
     expect(cached).toMatchObject({ projectLimit: 5, planProjectLimit: 3 })
   })
 
+  it('caches the member limit when the server sends it (#415), and nothing when it does not', () => {
+    expect(cachedProfileOf({ ...PROFILE, memberLimit: 5 }, AT)).toMatchObject({ memberLimit: 5 })
+    expect(cachedProfileOf(PROFILE, AT)).not.toHaveProperty('memberLimit')
+  })
+
   it('caches what an older server calls `member` as the plan it is now, home (#384)', () => {
     const fromOlderServer: Profile = {
       ...PROFILE,
@@ -468,6 +473,9 @@ describe('the waitlist request in the cache', () => {
     expect(isProfile({ ...PROFILE, planProjectLimit: 3 })).toBe(true)
     expect(isProfile({ ...PROFILE, planProjectLimit: -1 })).toBe(true)
     expect(isProfile({ ...PROFILE, planProjectLimit: '3' })).toBe(false)
+    // People besides the owner per project (#415): optional, a number when present.
+    expect(isProfile({ ...PROFILE, memberLimit: -1 })).toBe(true)
+    expect(isProfile({ ...PROFILE, memberLimit: '5' })).toBe(false)
     expect(isProfile('<html>')).toBe(false)
     expect(isProfile(null)).toBe(false)
   })

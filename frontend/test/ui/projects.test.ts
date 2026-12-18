@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createProject,
+  listMembers,
   type NewProject,
   offerTransfer,
   type Project,
@@ -8,6 +9,7 @@ import {
   type ProjectPatch,
   ProjectUpdateError,
   projectsApi,
+  setMember,
   updateProject,
 } from '../../src/ui/projects.js'
 
@@ -555,5 +557,60 @@ describe('handing a project over (#399)', () => {
       toEmail: 'a@b.c',
     }).catch((thrown: unknown) => thrown)
     expect((error as ProjectUpdateError).reason).toBe('unreachable')
+  })
+})
+
+describe('sharing a project (#415)', () => {
+  /** A fetch answering `status` with `body`, recording what it was sent. */
+  function answering(status: number, body?: unknown) {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = []
+    const impl = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init })
+      return new Response(body === undefined ? null : JSON.stringify(body), { status })
+    }) as unknown as typeof fetch
+    return { calls, api: projectsApi('https://api.example', () => 't', impl) }
+  }
+
+  it('lists the members, dropping an entry of the wrong shape', async () => {
+    const owner = { sub: 'u0', email: 'o@example.org', role: 'owner' }
+    const { calls, api } = answering(200, [owner, { sub: 'u1', role: 'admin' }])
+    expect(await listMembers({ api, online: () => true }, 'p 1')).toEqual([owner])
+    expect(calls[0]?.url).toBe('https://api.example/projects/p%201/members')
+    expect(calls[0]?.init?.method).toBeUndefined()
+  })
+
+  it('reads a body that is not a list as a failure', async () => {
+    const { api } = answering(200, { members: [] })
+    const error = await listMembers({ api, online: () => true }, 'p1').catch((e: unknown) => e)
+    expect((error as ProjectUpdateError).reason).toBe('failed')
+  })
+
+  it('puts the invitation to the members route', async () => {
+    const { calls, api } = answering(204)
+    await setMember({ api, online: () => true }, 'p1', { email: 'a@b.c', role: 'read' })
+    expect(calls[0]?.url).toBe('https://api.example/projects/p1/members')
+    expect(calls[0]?.init?.method).toBe('PUT')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ email: 'a@b.c', role: 'read' })
+  })
+
+  it('tells the member limit apart (403 member-limit-reached)', async () => {
+    const { api } = answering(403, { status: 403, reason: 'member-limit-reached' })
+    const error = await setMember({ api, online: () => true }, 'p1', {
+      email: 'a@b.c',
+      role: 'write',
+    }).catch((e: unknown) => e)
+    expect((error as ProjectUpdateError).reason).toBe('member-limit-reached')
+  })
+
+  it('sends nothing offline, and says when the API cannot share', async () => {
+    const { calls, api } = answering(204)
+    const offline = await listMembers({ api, online: () => false }, 'p1').catch((e: unknown) => e)
+    expect((offline as ProjectUpdateError).reason).toBe('offline')
+    expect(calls).toHaveLength(0)
+    const bare = { list: api.list, create: api.create, update: api.update }
+    const missing = await listMembers({ api: bare, online: () => true }, 'p1').catch(
+      (e: unknown) => e,
+    )
+    expect((missing as ProjectUpdateError).reason).toBe('failed')
   })
 })

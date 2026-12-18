@@ -62,6 +62,8 @@ export function reasonText(reason: Reason): string {
       return msg('Only the owner can choose this')
     case 'plan-no-transfer':
       return transferUpgradeText()
+    case 'member-limit-reached':
+      return msg('This project has as many people as its owner’s plan allows')
     case 'read-only':
       return msg('Read-only')
     case 'unreachable':
@@ -149,6 +151,8 @@ export function actionText(action: MenuAction): string {
       return msg('Don’t keep writable after the plan change')
     case 'transfer':
       return msg('Hand over…')
+    case 'share':
+      return msg('Share…')
   }
 }
 

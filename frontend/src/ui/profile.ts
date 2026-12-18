@@ -50,6 +50,12 @@ export interface Profile {
    */
   readonly planProjectLimit?: number
   /**
+   * People besides the owner each project this account owns may hold, members and open
+   * invitations together (#415, backend #101); `-1` is unlimited. Optional, because a server
+   * older than backend #109 does not send it, and the page then shows no count.
+   */
+  readonly memberLimit?: number
+  /**
    * The plan the account is waiting for (#224), as received like {@link Profile.plan}; absent
    * unless it is on the waitlist.
    */
@@ -155,6 +161,7 @@ export function isProfile(body: unknown): body is Profile {
     readPlan(value.plan) !== undefined &&
     typeof value.projectLimit === 'number' &&
     (value.planProjectLimit === undefined || typeof value.planProjectLimit === 'number') &&
+    (value.memberLimit === undefined || typeof value.memberLimit === 'number') &&
     isWaitlistPair(value.planRequested, value.requestedAt) &&
     (value.billing === undefined || isBilling(value.billing))
   )
@@ -177,6 +184,7 @@ export function cachedProfileOf(profile: Profile, fetchedAt: string): CachedProf
     ...(profile.planProjectLimit === undefined
       ? {}
       : { planProjectLimit: profile.planProjectLimit }),
+    ...(profile.memberLimit === undefined ? {} : { memberLimit: profile.memberLimit }),
     ...(requested === undefined || profile.requestedAt === undefined
       ? {}
       : { planRequested: requested, requestedAt: profile.requestedAt }),

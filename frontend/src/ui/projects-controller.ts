@@ -451,6 +451,7 @@ export class ProjectsController implements ReactiveController {
       ...(facts.reportedPlanLimit === undefined
         ? {}
         : { reportedPlanLimit: facts.reportedPlanLimit }),
+      ...(facts.memberLimit === undefined ? {} : { memberLimit: facts.memberLimit }),
       ...(change === undefined ? {} : { pendingChange: change }),
       session,
       online: this.host.online,

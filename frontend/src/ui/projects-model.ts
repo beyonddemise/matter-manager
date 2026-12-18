@@ -251,6 +251,13 @@ export interface RowActions {
    * transfers (`PLAN_FEATURES`) shows it refused with `plan`, so the reader sees the way to it.
    */
   readonly transfer: Permission
+  /**
+   * See who the project is shared with and invite somebody (#415, `GET`/`PUT
+   * /projects/{id}/members`). The owner or a manager, for an active project on the server;
+   * nobody else is offered it, not even locked. The
+   * owner's plan limits how many people it may hold; the dialog shows that, not this.
+   */
+  readonly share: Permission
 }
 
 /** One project on the page. */
@@ -394,6 +401,12 @@ export interface ProjectsInput {
   readonly reportedLimit?: number
   /** The server's `planProjectLimit`, when heard: what the plan includes today. */
   readonly reportedPlanLimit?: number
+  /**
+   * The profile's `memberLimit` (#415), when heard: people besides the owner each project the
+   * account owns may hold; `-1` is unlimited. Says nothing about a project somebody else owns,
+   * whose limit is its owner's.
+   */
+  readonly memberLimit?: number
   /** A plan change scheduled for the end of the paid period (#397), from the cached profile. */
   readonly pendingChange?: PendingChange
   /**
@@ -671,6 +684,9 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           ...needsServer,
           [PLAN_FEATURES[plan].transfer, 'plan'],
         ),
+        // Not shown to a reader or writer at all: they have nothing to ask for, and a locked
+        // item on every shared project would only be noise.
+        share: gate<Refusal>([onServer && !archived && manages, 'not-applicable'], ...needsServer),
       },
     }
   }

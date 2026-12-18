@@ -42,6 +42,8 @@ export interface ProjectFacts {
   readonly reportedLimit?: number
   /** What the plan includes today, when the server ever said (ADR 0020). */
   readonly reportedPlanLimit?: number
+  /** People besides the owner each owned project may hold (#415), when heard; `-1` is unlimited. */
+  readonly memberLimit?: number
   /** The signed-in account's `sub`, when the profile was ever heard. */
   readonly account?: string
   /** The signed-in account's email, when the profile was ever heard. */
@@ -180,6 +182,7 @@ export async function readProjectFacts(
     ...(profile?.planProjectLimit === undefined
       ? {}
       : { reportedPlanLimit: profile.planProjectLimit }),
+    ...(profile?.memberLimit === undefined ? {} : { memberLimit: profile.memberLimit }),
     ...(sub === undefined ? {} : { account: sub }),
     ...(profile?.email === undefined ? {} : { email: profile.email }),
     ...(request === undefined ? {} : { request }),

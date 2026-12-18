@@ -190,6 +190,7 @@ const api: ProjectsApi = {
     recorded.created.push(request)
     return createAnswer()
   },
+  listMembers: async () => [{ sub: 'u0', email: 'me@example.org', role: 'owner' }],
   offerTransfer: async (projectId, offer) => {
     recorded.offered.push([projectId, offer])
     if (updateFails !== undefined) throw updateFails
@@ -957,6 +958,7 @@ describe('the actions menu', () => {
     // Hand over is shown locked below Pro (#399), among the safe actions.
     expect(menu('project_p1')).toEqual([
       'export',
+      'share',
       'transfer',
       'divider',
       'removeLocal',
@@ -2137,6 +2139,52 @@ describe('client names after leaving Pro (#399)', () => {
     await activateLocale('de')
     const view = await page({ plan: 'home', reportedLimit: 3, server: [named] })
     expect(text(find(view, '[data-row="project_p1"] [data-client]')).trim()).toBe('Kunde: Weber')
+  })
+})
+
+describe('sharing a project (#415)', () => {
+  const share = (view: ProjectsView) =>
+    view.querySelector('project-share-dialog') as HTMLElement & {
+      open: boolean
+      limit: number | undefined
+      projectName: string
+      updateComplete: Promise<boolean>
+    }
+
+  async function open(view: ProjectsView, key: string): Promise<void> {
+    find(view, `[data-row="${key}"] [data-action="share"]`).click()
+    await view.updateComplete
+  }
+
+  it('opens from the menu with the owner’s own member limit', async () => {
+    const view = await page({
+      plan: 'home',
+      reportedLimit: 5,
+      memberLimit: 3,
+      server: [project({ name: 'Villa' })],
+    })
+    await open(view, 'project_p1')
+    expect(share(view)).toMatchObject({ open: true, limit: 3, projectName: 'Villa' })
+  })
+
+  it('shows no limit for a project somebody else owns', async () => {
+    const theirs = project({
+      projectId: 'p2',
+      dbName: 'project_p2',
+      role: 'manage',
+      owner: { ownerType: 'user', ownerId: 'them' },
+    })
+    const view = await page({ plan: 'home', reportedLimit: 5, memberLimit: 3, server: [theirs] })
+    await open(view, 'project_p2')
+    expect(share(view)).toMatchObject({ open: true, limit: undefined })
+  })
+
+  it('hands the upgrade path the dialog’s button', async () => {
+    const view = await page({ plan: 'home', reportedLimit: 5, memberLimit: 0, server: [project()] })
+    await open(view, 'project_p1')
+    await waitUntil(() => view.querySelector('[data-share-upgrade]') !== null)
+    find(view, '[data-share-upgrade]').click()
+    expect(recorded.upgrades).toEqual([find(view, '[data-share-upgrade]')])
   })
 })
 
