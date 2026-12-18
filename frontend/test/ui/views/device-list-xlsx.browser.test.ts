@@ -103,6 +103,25 @@ const texts = (sheet: string): string[] =>
   [...sheet.matchAll(/<t(?:\s[^>]*)?>([^<]*)<\/t>/g)].map((match) => match[1] ?? '')
 
 describe('exporting the inventory to Excel', () => {
+  it('keeps disabled devices in the export when the address shows them (#428)', async () => {
+    await seed()
+    await database.repositories.devices.save(
+      device('device:old', 'Old sensor', 'Attic/Studio', { disabled: true }),
+    )
+    // Arriving by a reload or a shared link: the address is read when the list is created.
+    history.replaceState(null, '', '#/devices?disabled=1')
+    try {
+      const { element, saved } = await listWithDownload()
+      expect(element.includeDisabled).toBe(true)
+
+      ;(element.querySelector('[data-export-xlsx]') as HTMLElement).click()
+      await waitUntil(() => saved.length === 1, 'the export never finished', { timeout: 10000 })
+      expect(texts(await sheetOf(saved[0]?.bytes ?? new Uint8Array()))).toContain('Old sensor')
+    } finally {
+      history.replaceState(null, '', window.location.pathname + window.location.search)
+    }
+  })
+
   it('downloads an xlsx named for today', async () => {
     await seed()
     const { element, saved } = await listWithDownload()

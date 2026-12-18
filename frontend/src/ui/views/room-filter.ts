@@ -1,6 +1,7 @@
 /**
  * The device list's filters, as an address: `#/devices?room=Ground%20Floor%2FKitchen`, and since
- * #394 `&maker=IKEA&maker=Eve&product=…&pairing=ble`, each value repeated per choice.
+ * #394 `&maker=IKEA&maker=Eve&product=…&pairing=ble`, each value repeated per choice, and since
+ * #428 `&disabled=1` when disabled devices are shown too.
  *
  * In the address rather than in the view's state, so Back undoes a filter, a reload keeps it and
  * a shared link shows the same list. The Rooms page writes the room; the device list reads and
@@ -18,11 +19,19 @@ export interface ListFacets {
   readonly pairing: readonly PairingFacet[]
 }
 
-/** What the address says about the list: a room, and the facet choices. */
+/** What the address says about the list: a room, the facet choices, and "show disabled". */
 export interface ListFilters {
   readonly room?: string
   readonly facets: ListFacets
+  /**
+   * Whether disabled devices are shown too (#428). In the address because it changes what the
+   * list shows and what an export holds, which a reload or a shared link must not lose.
+   */
+  readonly disabled: boolean
 }
+
+/** The value `disabled` takes in the address when they are shown; any other is ignored. */
+const SHOWN = '1'
 
 /** The query after `?` in a hash route, or an empty one. */
 function queryOf(hash: string): URLSearchParams {
@@ -58,23 +67,27 @@ export function filtersFromHash(hash: string): ListFilters {
       KNOWN_PAIRING.has(value),
     ),
   }
-  return room === undefined ? { facets } : { room, facets }
+  const disabled = query.get('disabled') === SHOWN
+  return room === undefined ? { facets, disabled } : { room, facets, disabled }
 }
 
 /**
  * The address of the device list with these filters; `#/devices` when there are none.
  *
- * @param filters the room, if any, and the facet choices; an absent property is no choice
+ * @param filters the room, if any, the facet choices and "show disabled"; an absent property is
+ *   no choice
  */
 export function devicesHref(filters: {
   readonly room?: string
   readonly facets: DeviceFacets
+  readonly disabled?: boolean
 }): string {
   const query = new URLSearchParams()
   if (filters.room !== undefined) query.append('room', filters.room)
   for (const maker of filters.facets.makers ?? []) query.append('maker', maker)
   for (const product of filters.facets.products ?? []) query.append('product', product)
   for (const method of filters.facets.pairing ?? []) query.append('pairing', method)
+  if (filters.disabled === true) query.append('disabled', SHOWN)
   const text = query.toString()
   return text === '' ? '#/devices' : `#/devices?${text}`
 }

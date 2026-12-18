@@ -164,7 +164,7 @@ export class DeviceListView extends LitElement {
   /**
    * The manufacturer, product and pairing choices (#394), from the address like {@link room}:
    * `#/devices?maker=IKEA&pairing=ble`. Back undoes a choice, and a shared link keeps them.
-   * "Show disabled devices" is not among them: it is a view preference, as before #394.
+   * "Show disabled devices" is in the address too ({@link includeDisabled}).
    */
   declare facets: ListFacets
   /**
@@ -228,11 +228,11 @@ export class DeviceListView extends LitElement {
     this.labelStock = LABEL_STOCKS[0] as LabelStock
     this.projectName = ''
     this.devices = []
+    // The room, the facets and "show disabled" (#428) all come from the address.
     this.readAddress()
     this.loaded = false
     this.failed = false
     this.query = ''
-    this.includeDisabled = false
   }
 
   protected override firstUpdated(): void {
@@ -323,21 +323,37 @@ export class DeviceListView extends LitElement {
     const filters = filtersFromHash(window.location.hash)
     this.room = filters.room
     this.facets = filters.facets
+    this.includeDisabled = filters.disabled
   }
 
   /**
-   * Writes new facet choices into the address, keeping the room.
-   *
-   * Applied to the view at once as well, rather than only when the `hashchange` arrives: the
-   * event is asynchronous, and a list that lags a tick behind the box just ticked looks broken.
-   * The event then re-reads the same choices, which changes nothing.
+   * Writes the list's choices into the address. Applied to the view at once as well, rather
+   * than only when the `hashchange` arrives: the event is asynchronous, and a list that lags a
+   * tick behind the box just ticked looks broken. The event then re-reads the same choices.
    */
-  private chooseFacets(facets: ListFacets): void {
-    this.facets = facets
+  private writeAddress(next: {
+    readonly room: string | undefined
+    readonly facets: ListFacets
+    readonly disabled: boolean
+  }): void {
+    this.room = next.room
+    this.facets = next.facets
+    this.includeDisabled = next.disabled
     window.location.hash = devicesHref({
-      ...(this.room === undefined ? {} : { room: this.room }),
-      facets,
+      ...(next.room === undefined ? {} : { room: next.room }),
+      facets: next.facets,
+      disabled: next.disabled,
     })
+  }
+
+  /** Writes new facet choices into the address, keeping the room and "show disabled". */
+  private chooseFacets(facets: ListFacets): void {
+    this.writeAddress({ room: this.room, facets, disabled: this.includeDisabled })
+  }
+
+  /** Writes "show disabled" into the address (#428), keeping the room and the facets. */
+  private chooseDisabled(disabled: boolean): void {
+    this.writeAddress({ room: this.room, facets: this.facets, disabled })
   }
 
   /** How many choices narrow or widen the list: facet values, plus "show disabled". */
@@ -406,7 +422,7 @@ export class DeviceListView extends LitElement {
   }
 
   private onToggleDisabled(event: Event): void {
-    this.includeDisabled = (event.target as { checked?: unknown }).checked === true
+    this.chooseDisabled((event.target as { checked?: unknown }).checked === true)
   }
 
   /**
@@ -803,9 +819,7 @@ export class DeviceListView extends LitElement {
         )}
         ${
           this.includeDisabled
-            ? tag('disabled', msg('Disabled devices shown'), () => {
-                this.includeDisabled = false
-              })
+            ? tag('disabled', msg('Disabled devices shown'), () => this.chooseDisabled(false))
             : nothing
         }
         ${
@@ -824,10 +838,11 @@ export class DeviceListView extends LitElement {
 
   /** Lifts every choice: the room, the facets and "show disabled". The search stays typed. */
   private clearFilters = (): void => {
-    this.includeDisabled = false
-    this.room = undefined
-    this.facets = { makers: [], products: [], pairing: [] }
-    window.location.hash = '#/devices'
+    this.writeAddress({
+      room: undefined,
+      facets: { makers: [], products: [], pairing: [] },
+      disabled: false,
+    })
     // Clear all removes itself, and focus would fall to the page (WCAG 2.2 2.4.3). The Filter
     // button is where the choices it lifted were made, so it is where focus goes.
     void this.updateComplete.then(() => {
@@ -860,7 +875,7 @@ export class DeviceListView extends LitElement {
     })
     // The other choices stay: removing the room lifts the room, nothing else.
     return removableChoice(label, () => {
-      window.location.hash = devicesHref({ facets: this.facets })
+      window.location.hash = devicesHref({ facets: this.facets, disabled: this.includeDisabled })
     })
   }
 

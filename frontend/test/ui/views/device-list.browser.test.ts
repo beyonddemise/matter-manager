@@ -37,6 +37,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await database.destroy()
+  // The list writes its filters into the address (#394, #428); the next test starts unfiltered.
+  history.replaceState(null, '', window.location.pathname + window.location.search)
 })
 
 const device = (
@@ -539,6 +541,17 @@ describe('disabled devices', () => {
 
     await showDisabled(element)
     expect(shown(element)).toEqual(['device:old'])
+  })
+
+  it('keeps them shown in the address, so a reload or Back keeps the same list (#428)', async () => {
+    await seed()
+    const element = await list()
+    await showDisabled(element)
+    expect(window.location.hash).toBe('#/devices?disabled=1')
+
+    ;(element.querySelector('[data-active-filter="disabled"]') as HTMLElement).click()
+    await element.updateComplete
+    expect(window.location.hash).toBe('#/devices')
   })
 
   it('marks the ones it shows, so they are not mistaken for working devices', async () => {
