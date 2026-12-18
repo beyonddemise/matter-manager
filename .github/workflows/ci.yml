@@ -96,20 +96,22 @@ jobs:
 
       # Caches the downloaded browser so it is fetched once per Playwright version instead of
       # on every run. Keyed on the resolved version (not just runner.os) so a dependency bump
-      # busts the cache rather than silently reusing a mismatched Chromium build.
-      - name: Cache Playwright Chromium
+      # busts the cache rather than silently reusing a mismatched Chromium build. The browsers
+      # are in the key too: a hit skips the install, so a Chromium-only cache would leave the
+      # WebKit probe with nothing to launch.
+      - name: Cache Playwright browsers
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.frontend }}-${{ steps.playwright-version.outputs.e2e }}
+          key: playwright-chromium-webkit-${{ runner.os }}-${{ steps.playwright-version.outputs.frontend }}-${{ steps.playwright-version.outputs.e2e }}
 
       # Once per Playwright, from the directory that owns it. When the two versions agree the
       # second command is a no-op; when they do not, each gets the build it will actually try
-      # to launch.
-      - name: Install Playwright Chromium (frontend)
+      # to launch. The frontend also gets WebKit, for the SVG probe; e2e runs on Chromium only.
+      - name: Install Playwright Chromium and WebKit (frontend)
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium webkit
         working-directory: frontend
 
       - name: Install Playwright Chromium (e2e)
@@ -122,7 +124,7 @@ jobs:
       # ~/.cache/ms-playwright, so a fresh runner needs them reinstalled every run regardless.
       - name: Install Playwright OS dependencies
         if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: npx playwright install-deps chromium
+        run: npx playwright install-deps chromium webkit
         working-directory: frontend
 
       # Runs before Biome: dependency creep is silent and cheap to catch, and the answer to
@@ -277,6 +279,27 @@ jobs:
       # failing exit code - an inverted exit would also pass on a crash before anything ran.
       - name: The SVG probe notices when the sanitiser is bypassed
         run: node scripts/probe-svg-rendering.mjs --bypass-sanitiser
+        working-directory: frontend
+
+      # The same two in WebKit. iOS Safari is where plans are drawn in the field, and its engine
+      # is not Chromium's: a sanitiser that holds in one is not proven in the other (#375, #409).
+      # The probe lists the four vectors WebKit refuses even unsanitised, and fails if WebKit
+      # ever shows one of them.
+      - name: A hostile SVG is inert in WebKit too
+        run: npm run probe:svg -- --browser=webkit
+        working-directory: frontend
+
+      - name: The SVG probe notices the bypassed sanitiser in WebKit too
+        run: node scripts/probe-svg-rendering.mjs --browser=webkit --bypass-sanitiser
+        working-directory: frontend
+
+      # An engine the probe does not know must fail, not quietly fall back to Chromium.
+      - name: The SVG probe refuses an unknown browser
+        run: |
+          if node scripts/probe-svg-rendering.mjs --browser=netscape; then
+            echo "probe:svg accepted --browser=netscape" >&2
+            exit 1
+          fi
         working-directory: frontend
 
       # The job `e2e/README.md` promised in M2 and #57 finally added. It drives the *built*
