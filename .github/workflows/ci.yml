@@ -472,6 +472,40 @@ jobs:
           docker rm -f couch-smoke >/dev/null 2>&1 || true
           exit $fail
 
+      # The script imports the application's selector from TypeScript, which needs the Node
+      # .nvmrc names (type stripping); the runner's own Node may be older.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # The routine pull leaves layout drawings out with a `_selector` that CouchDB evaluates
+      # (#143). PouchDB judges a selector itself between two local databases and lets a
+      # tombstone through `$ne` on a missing field, so only a real CouchDB can say whether a
+      # deleted device still replicates. Pinned here so a CouchDB upgrade that changes the
+      # answer fails CI rather than resurrecting deleted devices.
+      - name: The routine pull's selector keeps tombstones and leaves drawings out
+        env:
+          COUCHDB_USER: admin
+          COUCHDB_PASSWORD: devonly
+        run: |
+          docker run -d --name couch-selector -e COUCHDB_USER -e COUCHDB_PASSWORD \
+            -p 127.0.0.1:5984:5984 matter-manager/couchdb-dev:ci >/dev/null
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS --connect-timeout 2 --max-time 5 http://127.0.0.1:5984/_up >/dev/null 2>&1
+            then ready=1; break; fi
+            sleep 1
+          done
+          status=1
+          if [ "$ready" = 1 ]; then
+            node scripts/measure-drawing-selector.mjs http://127.0.0.1:5984 && status=0
+          else
+            echo "::error::CouchDB never became ready"
+            docker logs couch-selector
+          fi
+          docker rm -f couch-selector >/dev/null 2>&1 || true
+          exit $status
+
   # The CouchDB contract job (verify-access-model.sh, verify-jwt-model.sh) moved to the
   # backend repository's CI together with infra/ — the backend owns the CouchDB version and
   # configuration, so the gate lives where a change can originate.

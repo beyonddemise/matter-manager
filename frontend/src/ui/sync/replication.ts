@@ -19,6 +19,35 @@
  * @module
  */
 
+/**
+ * The id prefix of a layout's drawing (`drawing:<uuid>`, ADR 0023), the one kind of document the
+ * routine pull leaves on the server.
+ */
+export const DRAWING_ID_PREFIX = 'drawing:'
+
+/**
+ * Which documents the routine pull takes: everything except a layout drawing.
+ *
+ * A Mango selector, so that **CouchDB** applies it (`_changes?filter=_selector`) and a drawing,
+ * up to 2 MiB of SVG twice over, never crosses the wire. A function filter would not do: PouchDB
+ * reads the feed with whole documents and judges them in the browser, after the bytes arrived
+ * (spike #155).
+ *
+ * **It names the id, not the type.** A deletion is `{ _id, _rev, _deleted }` with no `type`, so
+ * a selector on `type` risks filtering out every tombstone, device deletions included, and a
+ * deleted device would come back unnoticed. The `_id` is the one field a tombstone always has.
+ *
+ * **`$not` wraps the field, not the operator.** The field-level `{ _id: { $not: { $regex } } }` is
+ * valid for CouchDB, but PouchDB's own matcher refuses it (`bad_request`), and PouchDB is what
+ * judges a local source. The top-level form means the same to both.
+ *
+ * Bandwidth, not a security boundary (ADR 0003): a member who can read the database can read the
+ * drawings, and fetches one by id when a layout is opened ({@link pullOnce} with `docIds`).
+ */
+export const ROUTINE_PULL_SELECTOR = {
+  $not: { _id: { $regex: `^${DRAWING_ID_PREFIX}` } },
+} as const
+
 /** What replication is doing, in terms an interface can show. */
 export type SyncState =
   /** Transferring. */
@@ -86,7 +115,12 @@ export interface Reachable {
 export interface Syncable {
   sync(
     remote: unknown,
-    options: { live: boolean; retry: boolean },
+    options: {
+      live: boolean
+      retry: boolean
+      /** Options for the pull direction alone; PouchDB merges them over the rest. */
+      pull?: { selector: typeof ROUTINE_PULL_SELECTOR }
+    },
   ): {
     on(event: 'change', handler: (info: SyncChange) => void): unknown
     on(event: 'denied', handler: (reason: unknown) => void): unknown
@@ -114,6 +148,13 @@ export interface OneShotOptions {
    * `filterChange`). Deletions pass through it too, as `{ _id, _rev, _deleted }`.
    */
   readonly filter?: (doc: ReplicatedDoc) => boolean
+  /**
+   * Which documents to take, judged by the source: against CouchDB, `_changes?filter=_selector`
+   * with this in the body, so what it excludes never crosses the wire.
+   */
+  readonly selector?: typeof ROUTINE_PULL_SELECTOR
+  /** Exactly these documents, judged by the source: `_changes?filter=_doc_ids` against CouchDB. */
+  readonly doc_ids?: string[]
 }
 
 /** A one-shot replication in flight, narrowed to the events this module reads. */
@@ -175,7 +216,13 @@ export function replicateProject(
     options.onState?.(next)
   }
 
-  const sync = local.sync(remote, { live: true, retry: true })
+  // The selector goes on the pull only. The push stays whole: a drawing written here, at import
+  // or when a save regenerates `woven.svg`, must reach the server.
+  const sync = local.sync(remote, {
+    live: true,
+    retry: true,
+    pull: { selector: ROUTINE_PULL_SELECTOR },
+  })
 
   sync.on('denied', () => report('denied', true))
 
@@ -317,6 +364,25 @@ export function pushOnce(
 }
 
 /**
+ * What a one-shot pull takes; nothing named means a routine pull (see {@link pullOnce}).
+ *
+ * A union rather than three optional fields because PouchDB honours only one: `doc_ids` silently
+ * beats a selector over HTTP, and a selector beside a function filter is an error.
+ */
+export type PullScope =
+  | { readonly filter?: never; readonly docIds?: never }
+  | { readonly filter: (doc: ReplicatedDoc) => boolean; readonly docIds?: never }
+  | { readonly docIds: readonly string[]; readonly filter?: never }
+
+/** The {@link OneShotOptions} that narrow a pull to its {@link PullScope}. */
+function pullNarrowing(scope: PullScope): Pick<OneShotOptions, 'filter' | 'selector' | 'doc_ids'> {
+  if (scope.filter !== undefined) return { filter: scope.filter }
+  // A copy: PouchDB sorts `doc_ids` in place while it derives the replication id.
+  if (scope.docIds !== undefined) return { doc_ids: [...scope.docIds] }
+  return { selector: ROUTINE_PULL_SELECTOR }
+}
+
+/**
  * Pulls one project's server changes once and resolves when this copy has them all.
  *
  * What the header's Refresh asks for. The live sync already pulls continuously; this is for
@@ -332,6 +398,15 @@ export function pushOnce(
  * every such pull walks the server's changes feed from the start; documents already here are
  * found by `revs_diff` and not fetched or written again.
  *
+ * **What it takes**, one of three, because PouchDB accepts only one way of narrowing a pull:
+ *
+ * - by default, {@link ROUTINE_PULL_SELECTOR}, as the live sync does. Refresh and key recovery
+ *   are routine pulls too, and neither is a reason to download every layout drawing (#143);
+ * - `docIds`, exactly those documents: how a layout's drawing is fetched when it is opened, and
+ *   all of a project's drawings for offline use. Judged by the server, like the selector;
+ * - `filter`, a function judged in this browser (see {@link OneShotOptions.filter}). The kept
+ *   copy's filter takes only devices and schema markers, so it leaves drawings behind too.
+ *
  * @returns how many documents were written here, which ones, and how many could not be
  *   (`failed`, PouchDB's `doc_write_failures`) — a caller that must know the copy is complete
  *   asks for zero
@@ -339,14 +414,14 @@ export function pushOnce(
 export function pullOnce(
   local: Syncable,
   remote: unknown,
-  options: { signal?: AbortSignal; filter?: (doc: ReplicatedDoc) => boolean } = {},
+  options: { readonly signal?: AbortSignal } & PullScope = {},
 ): Promise<{ pulled: number; failed: number; docIds: readonly string[] }> {
   return new Promise((resolve, reject) => {
     const pull = local.replicate.from(remote, {
       live: false,
       retry: false,
       checkpoint: false,
-      ...(options.filter === undefined ? {} : { filter: options.filter }),
+      ...pullNarrowing(options),
     })
     const onAbort = (): void => {
       pull.cancel()

@@ -4,9 +4,13 @@ Date: 2026-11-24
 
 ## Status
 
-Proposed (amends [0013](0013-minimal-runtime-dependencies.md),
+Accepted (amends [0013](0013-minimal-runtime-dependencies.md),
 [0021](0021-room-is-a-device-property.md) and [0022](0022-field-encryption-with-key-escrow.md)).
 Design: spec 2026-11-24, "SVG layouts". Issue #143, spike #155.
+
+2026-12-18: the product owner confirmed both deviations the spec asked about: a layout is two
+documents (`layout:<uuid>` and `drawing:<uuid>`), and positions are data in the head with the
+woven SVG derived from them.
 
 ## Context
 
@@ -43,8 +47,9 @@ ADR 0013 admits only when the platform is genuinely insufficient.
 3. **Rooms are derived from devices and layout heads** (amends 0021), so a floor plan can exist
    before the floor's first device.
 4. **The live pull excludes drawings** with
-   `{"_id": {"$not": {"$regex": "^drawing:"}}}`. The selector names the id, not the type, so a
-   deletion tombstone, which has no type, can never be filtered by accident. The push is
+   `{"$not": {"_id": {"$regex": "^drawing:"}}}`. The selector names the id, not the type, so a
+   deletion tombstone, which has no type, can never be filtered by accident (measured against
+   CouchDB 3.5.2 and 3.5.3: a `type` selector with `$ne` drops every tombstone). The push is
    unfiltered. A client fetches a drawing by `doc_ids` when a layout is opened, or all of a
    project's drawings on request, and keeps it.
 5. **Placements merge like remarks** (ADR 0010): a union by device, last-write-wins per entry,

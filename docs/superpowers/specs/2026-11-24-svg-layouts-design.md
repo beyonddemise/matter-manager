@@ -2,7 +2,7 @@
 
 Date: 2026-11-24
 Issue: [#143](https://github.com/beyonddemise/matter-manager/issues/143)
-Status: proposed (awaiting product-owner approval of the two deviations below)
+Status: accepted (the product owner confirmed both deviations below on 2026-12-18)
 Builds on: the #155 spike ([todo-143](../../tasks/todo-143.md)), the product-owner decision of
 2026-10-28 on #143, [ADR 0006](../../adr/0006-materialised-path-rooms.md),
 [ADR 0021](../../adr/0021-room-is-a-device-property.md),
@@ -37,7 +37,9 @@ the product owner and carries the spike's warning forward as a CI gate (see *CSP
 ## Deviations to confirm
 
 Two choices below go past the letter of the 2026-10-28 decision. Both are argued in place, and
-both need the product owner's yes before the first implementation PR.
+both needed the product owner's yes before the first implementation PR.
+
+**Confirmed by the product owner on 2026-12-18, both as written.**
 
 1. **A layout is two documents, not one** (see *Document shape*). A small head that always
    replicates, and a drawing that holds both SVGs and replicates only on demand. One document
@@ -205,15 +207,30 @@ The live sync (`replicateProject`, `local.sync(remote, …)`) gets a pull-only s
 local.sync(remote, {
   live: true,
   retry: true,
-  pull: { selector: { _id: { $not: { $regex: '^drawing:' } } } },
+  pull: { selector: { $not: { _id: { $regex: '^drawing:' } } } },
 })
 ```
+
+`$not` wraps the field rather than the operator. CouchDB accepts both forms and answers them
+alike, but PouchDB's own matcher refuses `{ _id: { $not: … } }` with `bad_request`, and PouchDB
+judges the selector whenever the source is a local database (corrected in PR 2; the selector is
+`ROUTINE_PULL_SELECTOR` in `ui/sync/replication.ts`).
 
 - **It filters on `_id`, not on `type`.** A deletion tombstone is `{_id, _rev, _deleted}` with
   no `type`. A `type`-based selector such as the spike's `{"kind": {"$ne": "layout"}}` risks
   filtering out *every* tombstone, device deletions included, if Mango's `$ne` does not match a
   missing field. Nobody would notice until a deleted device came back. The `_id` form has no
-  such case. PR 2 measures both against CouchDB 3.5.2 and pins the result in a test.
+  such case. PR 2 measured both against CouchDB 3.5.2 and 3.5.3: the `_id` selector lets
+  device and head tombstones through and leaves live and deleted drawings out; a
+  `{"type": {"$ne": …}}` selector drops every tombstone, because Mango's `$ne` does not match a
+  missing field; and the spike's `{"kind": {"$ne": "layout"}}` matches nothing in a database
+  where no document has a `kind`. `scripts/measure-drawing-selector.mjs` pins all four answers,
+  and CI runs it against the development CouchDB image.
+- **Every routine pull uses it, not only the live sync.** Refresh (`pullNow`) and key recovery
+  are one-shot `pullOnce` calls, and a pull without the selector would download every drawing.
+  `pullOnce` takes the selector by default, `docIds` for the on-demand fetch, or a function
+  `filter` (the kept copy's, which takes only devices and schema markers) — one of the three,
+  because PouchDB honours only one.
 - **The push stays unfiltered.** A writer's new or regenerated drawing must reach the server.
 - **Changing the filter changes the replication id**, so each client's first sync after PR 2
   walks the changes feed again from zero. Nothing is re-downloaded (`revs_diff` answers "have
@@ -618,8 +635,8 @@ Both are built as a `Blob` and downloaded through an object URL, as the existing
 | Domain | `WovenDevice` projection: a device with every field set yields exactly the allowed fields | `test/domain/layouts/project.test.ts` |
 | Domain | `roomsOf` with heads; `renameRoom` plans head writes for the subtree and nothing outside it; retry after a partial rename | `test/domain/rooms/*.test.ts` |
 | Data (node, memory PouchDB) | Layout repository: create drawing then head, rollback on head failure, refused when locked; on-demand pull by `doc_ids`; local drawing deleted when the head's deletion arrives | `test/data/layouts.test.ts` |
-| Data | Pull selector with PouchDB→PouchDB: devices, heads and **device tombstones** replicate, drawings do not | `test/data/replication-selector.test.ts` |
-| CouchDB contract | The same selector against real CouchDB 3.5.2 `_changes?filter=_selector`, tombstones included, and the measured result for a `type`-based selector | CI couch-smoke job, or the backend contract suite |
+| Browser | Pull selector with PouchDB→PouchDB: devices, heads and **device tombstones** replicate, drawings do not; `pullOnce` by `docIds` fetches one drawing. Against a recording HTTP server: the pull's `_changes` is `POST ?filter=_selector` with the selector in the body, never a function filter | `frontend/test/ui/sync/replication-selector.browser.test.ts` (replication is wired in `ui/sync`, and its tests run in a browser) |
+| CouchDB contract | The same selector against real CouchDB 3.5.2 `_changes?filter=_selector`, tombstones included, and the measured result for a `type`-based selector | `scripts/measure-drawing-selector.mjs`, run by CI's container-images job |
 | Browser | Sanitiser: the spike's hostile SVG plus a corpus (event handlers, `javascript:` and `data:text/html` hrefs, `<animate>`/`<set>` rewriting `href`, `foreignObject`, external `<use>`/`<image>`, `@import`, `url()` in style, nested `data:image/svg+xml`, `mm-` names, DOCTYPE entities). Each is removed and counted | `test/ui/layouts/sanitise.browser.test.ts` |
 | Browser | Sanitiser keeps real plans intact: the six spike plans render with the same element count, minus what is listed as removed | same |
 | Browser | Weave: a name with `</title><script>`, `"&<>`, a C0 control, 300 characters, right-to-left text; the output parses as XML, round-trips the name, and passes `checkWovenGroup`; `sanitisePlan(weave(p))` equals `sanitisePlan(p)`; a forged group in a stored drawing is removed; deterministic bytes; no code or serial in the output. A plan whose `<style>` holds `g, a, circle { display: none !important; fill: none !important }` still shows every marker in the woven file, measured with `getComputedStyle` and `getBBox` | `test/ui/layouts/weave.browser.test.ts` |
