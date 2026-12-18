@@ -2500,6 +2500,10 @@
   <source>The plan was not deleted: deleting it needs a connection. Try again when you are online.</source>
   <target>Der Plan wurde nicht gelöscht: Zum Löschen ist eine Verbindung nötig. Versuchen Sie es erneut, wenn Sie online sind.</target>
 </trans-unit>
+<trans-unit id="s79f11c89faa8596a">
+  <source>The drawing of this plan is incomplete and cannot be shown.</source>
+  <target>Die Zeichnung dieses Plans ist unvollständig und kann nicht angezeigt werden.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

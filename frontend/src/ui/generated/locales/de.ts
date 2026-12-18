@@ -300,6 +300,7 @@
 's773dfa44ec43dd62': `Dieses Projekt aktiv halten`,
 's776abc76a65f82f4': `Ihre Projekte auf dem Server werden dann schreibgeschützt.`,
 's7935a54dc55bda4e': `Die Projekte über dem Limit sind nur lesbar, werden dann archiviert und 90 Tage später gelöscht.`,
+'s79f11c89faa8596a': `Die Zeichnung dieses Plans ist unvollständig und kann nicht angezeigt werden.`,
 's7a90628d47e6474f': `Dies ist kein Matter-Einrichtungscode, den diese Version lesen kann.`,
 's7aa73a226fe11914': `Zurück zu den Geräten`,
 's7b7163270e57e8b4': `Aktualisieren`,

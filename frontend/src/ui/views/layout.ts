@@ -34,12 +34,20 @@ import { roomBreadcrumb } from './room-breadcrumb.js'
  * - `downloading`: not here; fetching it by id.
  * - `offline`: not here, and the fetch failed: it downloads the next time this device is online.
  * - `missing`: the server has none either: deleted on another device.
+ * - `incomplete`: here, even after a fetch, but without `plan.svg`: nothing can show it.
  * - `rendering`: here; being sanitised into the canvas.
  * - `shown`: on screen.
  * - `unshowable`: here, but the sanitiser refused it.
  */
 type PlanState =
-  'checking' | 'downloading' | 'offline' | 'missing' | 'rendering' | 'shown' | 'unshowable'
+  | 'checking'
+  | 'downloading'
+  | 'offline'
+  | 'missing'
+  | 'incomplete'
+  | 'rendering'
+  | 'shown'
+  | 'unshowable'
 
 /**
  * One layout, `#/layouts/:id` (#143, spec *Viewing*): the plan with a marker per placed device,
@@ -239,7 +247,9 @@ export class LayoutView extends LitElement {
       const opened = await layouts.openDrawing(id, fetch)
       if (generation !== this.generation) return
       if (opened.kind === 'local') this.showPicture(opened.drawing.plan)
-      else this.plan = opened.kind === 'missing' ? 'missing' : 'offline'
+      // Spelled out per kind: only `unavailable` may wait for the network; the others never show.
+      else if (opened.kind === 'unavailable') this.plan = 'offline'
+      else this.plan = opened.kind
     } catch {
       // The local read failed: the same sentence as offline would be a lie, and there is no
       // better one than "cannot be shown". Logged by nothing, for the reason above.
@@ -329,7 +339,8 @@ export class LayoutView extends LitElement {
             : nothing
         }
         ${
-          (this.plan === 'missing' || this.plan === 'unshowable') && projectIsEditable()
+          (this.plan === 'missing' || this.plan === 'incomplete' || this.plan === 'unshowable') &&
+          projectIsEditable()
             ? html`<div class="wa-cluster">
                 <wa-button
                   data-delete-layout
@@ -362,6 +373,8 @@ export class LayoutView extends LitElement {
         return msg('The plan downloads the next time this device is online.')
       case 'missing':
         return msg('The drawing of this plan was deleted on another device.')
+      case 'incomplete':
+        return msg('The drawing of this plan is incomplete and cannot be shown.')
       case 'unshowable':
         return msg('This plan cannot be shown.')
       default:

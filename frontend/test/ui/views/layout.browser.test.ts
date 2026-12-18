@@ -309,6 +309,28 @@ describe('a layout whose drawing is not here yet', () => {
     expect(await repos.layouts.get(LAYOUT)).toBeDefined()
   })
 
+  it('says the drawing is incomplete when it has no plan, even after a fetch, and offers Delete', async () => {
+    // A drawing some client wrote without `plan.svg`: neither loading nor offline, and never
+    // going to show (the repository answers `incomplete`).
+    await importInto(projectRepositories(server))
+    await PouchDB.replicate(server, local, { doc_ids: [LAYOUT] })
+    const { _attachments, ...bare } = (await server.get(
+      `drawing:${UUID}`,
+    )) as PouchDB.Core.Document<object> & { _attachments?: unknown }
+    await server.put(bare)
+    let fetches = 0
+    const element = await view(async (ids) => {
+      fetches += 1
+      await fromServer(ids)
+    })
+    await settled(element, 'incomplete')
+    expect(fetches).toBe(1)
+    expect(text(element.querySelector('[data-plan-status]'))).toBe(
+      'The drawing of this plan is incomplete and cannot be shown.',
+    )
+    expect(element.querySelector('[data-delete-layout]')).not.toBeNull()
+  })
+
   it('offers no Delete to someone who may only read', async () => {
     await importInto(projectRepositories(server))
     await PouchDB.replicate(server, local, { doc_ids: [LAYOUT] })
