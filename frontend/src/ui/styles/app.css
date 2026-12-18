@@ -871,6 +871,15 @@ layout-view {
   font-size: var(--wa-font-size-l);
 }
 
+/* A plan is drawn for paper: dark walls and labels over transparent areas. Its ground stays
+   light and opaque in both schemes, or the dark theme's surface would swallow the drawing, and
+   `color-scheme: light` keeps anything the plan leaves to the user agent on the light side too. */
+mm-plan-canvas {
+  color-scheme: light;
+  background-color: var(--wa-color-gray-95);
+  border-radius: var(--wa-border-radius-s);
+}
+
 /* The canvas's box and the marker layer share one box, so a percentage of one is a percentage
    of the other. */
 .app-plan {

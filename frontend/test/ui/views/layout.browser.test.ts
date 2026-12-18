@@ -160,6 +160,24 @@ describe('a layout with its drawing here', () => {
     expect(canvas.shadowRoot?.querySelector('#wall')).not.toBeNull()
   })
 
+  it('draws the plan on paper that stays light in dark mode', async () => {
+    // A plan is drawn for paper: dark strokes and labels over transparent areas. On the dark
+    // theme's surface those would vanish, so the canvas keeps a light, opaque ground.
+    document.documentElement.classList.add('wa-dark')
+    try {
+      const element = await view()
+      await settled(element, 'shown')
+      const canvas = element.querySelector('mm-plan-canvas') as HTMLElement
+      const ground = getComputedStyle(canvas).backgroundColor
+      const [r, g, b, a = 1] = (ground.match(/[\d.]+/g) ?? []).map(Number)
+      expect(a).toBe(1)
+      expect(Math.min(r ?? 0, g ?? 0, b ?? 0)).toBeGreaterThan(230)
+      expect(getComputedStyle(canvas).colorScheme).toBe('light')
+    } finally {
+      document.documentElement.classList.remove('wa-dark')
+    }
+  })
+
   it('draws a marker per placed device in the room, a link to it, in name order', async () => {
     const element = await view()
     await settled(element, 'shown')

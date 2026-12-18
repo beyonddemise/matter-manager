@@ -149,11 +149,25 @@ for (const path of ['/', '/add', '/settings']) {
  * layout view must render it having made **zero** cross-origin requests: the sanitiser removes
  * them, and the policy would block what it missed.
  */
-const FIXTURE_PLAN = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 400 200">
-  <style>@import url(https://probe.invalid/plan.css); .wall { fill: url(https://probe.invalid/fill.svg#p) }</style>
-  <rect id="probe-wall" class="wall" width="400" height="200" stroke="black"/>
-  <image href="https://probe.invalid/photo.png" width="10" height="10"/>
-  <use xlink:href="https://probe.invalid/sprite.svg#door"/>
+const FIXTURE_PLAN = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 500">
+  <style>
+    @import url(https://probe.invalid/plan.css);
+    .kitchen { fill: #fdf1d6 }
+    .living { fill: #e3f0fb }
+    .wall { fill: none; stroke: #2b2b2b; stroke-width: 8 }
+    .label { font: 22px sans-serif; fill: #444 }
+    .hostile { fill: url(https://probe.invalid/fill.svg#p) }
+  </style>
+  <g transform="translate(20 20)">
+    <rect class="kitchen" width="300" height="460"/>
+    <rect class="living" x="300" width="460" height="460"/>
+    <path id="probe-wall" class="wall" d="M0 0 H760 V460 H0 Z M300 0 V180 M300 260 V460"/>
+    <text class="label" x="30" y="40">Kitchen</text>
+    <text class="label" x="330" y="40">Living room</text>
+    <rect class="hostile" x="700" y="400" width="10" height="10"/>
+    <image href="https://probe.invalid/photo.png" width="10" height="10"/>
+    <use xlink:href="https://probe.invalid/sprite.svg#door"/>
+  </g>
   <script>fetch('https://probe.invalid/script')</script>
 </svg>`
 

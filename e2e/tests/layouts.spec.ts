@@ -10,7 +10,11 @@ import { expect, goOffline, openSignedIn, test } from './fixtures'
  */
 
 const PLAN = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
-  <rect id="e2e-wall" width="400" height="200" fill="#dddddd" stroke="#333333"/>
+  <style>.room { stroke: none } .wall { fill: none; stroke: #333333; stroke-width: 4 }</style>
+  <rect class="room" fill="#fdf1d6" width="160" height="200"/>
+  <rect class="room" fill="#e3f0fb" x="160" width="240" height="200"/>
+  <path id="e2e-wall" class="wall" d="M0 0 H400 V200 H0 Z M160 0 V80 M160 120 V200"/>
+  <text x="12" y="24" font-family="sans-serif" font-size="14" fill="#444444">Kitchen</text>
   <script>window.__planRan = true</script>
 </svg>`
 
