@@ -101,6 +101,13 @@ function forcedStyle(paint: Readonly<Record<string, string>>): string {
     opacity: '1',
     transform: 'none',
     'pointer-events': 'auto',
+    // The plan's CSS may clip, mask, filter or fade: the sanitiser keeps those properties for the
+    // plan's own drawing, and they would reach a marker as well (security review of #461).
+    'clip-path': 'none',
+    mask: 'none',
+    filter: 'none',
+    'fill-opacity': '1',
+    'stroke-opacity': '1',
     ...paint,
   }
   return Object.entries(declarations)
@@ -169,7 +176,14 @@ function link(
       cy: number(y),
       r: number(radius),
       ...paint,
-      style: forcedStyle(paint),
+      // Geometry is CSS too (`circle { r: 0 }`), so the position and size are forced as well.
+      // `px` is one user unit inside an SVG, so these are the attributes' values exactly.
+      style: forcedStyle({
+        cx: `${number(x)}px`,
+        cy: `${number(y)}px`,
+        r: `${number(radius)}px`,
+        ...paint,
+      }),
     }),
   )
   return anchor

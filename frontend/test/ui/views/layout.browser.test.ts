@@ -19,6 +19,7 @@ import {
   type LayoutHead,
   type Unsaved,
 } from '../../../src/domain/index.js'
+import { PROJECT_DATA_CHANGED } from '../../../src/ui/current-project.js'
 import { useProjectDatabase } from '../../../src/ui/db/project-database.js'
 import { PlanCanvas } from '../../../src/ui/layouts/plan-canvas.js'
 import { wovenFromOf } from '../../../src/ui/layouts/weave.js'
@@ -478,6 +479,19 @@ describe('placing devices', () => {
     expect(document.activeElement).toBe(lamp)
   })
 
+  it('says so when a marker cannot move further, rather than repeating itself', async () => {
+    const element = await placing()
+    await select(element, 'kitchen')
+    await userEvent.keyboard(
+      '{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}',
+    )
+    await element.updateComplete
+    expect(announced(element)).toBe('Kitchen light, 100% across, 50% down')
+    await userEvent.keyboard('{ArrowRight}')
+    await element.updateComplete
+    expect(announced(element)).toBe('Kitchen light, 100% across, 50% down, at the edge of the plan')
+  })
+
   it('returns a marker to where it was with Escape', async () => {
     const element = await placing()
     await select(element, 'kitchen')
@@ -562,6 +576,103 @@ describe('placing devices', () => {
       expect(top).toBeCloseTo(75, 0)
       expect(announced(element)).toBe('Floor lamp, 25% across, 75% down')
     }
+  })
+
+  /** A pointer event at a fraction of the plan's box. */
+  const pointer = (
+    element: LayoutView,
+    type: string,
+    pointerId: number,
+    across: number,
+    down: number,
+  ) => {
+    const box = (element.querySelector('.app-plan') as HTMLElement).getBoundingClientRect()
+    return new PointerEvent(type, {
+      bubbles: true,
+      pointerId,
+      button: 0,
+      clientX: box.left + box.width * across,
+      clientY: box.top + box.height * down,
+    })
+  }
+
+  /** Replication changed the devices: the view reads them again, as on a live pull. */
+  const replicated = async (element: LayoutView, change: () => Promise<unknown>) => {
+    await change()
+    window.dispatchEvent(new Event(PROJECT_DATA_CHANGED))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await element.updateComplete
+  }
+
+  it('keeps dragging the same device when a rename reorders the markers mid-drag', async () => {
+    const element = await placing()
+    await select(element, 'lamp')
+    await userEvent.keyboard('{Enter}')
+    // Markers in name order: Floor lamp, Kitchen light. The kitchen light is dragged.
+    const kitchen = marker(element, 'kitchen') as HTMLButtonElement
+    kitchen.dispatchEvent(pointer(element, 'pointerdown', 1, 0.5, 0.5))
+    // Renamed elsewhere so that it now sorts after the kitchen light.
+    await replicated(element, async () => {
+      const lamp = (await repos.devices.get(documentId('device', 'lamp'))) as DeviceDocument
+      await repos.devices.save({ ...lamp, name: 'Zed lamp' })
+    })
+    expect(marker(element, 'kitchen')).toBe(kitchen)
+    kitchen.dispatchEvent(pointer(element, 'pointermove', 1, 0.1, 0.2))
+    kitchen.dispatchEvent(pointer(element, 'pointerup', 1, 0.1, 0.2))
+    await element.updateComplete
+    expect(position(marker(element, 'kitchen'))).toEqual(['10%', '20%'])
+    expect(position(marker(element, 'lamp'))).toEqual(['50%', '50%'])
+  })
+
+  it('ends a drag whose marker went away, so the next drag works', async () => {
+    const element = await placing()
+    await select(element, 'lamp')
+    await userEvent.keyboard('{Enter}')
+    const kitchen = marker(element, 'kitchen') as HTMLButtonElement
+    kitchen.dispatchEvent(pointer(element, 'pointerdown', 1, 0.5, 0.5))
+    // Deleted elsewhere mid-drag: its marker leaves the page, and with it the pointer capture.
+    // The browser then sends the release to the document, not to the gone marker.
+    await replicated(element, async () => {
+      await repos.devices.remove(
+        (await repos.devices.get(documentId('device', 'kitchen'))) as DeviceDocument,
+      )
+    })
+    expect(marker(element, 'kitchen')).toBeNull()
+    document.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1, bubbles: true }))
+    const lamp = marker(element, 'lamp') as HTMLButtonElement
+    // Another pointer: a stuck drag of pointer 1 would refuse it.
+    lamp.dispatchEvent(pointer(element, 'pointerdown', 2, 0.5, 0.5))
+    lamp.dispatchEvent(pointer(element, 'pointermove', 2, 0.3, 0.3))
+    await element.updateComplete
+    expect(position(marker(element, 'lamp'))).toEqual(['30%', '30%'])
+  })
+
+  it('offers no Place to a device whose id a selector or a placement key cannot hold', async () => {
+    // A direct write or another client: a device id that is not letters, digits, - and _.
+    await local.put({ ...complete('x', 'Odd device', 'Ground Floor'), _id: 'device:a"]' })
+    const element = await placing()
+    const odd = [...element.querySelectorAll('[data-unplaced] li')].find((li) =>
+      text(li).includes('Odd device'),
+    ) as HTMLElement
+    expect(odd).toBeDefined()
+    expect(odd.querySelector('[data-place]')).toBeNull()
+    // Every other device can still be placed and focused.
+    await select(element, 'lamp')
+  })
+
+  it('saves even when the stored head carries a placement key no device can have', async () => {
+    const stored = await local.get(LAYOUT)
+    await local.put({
+      ...stored,
+      placements: { kitchen: { x: 100, y: 50, at: AT }, 'a"]': { x: 1, y: 1, at: AT } },
+    })
+    const element = await placing()
+    await select(element, 'lamp')
+    await userEvent.keyboard('{Enter}')
+    ;(element.querySelector('[data-save-placing]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-place-devices]') !== null, 'not saved')
+    const raw = (await local.get(LAYOUT)) as unknown as LayoutHead
+    expect(Object.keys(raw.placements).sort()).toEqual(['kitchen', 'lamp'])
   })
 
   it('drags a marker with one pointer, and ignores a second pointer meanwhile', async () => {
