@@ -19,6 +19,7 @@ import type { LocalCache, LocalProjectEntry, ServerProject } from '../data/index
 import { DEFAULT_PLAN, type Plan } from '../domain/plan.js'
 import type { Account } from './account-state.js'
 import type { Billing } from './billing.js'
+import { LOCAL_DATABASE_NAME } from './current-project.js'
 import {
   cachedAccount,
   cachedBilling,
@@ -39,6 +40,13 @@ export interface ProjectFacts {
    * project, #389), because it may already hold what would be made.
    */
   readonly localUnreadable?: true
+  /**
+   * Set when the first-run catalogue, `project_local`, is indexed for another account and so left
+   * out of {@link local} (#391). The views open it by name when nothing else matches
+   * (`resolveCurrentProject`), so hiding it from the list alone would still show that account's
+   * devices; this says the name is not this account's to fall back to.
+   */
+  readonly catalogueHidden?: true
   /** The fresh list, or the last one heard, or `undefined` when none ever was. */
   readonly server: readonly ListedProject[] | undefined
   /** Whether {@link server} is the remembered list rather than this session's answer. */
@@ -168,7 +176,9 @@ export async function readProjectFacts(
   // Another account's entries are not this account's to see: an entry stamped with a different
   // `sub` is left out of the list — and so out of the plan count — while its data stays on the
   // device (hiding is listing; removal is a sign-out's decision). An unstamped entry predates
-  // the stamp or was made signed out, and shows for everyone. Signed out, nothing is hidden:
+  // the stamp or was made signed out, and shows until the first account signed in here claims
+  // it (`claimUnstampedProjects`, #391), which the shell does before this read whenever the
+  // account is known; a downloaded copy is never claimed. Signed out, nothing is hidden:
   // there is nobody to hide it from, and a profile a half-failed sign-out left behind names
   // nobody who is still here. Signed in with no profile yet - a fresh sign-in forgets it, so the
   // next person is never shown as the last - every stamped entry is somebody else's until the
@@ -177,6 +187,10 @@ export async function readProjectFacts(
   const visible = signedIn
     ? local.filter((entry) => entry.account === undefined || entry.account === sub)
     : local
+  // The catalogue is the views' fallback by name, so its being hidden has to be said (#391).
+  const catalogueHidden = local.some(
+    (entry) => entry.dbName === LOCAL_DATABASE_NAME && !visible.includes(entry),
+  )
   // A project marked `accessRemoved` was not in the last list heard; it is not part of it.
   const lastHeard = cachedList.filter((project) => !project.accessRemoved).map(listed)
   // An empty remembered list cannot be told from none (the cache has no "heard" marker), and the
@@ -188,6 +202,7 @@ export async function readProjectFacts(
   return {
     local: visible,
     ...(localUnreadable ? { localUnreadable: true as const } : {}),
+    ...(catalogueHidden ? { catalogueHidden: true as const } : {}),
     server,
     serverStale: fresh === undefined,
     plan: cachedPlan(profile),

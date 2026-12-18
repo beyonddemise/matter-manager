@@ -4,6 +4,7 @@ import {
   CURRENT_PROJECT_KEY,
   LOCAL_DATABASE_NAME,
   LOCAL_PROJECT_ID,
+  NO_PROJECT_DATABASE_NAME,
   readCurrentProjectId,
   resolveCurrentProject,
   writeCurrentProjectId,
@@ -160,6 +161,28 @@ describe('which project the views open', () => {
       id: LOCAL_DATABASE_NAME,
       editable: true,
     })
+  })
+
+  it('never falls back to the catalogue when it is another account’s (#391)', () => {
+    // The catalogue is indexed for somebody else, so it is hidden from this account's model;
+    // falling back to it by name would show that account's devices all the same. An empty,
+    // read-only stand-in opens instead, and the stored choice is left as it was.
+    const hidden = { catalogueHidden: true }
+    expect(resolveCurrentProject(LOCAL_PROJECT_ID, model(), hidden)).toEqual({
+      dbName: NO_PROJECT_DATABASE_NAME,
+      id: LOCAL_PROJECT_ID,
+      editable: false,
+    })
+    expect(resolveCurrentProject('project_local_x', model(), hidden).dbName).toBe(
+      NO_PROJECT_DATABASE_NAME,
+    )
+  })
+
+  it('still prefers this account’s own project when the catalogue is another’s (#391)', () => {
+    const current = resolveCurrentProject('gone', model({ local: [entry()] }), {
+      catalogueHidden: true,
+    })
+    expect(current.dbName).toBe('project_local_a')
   })
 
   it('opens a lapsed owner’s server project read-only', () => {

@@ -58,6 +58,7 @@ function fakeCache(initial?: CachedEscrowKey, broken = false) {
     readLocalProjects: unused,
     addLocalProject: unused,
     updateLocalProject: unused,
+    claimLocalProject: unused,
     removeLocalProject: unused,
     clear: unused,
     async readEscrowKey() {

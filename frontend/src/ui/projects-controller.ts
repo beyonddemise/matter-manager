@@ -43,6 +43,7 @@ import {
 } from './default-project.js'
 import {
   adoptLegacyCatalogue,
+  claimUnstampedProjects,
   createLocalProject,
   detachServerCopy,
   type KeptCopyPull,
@@ -552,6 +553,12 @@ export class ProjectsController implements ReactiveController {
     await adoptLegacyCatalogue(defaultProjectName(), store, {
       adoptEmpty: checked === false && open,
     }).catch(() => undefined)
+    // What was made while nobody was signed in becomes the first signed-in account's, so the
+    // next account on this browser does not see it (#391). After adoption, which may just have
+    // indexed the catalogue unstamped; before the facts, so this read already lists it as
+    // claimed. A no-op until the profile says whose session this is. A failure leaves the
+    // entries unstamped, and the next read tries again.
+    if (signedIn) await claimUnstampedProjects(store).catch(() => undefined)
     const fresh = this.host.session === 'signed-in' ? this.fresh : undefined
     // Its epoch with it: a newer list landing while this reads must not vouch for this one.
     const freshAsked = this.freshEpoch
@@ -733,7 +740,9 @@ export class ProjectsController implements ReactiveController {
     if (projectActionRunning()) return
     const model = projectsModel(this.input())
     const stored = readCurrentProjectId(() => localStorage)
-    const current = resolveCurrentProject(stored, model)
+    const current = resolveCurrentProject(stored, model, {
+      catalogueHidden: (this.facts ?? NO_FACTS).catalogueHidden === true,
+    })
     // The *choice* is corrected too, not only the database: a stored id that matches nothing
     // would be re-resolved, and fall back again, on every load. Not while the account is
     // pending: the stored project may be this account's, hidden only until its profile arrives,

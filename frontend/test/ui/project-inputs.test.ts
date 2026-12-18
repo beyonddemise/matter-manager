@@ -87,6 +87,29 @@ describe('whose local projects are listed', () => {
     expect(facts.accountPending).toBe(true)
   })
 
+  it('says when the catalogue is hidden, so nothing falls back to it by name (#391)', async () => {
+    await cache.addLocalProject(stamped('project_local', 'Their catalogue', 'github|2'))
+    await cache.writeProfile({ sub: 'google|1', plan: 'free', fetchedAt: FETCHED })
+
+    const facts = await readProjectFacts(cache, undefined, true)
+
+    expect(facts.local.map((entry) => entry.dbName)).not.toContain('project_local')
+    expect(facts.catalogueHidden).toBe(true)
+  })
+
+  it('does not call the catalogue hidden when it is this account’s (#391)', async () => {
+    await cache.addLocalProject(stamped('project_local', 'My catalogue', 'google|1'))
+    await cache.writeProfile({ sub: 'google|1', plan: 'free', fetchedAt: FETCHED })
+
+    expect((await readProjectFacts(cache, undefined, true)).catalogueHidden).toBeUndefined()
+  })
+
+  it('does not call the catalogue hidden signed out, where nothing is hidden (#391)', async () => {
+    await cache.addLocalProject(stamped('project_local', 'Their catalogue', 'github|2'))
+
+    expect((await readProjectFacts(cache, undefined, false)).catalogueHidden).toBeUndefined()
+  })
+
   it('shows everything signed out', async () => {
     const facts = await readProjectFacts(cache, undefined, false)
 

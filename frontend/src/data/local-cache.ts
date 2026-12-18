@@ -245,8 +245,9 @@ export interface LocalProjectEntry {
   /**
    * The signed-in account (the profile's `sub`) that put this entry in the index — whose copy
    * it is, not who owns the project on the server (`role` speaks to that). Absent on an entry
-   * made while signed out, which is the device's and everyone's, and on entries that predate
-   * the field. The projects page hides an entry whose account is somebody else's; the data
+   * made while signed out, and on entries that predate the field, until the first account
+   * signed in here claims a local-only one ({@link LocalCache.claimLocalProject}, #391). The
+   * projects page hides an entry whose account is somebody else's; the data
    * itself stays on the device (hiding is listing, removal is a sign-out's decision).
    */
   readonly account?: string
@@ -381,6 +382,17 @@ export interface LocalCache {
    * meanwhile — a promotion's `projectId` — survives, where rewriting a snapshot would drop it.
    */
   updateLocalProject(dbName: string, patch: LocalProjectPatch): Promise<void>
+  /**
+   * Stamps an entry with `account` if, and only if, it has no account yet (#391): the first
+   * account signed in on this device claims what was made while nobody was, so the next one
+   * does not see it. Does nothing for a name that is not indexed, or an entry already stamped.
+   *
+   * Why its own operation rather than {@link updateLocalProject}: a patch would overwrite a stamp
+   * another tab wrote since the caller read the entry. Here the "unstamped" test is made on the
+   * entry as stored at the write, under the same compare-and-swap on its `_rev`, so of two tabs
+   * claiming for two accounts exactly one wins and the other leaves the entry alone.
+   */
+  claimLocalProject(dbName: string, account: string): Promise<void>
   /** Removes an entry, if there is one. Does not touch the database itself. */
   removeLocalProject(dbName: string): Promise<void>
   /**
@@ -469,7 +481,9 @@ export function localCache(database: PouchDB.Database): LocalCache {
    * Replaces, changes or deletes one index entry, retrying when another tab wins the revision.
    *
    * Same retry as {@link amend}, over a different key range: `change` receives the stored entry
-   * (or `undefined`) and returns what to store, or `undefined` to delete it.
+   * (or `undefined`) and returns what to store, or `undefined` to delete it. Returning the very
+   * entry it was given means "leave it": nothing is written, so a conditional change such as
+   * {@link LocalCache.claimLocalProject} costs no revision when its condition does not hold.
    */
   const rewriteEntry = async (
     dbName: string,
@@ -488,8 +502,9 @@ export function localCache(database: PouchDB.Database): LocalCache {
         _id?: string
         _rev?: string
       }
-      const changed = change(stored === undefined ? undefined : (entry as LocalProjectEntry))
-      if (changed === undefined && stored === undefined) return
+      const given = stored === undefined ? undefined : (entry as LocalProjectEntry)
+      const changed = change(given)
+      if (changed === given) return
       try {
         await database.put({
           ...(changed ?? {}),
@@ -670,6 +685,12 @@ export function localCache(database: PouchDB.Database): LocalCache {
         }
         return merged as unknown as LocalProjectEntry
       })
+    },
+
+    async claimLocalProject(dbName: string, account: string): Promise<void> {
+      await rewriteEntry(dbName, (stored) =>
+        stored === undefined || stored.account !== undefined ? stored : { ...stored, account },
+      )
     },
 
     async removeLocalProject(dbName: string): Promise<void> {

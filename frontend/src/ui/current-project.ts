@@ -23,6 +23,17 @@ export const LOCAL_PROJECT_ID = 'local'
 /** The database the first-run catalogue has always lived in. Unchanged, so nothing moves. */
 export const LOCAL_DATABASE_NAME = 'project_local'
 
+/**
+ * What the views open when this account has no project on this device and the catalogue is
+ * another account's (#391): an empty database, opened read-only, so nothing is shown that is not
+ * this account's and nothing can be recorded where no project would list it.
+ *
+ * Named outside both `project_` ranges on purpose. Not local-only, so signing out removes it like
+ * any database the session opened (`removeLocalDatabases`); and never a server project's name, so
+ * replication and the index never mistake it for one.
+ */
+export const NO_PROJECT_DATABASE_NAME = 'mm-no-project'
+
 export const CURRENT_PROJECT_KEY = 'matter-manager.project'
 
 /**
@@ -87,14 +98,24 @@ export function writeCurrentProjectId(
  * device are candidates.
  *
  * When nothing matches — a copy removed, signed out, a stale id — it falls back to the first
- * local-only project (always editable), then to any copy, then to the first-run catalogue.
+ * local-only project (always editable), then to any copy, then to the first-run catalogue, or,
+ * when that is another account's ({@link NO_PROJECT_DATABASE_NAME}), to an empty read-only one.
  * **Never an empty answer**: a view handed no database shows an empty catalogue, which looks
  * exactly like having lost everything.
  *
  * `editable` is the model's: that is how a lapsed owner's server project, or an archived one's
  * copy, comes to open read-only.
+ *
+ * @param storedId the stored choice ({@link readCurrentProjectId})
+ * @param model the page's model, built from the projects this account may see
+ * @param options.catalogueHidden whether `project_local` is indexed for another account
+ *   (`ProjectFacts.catalogueHidden`), so the last fallback must not be it
  */
-export function resolveCurrentProject(storedId: string, model: ProjectsModel): CurrentTarget {
+export function resolveCurrentProject(
+  storedId: string,
+  model: ProjectsModel,
+  { catalogueHidden = false }: { readonly catalogueHidden?: boolean } = {},
+): CurrentTarget {
   const onDevice = [...model.owned, ...model.shared].filter((row) => row.location !== 'server')
   const wanted = storedId === LOCAL_PROJECT_ID ? LOCAL_DATABASE_NAME : storedId
   const chosen =
@@ -106,6 +127,11 @@ export function resolveCurrentProject(storedId: string, model: ProjectsModel): C
     onDevice.find((row) => row.projectId === undefined) ??
     onDevice[0]
   if (chosen === undefined) {
+    // The catalogue by name only while it is nobody else's: hidden from this account's list, it
+    // is another account's project, and opening it would show their devices all the same (#391).
+    // The stored choice is kept as the id, so nothing is written over it: it may be the other
+    // account's, who would find it again on signing back in.
+    if (catalogueHidden) return { dbName: NO_PROJECT_DATABASE_NAME, id: storedId, editable: false }
     return { dbName: LOCAL_DATABASE_NAME, id: LOCAL_DATABASE_NAME, editable: true }
   }
   return { dbName: chosen.dbName, id: chosen.projectId ?? chosen.dbName, editable: chosen.editable }

@@ -148,6 +148,41 @@ export const localProjectDefaults: LocalProjectDependencies = {
   projectKeys: mintProjectKeys,
 }
 
+/**
+ * Claims every local-only project nobody's account put in the index for the signed-in account
+ * (#391), so a local project is listed only for the account that put it on this device.
+ *
+ * Unstamped entries were made while nobody was signed in, before stamps existed, or by an
+ * adoption that could not learn the account (`adoptLegacyCatalogue`). ADR 0024 attributes such
+ * legacy data to the account at first sign-in; until this stamp, the listing showed it to every
+ * account that signed in here, the next person on a shared browser included.
+ *
+ * Only on the word of the cached profile, never a fetch: the claim runs on every read, offline
+ * too, and a profile is cached only for this session's token (`pouchRefreshTokenStore` forgets
+ * the last one when another token is stored), so it names this session's account or nobody.
+ * Signed out there is nobody to claim for, and a profile a half-failed sign-out left behind
+ * names somebody who is no longer here.
+ *
+ * Only local-only databases, judged by name (`isLocalOnlyDatabase`): a downloaded server copy is
+ * the server project's, whoever's session fetched it, and claiming it would hide a shared
+ * project from its other members on this device. Each stamp is written by
+ * `LocalCache.claimLocalProject`, which never overwrites a stamp another tab wrote first.
+ *
+ * @param deps the index and the session, injectable like the rest of this module
+ */
+export async function claimUnstampedProjects(
+  deps: LocalProjectDependencies = localProjectDefaults,
+): Promise<void> {
+  if (!(await deps.signedIn())) return
+  const cache = deps.cache()
+  const account = (await cache.readProfile())?.sub
+  if (account === undefined) return
+  const unclaimed = (await cache.readLocalProjects()).filter(
+    (entry) => entry.account === undefined && isLocalOnlyDatabase(entry.dbName),
+  )
+  for (const entry of unclaimed) await cache.claimLocalProject(entry.dbName, account)
+}
+
 /** An optional account stamp, absent rather than empty, like {@link clientField}. */
 const accountField = (account: string | undefined): { account?: string } =>
   account === undefined ? {} : { account }

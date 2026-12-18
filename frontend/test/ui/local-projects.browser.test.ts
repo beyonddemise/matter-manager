@@ -25,6 +25,7 @@ import type { EscrowKeyInfo } from '../../src/ui/escrow-client.js'
 import {
   type AccountSources,
   adoptLegacyCatalogue,
+  claimUnstampedProjects,
   createLocalProject,
   destroyLocalProject,
   detachServerCopy,
@@ -380,6 +381,70 @@ describe('whose copy an entry is', () => {
     const [entry] = await localProfileCache().readLocalProjects()
     expect(entry?.name).toBe('New')
     expect(entry?.account).toBeUndefined()
+  })
+})
+
+describe('claiming what nobody’s account put here (#391)', () => {
+  const profile = { sub: 'google|1', plan: 'free' as const, fetchedAt: '2026-12-18T08:00:00.000Z' }
+  const at = '2026-12-18T08:00:00.000Z'
+
+  /** An unstamped local-only project, another account's, an unstamped copy and the catalogue. */
+  async function seed(): Promise<void> {
+    const cache = localProfileCache()
+    await cache.addLocalProject({ dbName: 'project_local_a', name: 'Device', createdAt: at })
+    await cache.addLocalProject({ dbName: PROJECT_DATABASE_NAME, name: 'Catalogue', createdAt: at })
+    await cache.addLocalProject({
+      dbName: 'project_local_b',
+      name: 'Theirs',
+      account: 'github|2',
+      createdAt: at,
+    })
+    await cache.addLocalProject({
+      dbName: 'project_p1',
+      name: 'Copy',
+      projectId: 'p1',
+      createdAt: at,
+    })
+  }
+
+  const accounts = async () =>
+    Object.fromEntries(
+      (await localProfileCache().readLocalProjects()).map((entry) => [entry.dbName, entry.account]),
+    )
+
+  it('stamps every unstamped local-only project for the signed-in account', async () => {
+    await seed()
+    await pouchRefreshTokenStore(localDatabase()).write('refresh-token')
+    await localProfileCache().writeProfile(profile)
+
+    await claimUnstampedProjects()
+
+    expect(await accounts()).toEqual({
+      project_local: 'google|1',
+      project_local_a: 'google|1',
+      // Somebody else's stays theirs.
+      project_local_b: 'github|2',
+      // A downloaded copy is not this account's to claim: whose it is, the server says.
+      project_p1: undefined,
+    })
+  })
+
+  it('claims nothing while the account is not known yet: the profile may be the last one’s', async () => {
+    await seed()
+    await pouchRefreshTokenStore(localDatabase()).write('refresh-token')
+
+    await claimUnstampedProjects()
+
+    expect((await accounts()).project_local_a).toBeUndefined()
+  })
+
+  it('claims nothing signed out, even with a profile still cached', async () => {
+    await seed()
+    await localProfileCache().writeProfile(profile)
+
+    await claimUnstampedProjects()
+
+    expect((await accounts()).project_local_a).toBeUndefined()
   })
 })
 

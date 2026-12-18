@@ -23,6 +23,7 @@ import type { AppShell, StartupGate } from '../../src/ui/app-shell.js'
 import '../../src/ui/app-shell.js'
 import {
   CURRENT_PROJECT_KEY,
+  NO_PROJECT_DATABASE_NAME,
   PROJECT_DATA_CHANGED,
   writeCurrentProjectId,
 } from '../../src/ui/current-project.js'
@@ -1268,6 +1269,47 @@ describe('which project is open', () => {
     })
     await waitUntil(() => currentProjectDatabaseName() === 'project_p1', 'not opened')
     await waitUntil(() => !projectIsEditable(), 'still editable')
+  })
+})
+
+describe('another account’s local data on a shared browser (#391)', () => {
+  const signedInStore = () => ({ ...isolatedProjectStore(), signedIn: async () => true })
+  const theirCatalogue = entry({ dbName: 'project_local', name: 'Theirs', account: 'google|2' })
+
+  it('claims a local project nobody’s account put here for the first account signed in', async () => {
+    const store = signedInStore()
+    await mount({ store, local: [entry()], cachedProfile: profile() })
+
+    await waitUntil(
+      async () => (await store.cache().readLocalProjects())[0]?.account === 'google|1',
+      'the unstamped project was not claimed',
+    )
+  })
+
+  it('does not open another account’s catalogue when this one has no project', async () => {
+    // Hidden from the list, the catalogue was still the fallback by name: the views opened it
+    // and showed the other account's devices. An empty read-only stand-in opens instead.
+    await mount({
+      store: signedInStore(),
+      local: [theirCatalogue],
+      cachedProfile: profile({ plan: 'pro', projectLimit: -1 }),
+    })
+
+    await waitUntil(
+      () => currentProjectDatabaseName() === NO_PROJECT_DATABASE_NAME,
+      `opened ${currentProjectDatabaseName()}`,
+    )
+    expect(projectIsEditable()).toBe(false)
+  })
+
+  it('does not open it while this account is still unknown either', async () => {
+    // A fresh sign-in forgets the profile; until it arrives every stamped entry is hidden.
+    await mount({ store: signedInStore(), local: [theirCatalogue] })
+
+    await waitUntil(
+      () => currentProjectDatabaseName() === NO_PROJECT_DATABASE_NAME,
+      `opened ${currentProjectDatabaseName()}`,
+    )
   })
 })
 

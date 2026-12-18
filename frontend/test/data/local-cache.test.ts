@@ -246,6 +246,7 @@ describe('the cache is never replicated', () => {
     // one of them returns the database itself, this fails and says so by name.
     expect(Object.keys(cache).sort()).toEqual([
       'addLocalProject',
+      'claimLocalProject',
       'clear',
       'clearProfile',
       'markAccessRemoved',
@@ -357,6 +358,32 @@ describe('the local project index', () => {
     expect(await cache.readLocalProjects()).toEqual([{ ...shared, role: 'read' }])
   })
 
+  it('claims an unstamped entry for an account, keeping every other field (#391)', async () => {
+    const cache = localCache(memoryDatabase())
+    await cache.addLocalProject({ ...entry('project_local_a', 'A'), client: 'Acme' })
+
+    await cache.claimLocalProject('project_local_a', 'google|1')
+
+    expect(await cache.readLocalProjects()).toEqual([
+      { ...entry('project_local_a', 'A'), client: 'Acme', account: 'google|1' },
+    ])
+  })
+
+  it('never claims an entry another account already stamped (#391)', async () => {
+    const cache = localCache(memoryDatabase())
+    await cache.addLocalProject({ ...entry('project_local_a', 'A'), account: 'github|2' })
+
+    await cache.claimLocalProject('project_local_a', 'google|1')
+
+    expect((await cache.readLocalProjects())[0]?.account).toBe('github|2')
+  })
+
+  it('does not invent an entry when claiming one that is not there (#391)', async () => {
+    const cache = localCache(memoryDatabase())
+    await cache.claimLocalProject('project_local_x', 'google|1')
+    expect(await cache.readLocalProjects()).toEqual([])
+  })
+
   it('does not invent an entry when patching one that is not there', async () => {
     const cache = localCache(memoryDatabase())
     await cache.updateLocalProject('project_local_x', { name: 'X' })
@@ -425,6 +452,28 @@ describe('the local project index under contention and failure', () => {
 
     expect(attempts()).toBe(3)
     expect((await localCache(database).readLocalProjects())[0]?.name).toBe('A2')
+  })
+
+  it('keeps a stamp another tab wrote between a claim’s read and its write (#391)', async () => {
+    // Two tabs, two accounts: the other tab's claim lands after this one read the entry
+    // unstamped. The compare-and-swap refuses this write, and the re-read finds the entry
+    // already somebody's, so it is left alone rather than re-stamped.
+    const database = memoryDatabase()
+    await localCache(database).addLocalProject(entry)
+    let raced = false
+    const wrapped = withOverrides(database, {
+      put: async (...args: never[]) => {
+        if (!raced) {
+          raced = true
+          await localCache(database).claimLocalProject(entry.dbName, 'github|2')
+        }
+        return database.put(...(args as unknown as [PouchDB.Core.PutDocument<object>]))
+      },
+    })
+
+    await localCache(wrapped).claimLocalProject(entry.dbName, 'google|1')
+
+    expect((await localCache(database).readLocalProjects())[0]?.account).toBe('github|2')
   })
 
   it('gives up after three lost races rather than looping', async () => {
