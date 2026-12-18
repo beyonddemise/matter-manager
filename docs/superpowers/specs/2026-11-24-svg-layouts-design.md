@@ -186,6 +186,7 @@ importing a plan for the same room offline, or a merge of two rooms that each ha
   "type": "layoutDrawing",
   "layoutId": "layout:3b0c6f0e-6c1d-4c84-9a5e-2f9d8f3e7a10",
   "wovenFrom": "sha256-<base64>",    // hash of everything woven.svg was generated from
+  "updatedAt": "2026-11-24T10:05:00.000Z",  // when woven.svg was last written
   "_attachments": {
     "plan.svg":  { "content_type": "image/svg+xml", "data": "…" },  // sanitised at import; never changes
     "woven.svg": { "content_type": "image/svg+xml", "data": "…" }   // generated; rewritten on save
@@ -201,7 +202,10 @@ importing a plan for the same room offline, or a merge of two rooms that each ha
   The head is the truth for positions; `woven.svg` is the artifact. A missing or stale
   `woven.svg` is regenerated, never treated as data loss.
 - **`drawing:` sorts outside `device:` and `layout:`**, so no existing ranged read sees it, and
-  the replication selector can name it by prefix.
+  the replication selector can name it by prefix. It is not a `DocumentType`: nothing lists
+  drawings, each is reached from its head by id (`drawingIdOf` in `domain/layouts/drawing.ts`).
+- **`updatedAt`** is stamped on every write, as on every other document, so the conflict
+  resolver takes a drawing like any other (added in PR 4).
 
 ### Replication: the routine pull leaves drawings out
 
@@ -296,7 +300,9 @@ per layout. Instead:
 **Conflicts:**
 
 - **Head:** merged by the conflict watcher (`data/conflicts.ts`, strategies in
-  `domain/sync/merge.ts`), like a device. `room` and `title` are last-write-wins **per field**, by
+  `domain/sync/merge.ts`), like a device. Only the revisions `readLayoutHead` accepts are merged:
+  the merge assumes their shape, and any of them may come from a direct write. When none is
+  readable the winner is kept as it is, still unreadable (PR 4). `room` and `title` are last-write-wins **per field**, by
   their own timestamps `roomAt` and `titleAt`, not by `updatedAt`. A placement save never
   touches either timestamp. Otherwise a placement save made on a replica that still had the old
   room would carry a newer `updatedAt` than an offline rename, win the merge, and silently move
@@ -309,8 +315,10 @@ per layout. Instead:
   likewise go to the larger value by code-point order. Every rule depends only on the values
   compared, so the merge is commutative and associative. Losing revisions are deleted.
 - **Drawing:** `plan.svg` cannot conflict. A `woven.svg` conflict is a conflict between two
-  derived values. The watcher keeps CouchDB's winner, deletes the losers and, if the winner's
-  `wovenFrom` is stale, regenerates as above. Drawings are not pulled live, so a server-side
+  derived values. The watcher, and any read of the drawing, keeps CouchDB's winner and deletes
+  the losers. Neither regenerates: the watcher runs on devices that may be locked and has no
+  weave; a stale winner is regenerated lazily the next time a writer opens the layout, as any
+  stale `woven.svg` is (corrected in PR 4). Drawings are not pulled live, so a server-side
   drawing conflict waits until some client fetches that drawing. Until then it costs one extra
   stored attachment and nothing else.
 - **Head deleted on one device, edited on another:** CouchDB lets the edit win, so the head
@@ -324,7 +332,8 @@ per layout. Instead:
   existing while a plan points at it. This amends ADR 0021's "derived from its devices"
   (recorded in ADR 0023). The heads are local, so this stays an in-memory derivation.
 - **Rename and merge rewrite heads too.** `renameRoom` plans device writes for the subtree, and
-  `renameRoomLayouts` (beside it in `domain/rooms/list.ts`) plans the head writes: `room`, and
+  `renameRoomLayouts` (beside it in `domain/rooms/list.ts`) plans the head writes, which the
+  Rooms page saves after the devices (PR 4): `room`, and
   `roomAt` stamped with the rename's time, which the head merge needs to let an offline rename
   win over a later placement save. A separate function, so `renameRoom`'s callers are unchanged
   until PR 4 saves heads. Heads are always local, so a rename works offline and does not touch
@@ -671,6 +680,9 @@ Each PR leaves `main` releasable and is verifiable on its own.
 4. **Data: layout repository.** Head and drawing reads and writes with attachments, the
    import's write order and rollback, on-demand fetch, the conflict watcher for `layout:` and
    `drawing:`, and Rooms-page rename writing heads. No UI beyond the rename already present.
+   Built as `projectRepositories(…).layouts` (`data/layouts.ts`); the fetch is injected
+   (`DrawingFetch`), and the application's is `drawingFetch(dbName)` in `ui/composition.ts`,
+   `pullOnce` with `docIds`.
 5. **Sanitiser.** DOMPurify added (`dependency-policy.json`, ADR 0013's table),
    `ui/layouts/sanitise.ts` and its corpus, `probe:svg`'s fifth mode, `probe:svg` wired into
    CI, the CSP comment lines. Verified by the corpus and the probe. Nothing renders a plan yet.

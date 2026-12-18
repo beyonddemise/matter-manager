@@ -251,6 +251,12 @@ export interface ConflictWatch {
 export interface WatchOptions {
   /** Called for each changed document that has conflicts. */
   readonly onConflicted: (document: Conflicted<Revision>) => Promise<unknown>
+  /**
+   * Called for each document whose deletion arrives (the winning revision deleted), by id. A
+   * layout head's deletion is how a drawing, which the routine pull leaves on the server, learns
+   * it has nothing left pointing at it (#143).
+   */
+  readonly onDeleted?: (id: string) => Promise<unknown>
   /** Called when a resolution fails, or the feed does. Unhandled otherwise. */
   readonly onError?: (error: unknown) => void
 }
@@ -284,6 +290,19 @@ export function watchConflicts(database: PouchDB.Database, options: WatchOptions
   })
 
   feed.on('change', (change) => {
+    if (change.deleted === true) {
+      // A deleted winner carries no conflicts worth resolving (see above), so this is the whole
+      // of what a deletion is reported for.
+      const onDeleted = options.onDeleted
+      if (onDeleted !== undefined) {
+        void Promise.resolve()
+          .then(() => onDeleted(change.id))
+          .catch((error: unknown) => {
+            options.onError?.(error)
+          })
+      }
+      return
+    }
     const document = change.doc as Conflicted<Revision> | undefined
     if (document === undefined || (document._conflicts ?? []).length === 0) return
     void Promise.resolve(options.onConflicted(document)).catch((error: unknown) => {

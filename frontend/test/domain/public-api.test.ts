@@ -141,6 +141,10 @@ const EXPECTED: ReadonlyArray<
   ['mergeLayoutHead', 'function'],
   // layouts (#143)
   ['readLayoutHead', 'function'],
+  ['DRAWING_ID_PREFIX', 'string'],
+  ['drawingIdOf', 'function'],
+  ['PLAN_ATTACHMENT', 'string'],
+  ['WOVEN_ATTACHMENT', 'string'],
   ['wovenDeviceOf', 'function'],
   // room paths
   ['ROOM_PATH_SEPARATOR', 'string'],

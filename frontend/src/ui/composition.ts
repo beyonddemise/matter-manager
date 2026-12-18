@@ -21,7 +21,7 @@
  */
 
 import PouchDB from 'pouchdb-browser'
-import { isLocalOnlyDatabase, type LocalCache } from '../data/index.js'
+import { type DrawingFetch, isLocalOnlyDatabase, type LocalCache } from '../data/index.js'
 import { DOCUMENT_PREFIX } from '../domain/documents/ids.js'
 import { SCHEMA_MARKER_PREFIX } from '../domain/documents/schema.js'
 import { type AuthMethodsApi, authMethodsApi, probeAuthMethods } from './auth-methods.js'
@@ -379,6 +379,29 @@ export function pullServerChanges(
     filter: followedByKeptCopy,
     signal: AbortSignal.timeout(KEPT_PULL_TIMEOUT_MS),
   })
+}
+
+/**
+ * The on-demand fetch of layout drawings (#143), as the layout repository's `openDrawing` and
+ * `fetchDrawings` take it: a one-shot `pullOnce` of exactly these ids from the server copy.
+ *
+ * The routine pull leaves drawings on the server (`ROUTINE_PULL_SELECTOR`), so this is the only
+ * way one arrives. Rejects when the server cannot be reached, and when the pull could not store
+ * what it fetched: the repository would otherwise read "not here" as "deleted on another
+ * device". A local-only project has no server copy, so there is nothing to fetch and no request.
+ */
+export function drawingFetch(dbName: string): DrawingFetch {
+  return async (docIds) => {
+    if (isLocalOnlyDatabase(dbName)) return
+    const { failed } = await pullOnce(
+      rawDatabase(dbName) as unknown as Syncable,
+      serverCopy(dbName),
+      {
+        docIds,
+      },
+    )
+    if (failed > 0) throw new Error(`${failed} of the fetched drawings could not be stored.`)
+  }
 }
 
 /**

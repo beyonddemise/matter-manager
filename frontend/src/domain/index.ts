@@ -115,7 +115,15 @@ export type {
   Unsaved,
 } from './documents/types.js'
 export {
+  DRAWING_ID_PREFIX,
+  type DrawingDocument,
+  drawingIdOf,
+  PLAN_ATTACHMENT,
+  WOVEN_ATTACHMENT,
+} from './layouts/drawing.js'
+export {
   type LayoutHead,
+  type PlanSummary,
   readLayoutHead,
   type ViewBox,
 } from './layouts/head.js'

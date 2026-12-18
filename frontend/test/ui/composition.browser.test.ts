@@ -5,6 +5,7 @@ import {
   beginSignIn,
   COUCH_BASE,
   catalog,
+  drawingFetch,
   endSession,
   keyRecovery,
 } from '../../src/ui/composition.js'
@@ -106,6 +107,39 @@ describe('the key recovery it hands out', () => {
       expect(fetchImpl).not.toHaveBeenCalled()
     } finally {
       await db.destroy()
+    }
+  })
+})
+
+/** #143: the on-demand drawing fetch a layout view hands the layout repository. */
+describe('the drawing fetch it hands out', () => {
+  it('asks nothing for a local-only project, which has no server copy', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchImpl)
+    try {
+      await drawingFetch('project_local')(['drawing:3b0c6f0e'])
+      expect(fetchImpl).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('asks the project’s server copy, and rejects when it cannot be reached', async () => {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      urls.push(String(input instanceof Request ? input.url : input))
+      return new Response('{"error":"unreachable"}', { status: 503 })
+    })
+    try {
+      rememberAccessToken({ accessToken: 'access-1', expiresIn: 3600 })
+      // Which ids it asks for is `pullOnce`'s, pinned in `replication-selector.browser.test.ts`.
+      // Unreachable: the layout view says the plan downloads the next time it is online.
+      await expect(drawingFetch('project_6ba7b810')(['drawing:3b0c6f0e'])).rejects.toBeDefined()
+      expect(urls.map((url) => new URL(url, window.location.href).pathname)).toContain(
+        '/db/project_6ba7b810/',
+      )
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

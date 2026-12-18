@@ -19,11 +19,9 @@
  * @module
  */
 
-/**
- * The id prefix of a layout's drawing (`drawing:<uuid>`, ADR 0023), the one kind of document the
- * routine pull leaves on the server.
- */
-export const DRAWING_ID_PREFIX = 'drawing:'
+// The one kind of document the routine pull leaves on the server (ADR 0023). Spelled in
+// `domain`, where the data layer derives each drawing's id from it too.
+import { DRAWING_ID_PREFIX } from '../../domain/layouts/drawing.js'
 
 /**
  * Which documents the routine pull takes: everything except a layout drawing.
