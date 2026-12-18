@@ -29,7 +29,8 @@
  * worked, and the like-for-like control (the sanitised mode's exact method, minus the
  * sanitiser) must show every one of them. A vector the probe cannot see is a vector whose
  * absence from the sanitised row proves nothing, so it fails the probe. The few tricks no mode
- * can observe are listed in {@link NOT_OBSERVABLE} with the reason.
+ * can observe are listed in {@link NOT_OBSERVABLE} with the reason, and the few one engine cannot
+ * show are listed against it in {@link ENGINES}.
  *
  * The hostile SVG points at a **second local origin** rather than at an unresolvable host, and
  * that origin reports what it was actually asked for. An unreachable host fails DNS whether or
@@ -39,17 +40,62 @@
  * the raw input the same way, and the run passes only if the probe sees the attacks. A probe
  * that cannot tell a bypassed sanitiser from a working one is a probe that proves nothing.
  *
- * Usage:  node scripts/probe-svg-rendering.mjs [--bypass-sanitiser]
+ * `--browser=webkit` runs the same probe in WebKit, the engine of iOS Safari, which is where
+ * plans are drawn in the field (#409). Chromium is the default.
+ *
+ * Usage:  node scripts/probe-svg-rendering.mjs [--browser=chromium|webkit] [--bypass-sanitiser]
  */
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 import { buildSanitiserBundle } from './sanitiser-bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const bypass = process.argv.includes('--bypass-sanitiser')
+
+/**
+ * The engines the probe runs in, each with the vectors its control cannot show. They are keyed
+ * the way the control check names them: an effect, an `escaped: ` fixture, or a path. Each stays
+ * in the fixture and in the sanitised rows' checks; only the rule that the control must show it
+ * is lifted, and only in that engine. An entry the control does show fails the run, so the list
+ * cannot outlive the engine's behaviour.
+ */
+const ENGINES = {
+  chromium: {
+    launcher: chromium,
+    notObservable: {
+      '/font.woff2':
+        '@font-face: Chromium and Firefox ignore it inside a shadow root, which is where a plan renders',
+    },
+  },
+  // Measured in #409. WebKit refuses all four in the control too, so their absence from the
+  // sanitised rows proves nothing about the sanitiser there. Chromium still proves it.
+  webkit: {
+    launcher: webkit,
+    notObservable: {
+      'escaped: a filter region with feOffset on the root, from a stylesheet':
+        'WebKit paints nothing of an feOffset filter outside the root, even unsanitised',
+      'escaped: filter= on the root':
+        'WebKit paints nothing of an feOffset filter outside the root, even unsanitised',
+      '/escaped-clip.svg':
+        'WebKit never requests an external clip-path reference, even unsanitised',
+      '/escaped-fill.svg': 'WebKit never requests an external fill reference, even unsanitised',
+    },
+  },
+}
+const engineName = (() => {
+  const option = process.argv.find((a) => a.startsWith('--browser='))
+  return option === undefined ? 'chromium' : option.slice('--browser='.length)
+})()
+if (!Object.hasOwn(ENGINES, engineName)) {
+  console.error(
+    `Unknown --browser=${engineName}: expected one of ${Object.keys(ENGINES).join(', ')}`,
+  )
+  process.exit(2)
+}
+const engine = ENGINES[engineName]
 
 const policy = (() => {
   const headers = readFileSync(join(root, 'public/_headers'), 'utf8')
@@ -91,6 +137,7 @@ const EXPECTED_PATHS = [
   '/cursor.png',
   '/animate.png',
   '/set.png',
+  '/font.woff2',
   'self:/sprite.svg',
   'self:/%C2%85',
   'self:/%C2%85data:image/png;base64,AAAA',
@@ -105,8 +152,6 @@ const NOT_OBSERVABLE = {
   '<script>': 'never runs when inserted by innerHTML or importNode, sanitised or not',
   'cross-origin <use>': 'the same-origin rule refuses it in every mode, with no policy report',
   '<?xml-stylesheet?>': 'outside the root element, so no mode here inserts it',
-  '@font-face':
-    'Chromium and Firefox ignore it inside a shadow root, which is where a plan renders (WebKit untested)',
   '<animate> rewriting href to javascript:': 'Chromium does not run the rewritten link',
 }
 
@@ -570,7 +615,7 @@ async function measure(withPolicy) {
     return send(PAGE, 'text/html')
   })
 
-  const browser = await chromium.launch()
+  const browser = await engine.launcher.launch()
   const results = {}
   try {
     for (const mode of MODES) {
@@ -633,11 +678,14 @@ const breaches = (r) => [
   ...r.notes.filter((n) => n !== 'rendered'),
 ]
 
+console.log('BROWSER:', engineName)
 console.log('POLICY:', policy)
 if (bypass)
   console.log('SELF-TEST: --bypass-sanitiser, so the sanitised rows must show the attacks')
 console.log('Not in the fixture, because no mode can observe them:')
 for (const [trick, why] of Object.entries(NOT_OBSERVABLE)) console.log(`  ${trick}: ${why}`)
+console.log(`In the fixture, but the ${engineName} control cannot show them:`)
+for (const [vector, why] of Object.entries(engine.notObservable)) console.log(`  ${vector}: ${why}`)
 const underPolicy = await measure(true)
 report('under the deployment policy', underPolicy)
 const noPolicy = await measure(false)
@@ -651,11 +699,17 @@ const failures = []
 const control = noPolicy[CONTROL]
 const seen = new Set([...control.fired, ...control.received, ...control.strays])
 const geometryEffects = [...GEOMETRY, ...PAINT].map((g) => `escaped: ${g.name}`)
-for (const vector of [...EXPECTED_EFFECTS, ...geometryEffects, ...EXPECTED_PATHS])
-  if (!seen.has(vector))
+for (const vector of [...EXPECTED_EFFECTS, ...geometryEffects, ...EXPECTED_PATHS]) {
+  const exempt = Object.hasOwn(engine.notObservable, vector)
+  if (!exempt && !seen.has(vector))
     failures.push(
       `the control never showed "${vector}" - the probe cannot observe that vector, so its absence proves nothing`,
     )
+  if (exempt && seen.has(vector))
+    failures.push(
+      `the control showed "${vector}" in ${engineName} - it is observable after all, so take it off the engine's list`,
+    )
+}
 
 // The policy's proof: under the deployed policy, nothing runs and nothing leaves the origin,
 // in any mode. Layout escapes are not the policy's to stop.
