@@ -2504,6 +2504,26 @@
   <source>The drawing of this plan is incomplete and cannot be shown.</source>
   <target>Die Zeichnung dieses Plans ist unvollständig und kann nicht angezeigt werden.</target>
 </trans-unit>
+<trans-unit id="plan.problem.too-large-after-cleaning">
+  <source>The plan is <x id="0" equiv-text="${megabytes(problem.bytes)}"/> MB, larger than 2 MB once cleaned for safe display. Simplify it, or save it with styles as attributes, and try again.</source>
+  <target>Der Plan ist <x id="0" equiv-text="${megabytes(problem.bytes)}"/> MB groß und damit nach der Bereinigung für die sichere Anzeige größer als 2 MB. Vereinfachen Sie ihn oder speichern Sie Stile als Attribute, und versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s2d7a8851951d3a4f">
+  <source>The plan changes each time it is cleaned, so it cannot be stored. Save it again in a drawing program and try again.</source>
+  <target>Der Plan ändert sich bei jeder Bereinigung und kann daher nicht gespeichert werden. Speichern Sie ihn in einem Zeichenprogramm erneut und versuchen Sie es noch einmal.</target>
+</trans-unit>
+<trans-unit id="s883666d4bbf87f1d">
+  <source>The plan viewer could not be loaded. Connect to the internet and choose the file again.</source>
+  <target>Die Planansicht konnte nicht geladen werden. Verbinden Sie sich mit dem Internet und wählen Sie die Datei erneut.</target>
+</trans-unit>
+<trans-unit id="s58c6653bfe70abff">
+  <source>The file could not be read. Choose it again.</source>
+  <target>Die Datei konnte nicht gelesen werden. Wählen Sie sie erneut.</target>
+</trans-unit>
+<trans-unit id="s6ece7b3b72f530e3">
+  <source>The plan viewer could not be loaded. It loads the next time this device is online.</source>
+  <target>Die Planansicht konnte nicht geladen werden. Sie wird geladen, sobald dieses Gerät wieder online ist.</target>
+</trans-unit>
 <trans-unit id="sb231df9872d009b0">
   <source>On plans</source>
   <target>Auf Plänen</target>

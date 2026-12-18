@@ -198,6 +198,28 @@ if (stray.length > 0 || importers.length > 0) {
   process.exit(1)
 }
 
+// Lazy must not mean absent offline (#143): `sw.js` precaches exactly the /assets/ URLs the shell
+// names, so the shell names the sanitiser with a `prefetch` link (vite.config.ts). Never with
+// `modulepreload` or a script, which would fetch and compile it on every visit to every page.
+const linksTo = (name) =>
+  [...html.matchAll(/<link\b[^>]*>/g)]
+    .map((match) => match[0])
+    .filter((tag) => tag.includes(`href="/${name}"`))
+const preloaded = carrying.filter((name) =>
+  linksTo(name).some((tag) => /rel="modulepreload"/.test(tag)),
+)
+const unnamed = carrying.filter((name) => !linksTo(name).some((tag) => /rel="prefetch"/.test(tag)))
+if (preloaded.length > 0 || unnamed.length > 0) {
+  for (const name of preloaded) {
+    console.error(`${name} is named by a modulepreload: every visit would run it.`)
+  }
+  for (const name of unnamed) {
+    console.error(`${name} is not precached: index.html names it with no prefetch link, so an`)
+    console.error('installed application offline could not render the plans it holds.')
+  }
+  process.exit(1)
+}
+
 console.log(
-  `lazy sanitiser: ok (in ${carrying.join(', ')}, its own chunk, reached only by dynamic import)`,
+  `lazy sanitiser: ok (in ${carrying.join(', ')}, its own chunk, reached only by dynamic import, precached by the worker)`,
 )

@@ -8,7 +8,7 @@
  * summary, and that only sanitised bytes are ever offered for storage.
  */
 import { describe, expect, it } from 'vitest'
-import { type PlanChoice, preparePlan } from '../../../src/ui/layouts/import.js'
+import { type ImportProblem, type PlanChoice, preparePlan } from '../../../src/ui/layouts/import.js'
 import { planProblemText, removedText } from '../../../src/ui/layouts/plan-messages.js'
 import { PLAN_MAX_BYTES, type PlanProblem } from '../../../src/ui/layouts/sanitise.js'
 
@@ -17,7 +17,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const file = (text: string | Uint8Array): File =>
   new File([text as BlobPart], 'plan.svg', { type: 'image/svg+xml' })
 
-const refused = async (choice: Promise<PlanChoice>): Promise<PlanProblem> => {
+const refused = async (choice: Promise<PlanChoice>): Promise<ImportProblem> => {
   const result = await choice
   if (result.ok) throw new Error('expected the plan to be refused')
   return result.problem
@@ -80,9 +80,27 @@ describe('preparing a plan for import', () => {
   })
 })
 
+describe('a plan that sanitising makes too large', () => {
+  it('is refused at import, not stored to be refused on every render', async () => {
+    // Sanitising writes style attributes back from the CSSOM: `fill:#000` becomes
+    // `fill: rgb(0, 0, 0);`. A drawing just under the limit can come out over it, and a stored
+    // plan over the limit is one the layout view refuses every time it renders.
+    const rect = '<rect width="1" height="1" style="fill:#000;stroke:#fff"/>'
+    const text = `<svg xmlns="${SVG_NS}" viewBox="0 0 10 10">${rect.repeat(30_000)}</svg>`
+    expect(new TextEncoder().encode(text).length).toBeLessThan(PLAN_MAX_BYTES)
+    const problem = await refused(preparePlan(file(text)))
+    expect(problem.kind).toBe('too-large-after-cleaning')
+    expect(planProblemText(problem)).toContain('larger than 2 MB once cleaned')
+  }, 60_000)
+})
+
 describe('the messages', () => {
-  const problems: PlanProblem[] = [
+  const problems: ImportProblem[] = [
     { kind: 'too-large', bytes: PLAN_MAX_BYTES + 1 },
+    { kind: 'too-large-after-cleaning', bytes: PLAN_MAX_BYTES + 1 },
+    { kind: 'unstable' },
+    { kind: 'viewer-unavailable' },
+    { kind: 'unreadable' },
     { kind: 'not-utf8' },
     { kind: 'malformed' },
     { kind: 'not-svg' },

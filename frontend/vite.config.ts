@@ -136,6 +136,41 @@ function nameLazyViewChunksInShell(): Plugin {
 }
 
 /**
+ * Names the plan sanitiser's chunk in `index.html` with a `prefetch` link, so the service worker
+ * precaches it (#143).
+ *
+ * The sanitiser is reached with `import()` only (`check:lazy-svg`), so nothing named it and the
+ * worker never cached it: an installed application offline, or after a deploy, held its plans
+ * but could not load what renders them. `prefetch`, not `modulepreload`: the worker's `href` scan
+ * picks it up either way, but a prefetch is fetched at idle priority and neither parsed nor run,
+ * so DOMPurify stays off the first load's critical path. `check:lazy-svg` fails the build if the
+ * link goes missing or turns into a modulepreload.
+ */
+function nameSanitiserChunkForPrecache(): Plugin {
+  return {
+    name: 'name-sanitiser-chunk-for-precache',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, context) {
+        const bundle = context.bundle
+        if (bundle === undefined) return
+        return Object.values(bundle)
+          .filter(
+            (output) =>
+              output.type === 'chunk' &&
+              /src[\\/]ui[\\/]layouts[\\/]sanitise\.ts$/.test(output.facadeModuleId ?? ''),
+          )
+          .map((chunk) => ({
+            tag: 'link',
+            attrs: { rel: 'prefetch', as: 'script', crossorigin: true, href: `/${chunk.fileName}` },
+            injectTo: 'head' as const,
+          }))
+      },
+    },
+  }
+}
+
+/**
  * Where `.env` is read from: the repository root, beside `.env.example`.
  *
  * One level up from this file, not two. `'../..'` was right while this file lived in
@@ -155,7 +190,11 @@ export default defineConfig(({ mode }) => {
     // is the direct equivalent, available since Node 20.11 and always present given this
     // repo's node >=22 engine requirement.
     root: import.meta.dirname,
-    plugins: [stripThirdPartyFontImports(), nameLazyViewChunksInShell()],
+    plugins: [
+      stripThirdPartyFontImports(),
+      nameLazyViewChunksInShell(),
+      nameSanitiserChunkForPrecache(),
+    ],
     build: {
       outDir: 'dist',
       emptyOutDir: true,
