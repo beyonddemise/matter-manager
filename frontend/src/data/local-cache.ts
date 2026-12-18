@@ -210,6 +210,9 @@ export interface CachedProject extends ServerProject {
  * The index exists because IndexedDB cannot be enumerated portably (`indexedDB.databases()` is
  * missing from Firefox before 126), so "which databases does this browser hold for me" has to be
  * written down. It names every local-only project and every downloaded copy of a server one.
+ *
+ * Stored and read back whole, unvalidated, so an optional field such as {@link keptFrom} survives
+ * every rewrite that spreads the stored entry (`updateLocalProject`, `setLocalClient`).
  */
 export interface LocalProjectEntry {
   /** The PouchDB name: `project_local_<uuid>`, `project_local`, or a server `project_<id>`. */
@@ -242,8 +245,28 @@ export interface LocalProjectEntry {
    * itself stays on the device (hiding is listing, removal is a sign-out's decision).
    */
   readonly account?: string
+  /**
+   * The server project a kept copy still picks members' changes up from (#429): set when a
+   * Free-bound owner keeps a still-writable server project on this device before the paid period
+   * ends, and removed once the server project turns read-only, is archived, or is no longer
+   * listed (`keptCopySteps` in `projects-model.ts`). Only ever on a local-only database.
+   *
+   * A field of its own rather than {@link projectId}: rows are matched to server projects by
+   * `projectId` and `dbName`, and a kept copy carrying the id would be read as that project's
+   * replica — counted, replicated and offered its actions. This link is read by nothing but the
+   * one-way pull (`pullKeptChanges` in `local-projects.ts`), which only reads from the server.
+   */
+  readonly keptFrom?: { readonly projectId: string; readonly dbName: string }
   /** When this device first knew of the project, ISO-8601. */
   readonly createdAt: string
+}
+
+/**
+ * Changes to a {@link LocalProjectEntry}: each field given is set, and one given as `undefined`
+ * is removed. See {@link LocalCache.updateLocalProject}.
+ */
+export type LocalProjectPatch = {
+  readonly [K in keyof Omit<LocalProjectEntry, 'dbName'>]?: LocalProjectEntry[K] | undefined
 }
 
 /**
@@ -347,11 +370,12 @@ export interface LocalCache {
   /**
    * Changes an entry's fields. Does nothing for a name that is not indexed: inventing an entry
    * would claim a database this device may not hold.
+   *
+   * A field patched to `undefined` is removed (#429: ending a kept copy's link). Applied to the
+   * entry as stored at the write, compare-and-swap on its `_rev`, so a field another path wrote
+   * meanwhile — a promotion's `projectId` — survives, where rewriting a snapshot would drop it.
    */
-  updateLocalProject(
-    dbName: string,
-    patch: Partial<Omit<LocalProjectEntry, 'dbName'>>,
-  ): Promise<void>
+  updateLocalProject(dbName: string, patch: LocalProjectPatch): Promise<void>
   /** Removes an entry, if there is one. Does not touch the database itself. */
   removeLocalProject(dbName: string): Promise<void>
   /**
@@ -633,9 +657,14 @@ export function localCache(database: PouchDB.Database): LocalCache {
     },
 
     async updateLocalProject(dbName, patch): Promise<void> {
-      await rewriteEntry(dbName, (stored) =>
-        stored === undefined ? undefined : { ...stored, ...patch, dbName },
-      )
+      await rewriteEntry(dbName, (stored) => {
+        if (stored === undefined) return undefined
+        const merged: Record<string, unknown> = { ...stored, ...patch, dbName }
+        for (const [key, value] of Object.entries(merged)) {
+          if (value === undefined) delete merged[key]
+        }
+        return merged as unknown as LocalProjectEntry
+      })
     },
 
     async removeLocalProject(dbName: string): Promise<void> {

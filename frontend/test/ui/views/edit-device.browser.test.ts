@@ -125,6 +125,14 @@ function typeRoom(element: HTMLElement, path: string): void {
 }
 
 async function submit(element: HTMLElement, settled: () => boolean | Promise<boolean>) {
+  // As a person would: only once Save is enabled again. A refused save shows its warning before
+  // its re-read has finished, and a submit while the form is still saving is ignored — so a
+  // retry sent on the warning alone raced the re-read and was dropped on a slow machine.
+  await waitUntil(
+    () => element.querySelector('wa-button[type="submit"]')?.hasAttribute('disabled') === false,
+    'the form was still saving',
+    { timeout: 3000 },
+  )
   element
     .querySelector('form')
     ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))

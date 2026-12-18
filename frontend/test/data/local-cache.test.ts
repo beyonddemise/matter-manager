@@ -307,6 +307,21 @@ describe('the local project index', () => {
     ])
   })
 
+  it('removes a field patched to undefined, keeping every other field as stored (#429)', async () => {
+    const cache = localCache(memoryDatabase())
+    await cache.addLocalProject({
+      ...entry('project_local_a', 'A'),
+      keptFrom: { projectId: 'p1', dbName: 'project_p1' },
+    })
+    // Written after the unlink's caller read the entry, as a promotion's id would be.
+    await cache.updateLocalProject('project_local_a', { projectId: 'p2' })
+    await cache.updateLocalProject('project_local_a', { keptFrom: undefined })
+
+    const [stored] = await cache.readLocalProjects()
+    expect(stored).toEqual({ ...entry('project_local_a', 'A'), projectId: 'p2' })
+    expect(stored).not.toHaveProperty('keptFrom')
+  })
+
   it('lists what was added, in name order', async () => {
     const cache = localCache(memoryDatabase())
     await cache.addLocalProject(entry('project_local_b', 'B'))

@@ -21,7 +21,7 @@ import type { ReactiveController, ReactiveControllerHost } from 'lit'
 import { isLocalOnlyDatabase } from '../data/index.js'
 import { DEFAULT_PLAN, type Plan } from '../domain/plan.js'
 import { paymentDueOf, pendingChangeOf } from './billing.js'
-import { projectSync, projects, provisioningEscrowKey } from './composition.js'
+import { projectSync, projects, provisioningEscrowKey, pullServerChanges } from './composition.js'
 import {
   PROJECT_CHANGED,
   PROJECT_DATA_CHANGED,
@@ -44,8 +44,11 @@ import {
   adoptLegacyCatalogue,
   createLocalProject,
   detachServerCopy,
+  type KeptCopyPull,
   type LocalProjectDependencies,
   localProjectDefaults,
+  pullKeptChanges,
+  unlinkKeptCopy,
 } from './local-projects.js'
 import { CreatedLocallyError, projectActions } from './project-actions.js'
 import {
@@ -58,6 +61,7 @@ import { fetchProjectList, type ProjectFacts, readProjectFacts } from './project
 import type { NewProject, Project } from './projects.js'
 import {
   detachableOrphans,
+  keptCopySteps,
   type ProjectsInput,
   projectsModel,
   type Row,
@@ -87,6 +91,11 @@ export interface ProjectsHost extends ReactiveControllerHost {
   readonly planLimits?: Readonly<Partial<Record<Plan, number>>> | undefined
   /** `GET /projects`; injected by tests. */
   readonly listProjects?: () => Promise<readonly Project[]>
+  /**
+   * A kept copy's read-only pull from its server project (#429); injected by tests,
+   * `pullServerChanges` otherwise.
+   */
+  readonly pullKept?: KeptCopyPull
   /** Builds the replication manager; injected by tests. */
   readonly makeSync?: (
     onState: (id: string, state: SyncState) => void,
@@ -184,6 +193,24 @@ export class ProjectsController implements ReactiveController {
    * refresh that follows would schedule the next, for ever, while the failure lasts.
    */
   private defaultFailed = false
+
+  /**
+   * The fresh list the kept copies last followed ({@link followKeptCopies}): each list is acted on
+   * once, however many reads carry it — the idle refreshes, and the refresh an unlink asks for.
+   */
+  private keptFollowedFor: readonly Project[] | undefined
+
+  /** Whether a {@link followKeptCopies} pass is running; a second never starts beside it. */
+  private followingKept = false
+
+  /**
+   * The newest fresh list that arrived while a {@link followKeptCopies} pass ran, followed once
+   * that pass ends: skipping it outright could miss the final pull of a project that has just
+   * turned read-only, until some later list happened to come.
+   */
+  private keptWaiting:
+    | { generation: number; fresh: readonly Project[]; freshAsked: number; account: string }
+    | undefined
 
   /** The tail of the read queue. */
   private reading: Promise<void> = Promise.resolve()
@@ -538,7 +565,90 @@ export class ProjectsController implements ReactiveController {
     // index, so these facts are then already out of date and the idle refresh applies their
     // successor instead.
     if (await this.detachOrphans(generation, freshAsked)) return
+    // Not awaited: pulls take as long as the network does, and the page needs nothing from them.
+    void this.followKeptCopies(generation, fresh, freshAsked, facts.account)
     this.apply()
+  }
+
+  /**
+   * Brings members' changes into the copies Free-bound owners kept while their server projects
+   * were still writable (#429), and ends each link once its server project stops taking edits.
+   * What each copy does is {@link keptCopySteps}'s call; the pull itself, read-only towards the
+   * server and safe against a delete, is {@link pullKeptChanges}'s.
+   *
+   * Under the same gates as {@link detachOrphans}: a fresh list only — one exists only signed in
+   * and online — asked for after the last action began or ended, and never while an action runs.
+   * A stale list never unlinks anything. Once per fresh list, one pass at a time, and abandoned
+   * when the session ends. The action registry is not held: a pull only adds documents to a
+   * local project, which nothing the page shows depends on, and holding it for a slow network
+   * would hold every click.
+   *
+   * Every failure is swallowed: the copy stays linked and the next fresh list tries again, so
+   * nothing is said on the page about a background read that did not get through. After any
+   * unlink the index has changed, so the projects are read again.
+   */
+  private async followKeptCopies(
+    generation: number,
+    fresh: readonly Project[] | undefined,
+    freshAsked: number,
+    account: string | undefined,
+  ): Promise<void> {
+    if (fresh === undefined || account === undefined) return
+    if (fresh === this.keptFollowedFor) return
+    if (this.followingKept) {
+      this.keptWaiting = { generation, fresh, freshAsked, account }
+      return
+    }
+    if (projectActionRunning() || freshAsked !== projectActionEpoch()) return
+    const steps = keptCopySteps((this.facts ?? NO_FACTS).local, fresh, account)
+    this.keptFollowedFor = fresh
+    if (steps.length === 0) return
+    const store = this.store()
+    const pull = this.host.pullKept ?? pullServerChanges
+    this.followingKept = true
+    let unlinked = false
+    try {
+      for (const { dbName, step } of steps) {
+        // An action begun meanwhile (a promotion, a delete) owns the index until it ends; its
+        // own refresh brings the next list, and this one may no longer be true.
+        if (generation !== this.sessionGeneration || projectActionRunning()) return
+        try {
+          if (step === 'unlink') {
+            await unlinkKeptCopy(dbName, store)
+            unlinked = true
+            continue
+          }
+          const outcome = await pullKeptChanges(dbName, pull, store)
+          // A final pull that wrote everything ends the link; so does finding nothing left to
+          // follow. A copy whose key is not open here stays linked: escrow recovery may yet open
+          // it, and its last pull is still owed.
+          const done = outcome === undefined || (outcome !== 'locked' && outcome.failed === 0)
+          if (step === 'final' && done) {
+            if (generation !== this.sessionGeneration) return
+            await unlinkKeptCopy(dbName, store)
+            unlinked = true
+          }
+        } catch {
+          // Still linked: the next fresh list tries again.
+        }
+      }
+    } finally {
+      this.followingKept = false
+      const waiting = this.keptWaiting
+      this.keptWaiting = undefined
+      // Its own gates apply as it runs: the session, an action, the list's epoch.
+      if (waiting !== undefined) {
+        void this.followKeptCopies(
+          waiting.generation,
+          waiting.fresh,
+          waiting.freshAsked,
+          waiting.account,
+        )
+      }
+    }
+    if (unlinked && generation === this.sessionGeneration) {
+      await this.refresh(false).catch(() => undefined)
+    }
   }
 
   /**

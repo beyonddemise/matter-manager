@@ -292,6 +292,11 @@ export interface Row {
   readonly lifecycle?: Lifecycle
   /** Whether its owner chose to keep it writable when a scheduled downgrade takes effect (#397). */
   readonly keepOnDowngrade: boolean
+  /**
+   * Whether this is a kept copy still picking up members' changes from its server project
+   * (#429, `LocalProjectEntry.keptFrom`): the page says so on the row, until the link ends.
+   */
+  readonly follows: boolean
   readonly actions: RowActions
 }
 
@@ -602,6 +607,10 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
       editable: !readOnly && editable(kind, role, owner, syncs),
       ...(lifecycle === undefined ? {} : { lifecycle }),
       keepOnDowngrade: chosen,
+      // Only a stamped copy is followed (`keptCopySteps`): an unstamped one would promise
+      // changes that never come.
+      follows:
+        kind === 'local-only' && entry?.keptFrom !== undefined && entry.account !== undefined,
       actions: {
         // A server-only row has nothing on this device, so it cannot be opened without the server.
         open: inert
@@ -822,6 +831,51 @@ export function detachableOrphans(model: ProjectsModel): readonly Row[] {
       !row.archived &&
       row.recordedRole === 'owner',
   )
+}
+
+/**
+ * What one kept copy (#429) does with a fresh server list:
+ *
+ * - `pull`: the server project still takes members' edits; bring them in.
+ * - `final`: it no longer does (read-only, archived, or no longer the caller's to own); pull one
+ *   last time, and end the link only once that pull wrote everything (`failed === 0`), so a
+ *   failure is tried again on the next list rather than leaving edits behind.
+ * - `unlink`: the list no longer names it; there is nothing left to read.
+ */
+export interface KeptCopyStep {
+  readonly dbName: string
+  readonly step: 'pull' | 'final' | 'unlink'
+}
+
+/**
+ * The kept copies a fresh server list has a verdict on, and what each does (see
+ * {@link KeptCopyStep}).
+ *
+ * **Only a fresh list may be passed** — the caller's gate, like {@link detachableOrphans}'s: a
+ * stale one may predate the project, or still name one archived since, and an `unlink` on that
+ * evidence would stop the copy short of edits it should have had. Only the signed-in account's
+ * copies: another account's link reads a server project this session may not see.
+ *
+ * @param entries the local index
+ * @param fresh this session's `GET /projects`
+ * @param account the signed-in account's `sub`
+ */
+export function keptCopySteps(
+  entries: readonly LocalProjectEntry[],
+  fresh: readonly ListedProject[],
+  account: string,
+): readonly KeptCopyStep[] {
+  return entries.flatMap((entry): KeptCopyStep[] => {
+    const { keptFrom } = entry
+    if (keptFrom === undefined || entry.account !== account) return []
+    const project = fresh.find(
+      (candidate) =>
+        candidate.projectId === keptFrom.projectId || candidate.dbName === keptFrom.dbName,
+    )
+    if (project === undefined) return [{ dbName: entry.dbName, step: 'unlink' }]
+    const closed = project.readOnly === true || project.archived || project.role !== 'owner'
+    return [{ dbName: entry.dbName, step: closed ? 'final' : 'pull' }]
+  })
 }
 
 /**

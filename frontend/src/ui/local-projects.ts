@@ -29,15 +29,18 @@ import {
   type ProjectDocument,
 } from '../domain/documents/project.js'
 import { profile } from './composition.js'
-import { withDestroyLock } from './db/db-lock.js'
-import { encryptPlaintextDevices, ensureProjectKeys } from './db/keyring.js'
+import { PROJECT_DATA_CHANGED } from './current-project.js'
+import { withDestroyLock, withWriteLock } from './db/db-lock.js'
+import { encryptPlaintextDevices, ensureProjectKeys, resolveKeyState } from './db/keyring.js'
 import {
+  currentProjectDatabaseName,
   forgetProject,
   localDatabase,
   localProfileCache,
   mintProjectKeys,
   PROJECT_DATABASE_NAME,
   rawDatabase,
+  recheckSchemaOnInboundMarkers,
   refreshProjectKeyState,
 } from './db/project-database.js'
 import { cachedProfileOf, type Profile } from './profile.js'
@@ -436,12 +439,23 @@ export interface DetachHooks {
  * listed truth, and surfacing the failure would invite a retry that copies the data *again* into
  * a second local project. A database that would not go is unlisted, unopened waste, not a loss.
  *
+ * **Following (#429).** A keep made while the server project is still writable passes `follow`:
+ * members may go on editing it until it turns read-only, and the copy records where it came from
+ * ({@link LocalProjectEntry.keptFrom}) so {@link pullKeptChanges} can bring those edits in. Only
+ * when the replica already held a wrap this device opens: then the copy carries the server
+ * project's own DEK, and what members encrypt there decrypts here. A keyless replica gets a newly
+ * minted DEK below, under which nothing from the server would ever read, so it is not linked. Nor
+ * is a replica no account stamped (one downloaded before stamps existed): following is the
+ * signed-in account's. An orphan never follows — its server project is gone.
+ *
+ * @param options.follow link the copy to its server project for {@link pullKeptChanges}
  * @returns the detached copy's index entry, or `undefined` when another tab got there first
  */
 export async function detachServerCopy(
   dbName: string,
   deps: LocalProjectDependencies = localProjectDefaults,
   hooks: DetachHooks = {},
+  { follow = false }: { readonly follow?: boolean } = {},
 ): Promise<LocalProjectEntry | undefined> {
   const entry = await entryOf(deps.cache(), dbName)
   if (entry.projectId === undefined || isLocalOnlyDatabase(dbName)) {
@@ -452,6 +466,11 @@ export async function detachServerCopy(
   const copy = deps.database(newDbName)
   /** Whether the copy has been listed in the index, after which it is the project itself. */
   let listed = false
+  /**
+   * Whether the copy came with a wrap this device opens, judged once, on the first attempt: a
+   * second attempt would find the keys the first one minted and mistake them for inherited.
+   */
+  let inherited: boolean | undefined
   const discard = async (): Promise<void> => {
     await copy.destroy().catch(() => undefined)
     deps.forget(newDbName)
@@ -473,6 +492,7 @@ export async function detachServerCopy(
       // never encrypted) would otherwise refuse every secret write, and since it never
       // replicates, no wrap can ever arrive to lift that. A copy with wraps keeps them: minting
       // beside a DEK would strand it. Idempotent, so a second attempt reuses the first's keys.
+      inherited ??= (await resolveKeyState(copy))?.kind === 'unlocked'
       const keys = await ensureProjectKeys(copy, deps.projectKeys ?? mintProjectKeys)
       if (keys.kind === 'unlocked') await encryptPlaintextDevices(copy, keys)
 
@@ -481,6 +501,11 @@ export async function detachServerCopy(
         name: entry.name,
         ...clientField(entry.client),
         ...accountField(entry.account),
+        // Stamped only: following is per account (`keptCopySteps`), so an unstamped link would
+        // never be followed and only promise changes on the row that never come.
+        ...(follow && inherited && entry.account !== undefined
+          ? { keptFrom: { projectId: entry.projectId, dbName } }
+          : {}),
         // When this device first knew the project, not when it was detached, as indexing keeps it.
         createdAt: entry.createdAt,
       }
@@ -519,6 +544,103 @@ export async function detachServerCopy(
     if (!listed) await discard()
     throw error
   }
+}
+
+/** A kept copy's pull from its server project; `pullServerChanges` in `composition.ts`. */
+export type KeptCopyPull = (
+  into: PouchDB.Database,
+  serverDbName: string,
+) => Promise<{ pulled: number; failed: number; docIds: readonly string[] }>
+
+/** What one {@link pullKeptChanges} did: documents written, and documents that could not be. */
+export interface KeptPullOutcome {
+  readonly pulled: number
+  readonly failed: number
+}
+
+/** The index entry for `dbName`, or `undefined` when none is listed. */
+async function findEntry(
+  cache: LocalCache,
+  dbName: string,
+): Promise<LocalProjectEntry | undefined> {
+  return (await cache.readLocalProjects()).find((candidate) => candidate.dbName === dbName)
+}
+
+/**
+ * Brings members' changes to the server project into the copy its owner kept (#429), once.
+ *
+ * **Reads the server, never writes it**: `pull` is a one-shot, checkpoint-free pull of devices
+ * and schema markers only (`pullServerChanges`). Whatever arrived is then put in this copy's
+ * shape: a conflict between a member's edit and the owner's is merged and any plaintext code
+ * sealed ({@link encryptPlaintextDevices}), so both sides' remarks survive and nothing lands at
+ * rest unencrypted. A schema marker is checked as live sync checks one (#373), and the views
+ * re-read when the copy is the open project.
+ *
+ * **Never reopens a copy that is gone.** `rawDatabase` creates a store on open, so the entry is
+ * read first, under the database's shared Web Lock (`db/db-lock.ts`), and the handle opened
+ * there: a delete takes the exclusive lock across its destroy and its entry removal, so inside
+ * the shared one an entry that is listed is a database that exists. A delete that lands while the
+ * pull runs destroys this very handle, and the pull's writes then fail rather than recreate it.
+ * The lock is not held across the pull itself: every write takes the shared lock again, and a
+ * delete queued between the two would wait for this one while this one's writes waited for it.
+ *
+ * Also nothing for a copy that is not linked (any more), or whose promotion has begun (an id on a
+ * local-only entry). A copy whose key this device cannot open (yet) answers `'locked'`: sealing
+ * needs the unlocked DEK, and escrow recovery may yet bring it, so the link must stay.
+ *
+ * @returns what was pulled; `'locked'` when the copy's key is not open here; `undefined` when
+ *   there is nothing to follow
+ */
+export async function pullKeptChanges(
+  dbName: string,
+  pull: KeptCopyPull,
+  deps: LocalProjectDependencies = localProjectDefaults,
+): Promise<KeptPullOutcome | 'locked' | undefined> {
+  const prepared = await withWriteLock(dbName, async () => {
+    const entry = await findEntry(deps.cache(), dbName)
+    if (entry?.keptFrom === undefined || entry.projectId !== undefined) return undefined
+    const copy = deps.database(dbName)
+    const keyState = await resolveKeyState(copy)
+    if (keyState?.kind !== 'unlocked') return 'locked' as const
+    return { copy, keyState, from: entry.keptFrom }
+  })
+  if (prepared === undefined || prepared === 'locked') return prepared
+  const { pulled, failed, docIds } = await pull(prepared.copy, prepared.from.dbName)
+  // Every time, not only after a pull that wrote: a seal that failed after an earlier pull's
+  // write leaves plaintext at rest, and the next pull, finding nothing new, must still finish it
+  // before a final step may call the copy done. Cheap when there is nothing to seal.
+  await encryptPlaintextDevices(prepared.copy, prepared.keyState, deps.now)
+  if (pulled > 0) {
+    // Under the lock again: the schema check opens the database by name, which must not
+    // recreate a copy deleted since the pull.
+    await withWriteLock(dbName, async () => {
+      if ((await findEntry(deps.cache(), dbName)) === undefined) return
+      recheckSchemaOnInboundMarkers(dbName, docIds)
+      if (currentProjectDatabaseName() === dbName) {
+        window.dispatchEvent(new CustomEvent(PROJECT_DATA_CHANGED))
+      }
+    })
+  }
+  return { pulled, failed }
+}
+
+/**
+ * Ends a kept copy's link to its server project (#429): {@link LocalProjectEntry.keptFrom} is
+ * removed and the copy is an ordinary local project from then on. A no-op for an entry that is
+ * gone.
+ *
+ * Only that field, applied to the entry as stored at the write (`updateLocalProject`'s
+ * compare-and-swap): a promotion recording its `projectId` meanwhile keeps it, where rewriting
+ * a snapshot read earlier would erase it and let the next attempt create a second server
+ * project. Under the shared Web Lock, as {@link pullKeptChanges} reads.
+ */
+export async function unlinkKeptCopy(
+  dbName: string,
+  deps: LocalProjectDependencies = localProjectDefaults,
+): Promise<void> {
+  await withWriteLock(dbName, () =>
+    deps.cache().updateLocalProject(dbName, { keptFrom: undefined }),
+  )
 }
 
 /**

@@ -4,6 +4,7 @@ import { PLAN_FEATURES, type Plan } from '../../src/domain/plan.js'
 import type { Project } from '../../src/ui/projects.js'
 import {
   detachableOrphans,
+  keptCopySteps,
   type Permission,
   type ProjectsInput,
   projectsModel,
@@ -1396,5 +1397,73 @@ describe('sharing a project (#415)', () => {
 
   it('needs the server', () => {
     expect(byKey(model({ online: false }), 'project_p1').actions.share).toEqual(no('offline'))
+  })
+})
+
+describe('kept copies following their server projects (#429)', () => {
+  const kept = (dbName: string, from: string, account = 'me') =>
+    local({ dbName, account, keptFrom: { projectId: from, dbName: `project_${from}` } })
+
+  it('pulls while the server project takes edits, and pulls a last time once it does not', () => {
+    const entries = [
+      kept('project_local_a', 'a'),
+      kept('project_local_b', 'b'),
+      kept('project_local_c', 'c'),
+      kept('project_local_d', 'd'),
+    ]
+    const fresh = [
+      server('a'),
+      server('b', { readOnly: true, graceUntil: 1_800_000_000 }),
+      server('c', { archived: true }),
+      // Transferred away since: no longer the owner's to follow.
+      server('d', { role: 'manage' }),
+    ]
+
+    expect(keptCopySteps(entries, fresh, 'me')).toEqual([
+      { dbName: 'project_local_a', step: 'pull' },
+      { dbName: 'project_local_b', step: 'final' },
+      { dbName: 'project_local_c', step: 'final' },
+      { dbName: 'project_local_d', step: 'final' },
+    ])
+  })
+
+  it('unlinks a copy whose server project the fresh list no longer names', () => {
+    expect(keptCopySteps([kept('project_local_a', 'gone')], [server('a')], 'me')).toEqual([
+      { dbName: 'project_local_a', step: 'unlink' },
+    ])
+  })
+
+  it('leaves alone an unlinked project and another account’s copy', () => {
+    const entries = [
+      local({ dbName: 'project_local_plain', account: 'me' }),
+      kept('project_local_theirs', 'a', 'someone-else'),
+    ]
+
+    expect(keptCopySteps(entries, [server('a')], 'me')).toEqual([])
+  })
+
+  it('marks the linked local row as following, and nothing else', () => {
+    const model = projectsModel(
+      input({
+        local: [...LOCAL, kept('project_local_kept', 'charlie')],
+        plan: 'free',
+      }),
+    )
+
+    expect(byKey(model, 'project_local_kept').follows).toBe(true)
+    // Not matched to the server project it follows: that stays a row of its own.
+    expect(byKey(model, 'project_charlie').location).toBe('server')
+    expect(
+      rows(model)
+        .filter((row) => row.follows)
+        .map((row) => row.dbName),
+    ).toEqual(['project_local_kept'])
+  })
+
+  it('does not promise following for a copy no account stamped, which is never followed', () => {
+    const { account: _none, ...unstamped } = kept('project_local_kept', 'charlie')
+    const model = projectsModel(input({ local: [...LOCAL, unstamped], plan: 'free' }))
+
+    expect(byKey(model, 'project_local_kept').follows).toBe(false)
   })
 })

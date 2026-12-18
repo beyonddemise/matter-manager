@@ -2185,6 +2185,14 @@
   <source>Couldn’t look this code up</source>
   <target>Dieser Code konnte nicht nachgeschlagen werden</target>
 </trans-unit>
+<trans-unit id="s7fd54443d4dd9fc3">
+  <source>Picks up members’ changes until the server project becomes read-only.</source>
+  <target>Übernimmt Änderungen der Mitglieder, bis das Projekt auf dem Server schreibgeschützt wird.</target>
+</trans-unit>
+<trans-unit id="sf276d2eeab5f5833">
+  <source>Picks up members’ changes until <x id="0" equiv-text="${dateText(until)}"/>.</source>
+  <target>Übernimmt Änderungen der Mitglieder bis zum <x id="0" equiv-text="${dateText(until)}"/>.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>
