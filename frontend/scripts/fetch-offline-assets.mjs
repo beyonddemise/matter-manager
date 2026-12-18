@@ -90,9 +90,10 @@ const ICONS = [
   'filter',
   // The Account page's import button, in `views/project-import.ts`.
   'file-import',
-  // Plans (#143): `map` on the Rooms page's "Add a plan" and each room's plans, in
-  // `views/rooms.ts`.
+  // Plans (#143): `map` on the Rooms page's "Add a plan" and each room's plans, and `download`
+  // on "Download plans for offline use", both in `views/rooms.ts`.
   'map',
+  'download',
   'pen',
   'plus',
   // The sort direction of the projects table's active column, in `views/projects.ts`, and

@@ -1592,3 +1592,46 @@ describe('a draft (#358)', () => {
     await waitUntil(async () => (await database.repositories.devices.list()).length === 0)
   })
 })
+
+describe('the plans a device is on (#143)', () => {
+  /** Imports a layout over `room` with this device placed, or not. */
+  const layout = (uuid: string, title: string, room: string, placed: boolean) =>
+    database.repositories.layouts.create(
+      {
+        _id: `layout:${uuid}`,
+        type: 'layout',
+        room,
+        title,
+        viewBox: [0, 0, 10, 10],
+        plan: { bytes: 6, digest: `sha256-${'A'.repeat(43)}=` },
+        placements: placed ? { [UUID]: { x: 1, y: 1, at: '2026-11-24T10:00:00.000Z' } } : {},
+        roomAt: '2026-11-24T10:00:00.000Z',
+        titleAt: '2026-11-24T10:00:00.000Z',
+        createdAt: '2026-11-24T10:00:00.000Z',
+      },
+      { plan: new Uint8Array([60]), woven: new Uint8Array([60]), wovenFrom: '' },
+    )
+
+  it('links each plan it is placed on, by title', async () => {
+    await seed()
+    await layout('wiring', 'Wiring', 'Ground Floor', true)
+    await layout('floor', 'Floor plan', 'Ground Floor', true)
+    await layout('empty', 'Empty plan', 'Ground Floor', false)
+    await layout('attic', 'Attic plan', 'Attic', true)
+    const element = await page()
+    await waitUntil(() => element.querySelector('[data-device-plans]') !== null, 'no plans')
+    const links = [...element.querySelectorAll('[data-device-plans] a')]
+    expect(links.map((link) => [link.textContent?.trim(), link.getAttribute('href')])).toEqual([
+      ['Floor plan', '#/layouts/floor'],
+      ['Wiring', '#/layouts/wiring'],
+    ])
+  })
+
+  it('says nothing about plans when it is on none', async () => {
+    await seed()
+    await layout('empty', 'Empty plan', 'Ground Floor', false)
+    const element = await page()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(element.querySelector('[data-device-plans]')).toBeNull()
+  })
+})

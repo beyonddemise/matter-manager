@@ -142,6 +142,7 @@ const EXPECTED: ReadonlyArray<
   // layouts (#143)
   ['readLayoutHead', 'function'],
   ['layoutDevices', 'function'],
+  ['layoutsPlacing', 'function'],
   ['markerOffset', 'function'],
   ['planNewLayout', 'function'],
   ['DRAWING_ID_PREFIX', 'string'],

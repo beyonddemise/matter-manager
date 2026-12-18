@@ -2524,6 +2524,26 @@
   <source>The plan viewer could not be loaded. It loads the next time this device is online.</source>
   <target>Die Planansicht konnte nicht geladen werden. Sie wird geladen, sobald dieses Gerät wieder online ist.</target>
 </trans-unit>
+<trans-unit id="sb231df9872d009b0">
+  <source>On plans</source>
+  <target>Auf Plänen</target>
+</trans-unit>
+<trans-unit id="s96a922fcd8c7ec92">
+  <source>Download plans for offline use</source>
+  <target>Pläne für die Offline-Nutzung herunterladen</target>
+</trans-unit>
+<trans-unit id="s7373c14a06da1da8">
+  <source>Every plan of this project is on this device.</source>
+  <target>Alle Pläne dieses Projekts sind auf diesem Gerät.</target>
+</trans-unit>
+<trans-unit id="sa445ad32a3fa2419">
+  <source>Some plans could not be downloaded: they were deleted or are incomplete. Open one to see which.</source>
+  <target>Einige Pläne konnten nicht heruntergeladen werden: Sie wurden gelöscht oder sind unvollständig. Öffnen Sie einen Plan, um zu sehen, welche.</target>
+</trans-unit>
+<trans-unit id="se144e96abb0216e0">
+  <source>The plans could not be downloaded. Try again when this device is online.</source>
+  <target>Die Pläne konnten nicht heruntergeladen werden. Versuchen Sie es erneut, wenn dieses Gerät online ist.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

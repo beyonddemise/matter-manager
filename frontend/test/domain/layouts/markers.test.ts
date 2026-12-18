@@ -3,6 +3,7 @@ import {
   documentId,
   type LayoutHead,
   layoutDevices,
+  layoutsPlacing,
   markerOffset,
   type StoredDevice,
 } from '../../../src/domain/index.js'
@@ -126,5 +127,22 @@ describe('layoutDevices', () => {
       byText,
     )
     expect(placed.map((entry) => entry.device._id)).toEqual(['device:n', 'device:d'])
+  })
+})
+
+describe('layoutsPlacing', () => {
+  it('names the plans a device has a marker on, by title', () => {
+    const kitchen = device('a', 'Kitchen light', 'Ground Floor/Kitchen')
+    const heads = [
+      head({ a: { x: 1, y: 1, at: AT } }, { _id: 'layout:2', title: 'Wiring' }),
+      head({ a: { removed: true, at: AT } }, { _id: 'layout:3', title: 'Old plan' }),
+      head({ a: { x: 1, y: 1, at: AT } }, { _id: 'layout:4', title: 'Attic', room: 'Attic' }),
+      head({ a: { x: 1, y: 1, at: AT } }, { _id: 'layout:1', title: 'Floor plan' }),
+      head({}, { _id: 'layout:5', title: 'Empty' }),
+    ]
+    expect(layoutsPlacing(heads, kitchen, byText).map((found) => found._id)).toEqual([
+      'layout:1',
+      'layout:2',
+    ])
   })
 })

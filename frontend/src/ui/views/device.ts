@@ -12,6 +12,8 @@ import {
   documentId,
   isDraftDevice,
   isHttpsUrl,
+  type LayoutHead,
+  layoutsPlacing,
   manufacturerName,
   type Remark,
   remarksNewestFirst,
@@ -22,6 +24,7 @@ import {
 } from '../../domain/index.js'
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
 import { projectDatabase, projectIsEditable } from '../db/project-database.js'
+import { displayOrder } from '../i18n/localization.js'
 import { shownManufacturer } from '../i18n/manufacturer.js'
 import {
   codePendingDetail,
@@ -120,6 +123,7 @@ export class DeviceView extends LitElement {
     failure: { state: true },
     remarkError: { state: true },
     refused: { state: true },
+    plans: { state: true },
   }
 
   /**
@@ -171,6 +175,8 @@ export class DeviceView extends LitElement {
    * not the place: "try again" is wrong for a write that cannot work until the key arrives.
    */
   declare refused: WriteRefusal | undefined
+  /** The layouts this device has a marker on (#143), by title. */
+  declare plans: readonly LayoutHead[]
 
   constructor() {
     super()
@@ -184,6 +190,7 @@ export class DeviceView extends LitElement {
     this.failure = undefined
     this.remarkError = undefined
     this.refused = undefined
+    this.plans = []
   }
 
   /**
@@ -313,9 +320,18 @@ export class DeviceView extends LitElement {
     const current = (): boolean => token === this.request && read === this.reads
 
     try {
-      const device = id === undefined ? undefined : await this.repos().devices.get(id)
+      const [device, plans] = await Promise.all([
+        id === undefined ? undefined : this.repos().devices.get(id),
+        // The plans are a convenience on this page: a failed read of them must not take the
+        // device, and its code, off the screen. Heads are local, so this works offline.
+        // An async function, so even a synchronous throw becomes a rejection caught here.
+        (async () => (await this.repos().layouts.list()).heads)().catch(
+          (): readonly LayoutHead[] => [],
+        ),
+      ])
 
       if (!current()) return
+      this.plans = device === undefined ? [] : layoutsPlacing(plans, device, displayOrder())
 
       this.device = device
       this.loaded = true
@@ -816,6 +832,23 @@ export class DeviceView extends LitElement {
     `
   }
 
+  /** The plans this device is on, each a link to it; nothing when it is on none (#143). */
+  private renderPlans(): TemplateResult | '' {
+    if (this.plans.length === 0) return ''
+    return html`
+      <section class="wa-stack wa-gap-xs" data-device-plans>
+        <h2>${msg('On plans')}</h2>
+        <ul class="app-plain-list wa-cluster wa-gap-s">
+          ${this.plans.map(
+            (head) => html`<li>
+              <a href=${`#/layouts/${uuidOf(head._id) ?? ''}`}>${head.title}</a>
+            </li>`,
+          )}
+        </ul>
+      </section>
+    `
+  }
+
   /**
    * The remark log, and the box that adds to it.
    *
@@ -1063,7 +1096,7 @@ export class DeviceView extends LitElement {
 
         ${this.renderDraftNote(device)}
         ${this.renderCode(device)} ${this.renderActions(device)} ${this.renderDetails(device)}
-        ${this.renderCatalog(device)} ${this.renderRemarks(device)}
+        ${this.renderCatalog(device)} ${this.renderPlans()} ${this.renderRemarks(device)}
 
         <a class="app-back" href="#/devices">${msg('Back to devices')}</a>
 
