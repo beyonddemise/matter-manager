@@ -288,9 +288,14 @@ export function freeGraceText(
  *
  * @param seconds seconds since the epoch, as the contract writes deadlines (`graceUntil`,
  *   `deleteAfter`); `projects.ts` has already refused anything that is not whole and positive
+ * @param utcDay the moment is the start of a UTC day an operator picked, so it is said as that
+ *   day wherever the reader is (#432)
  */
-export function dateText(seconds: number): string {
-  return new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }).format(seconds * 1000)
+export function dateText(seconds: number, utcDay = false): string {
+  return new Intl.DateTimeFormat(getLocale(), {
+    dateStyle: 'medium',
+    ...(utcDay ? { timeZone: 'UTC' } : {}),
+  }).format(seconds * 1000)
 }
 
 /**
@@ -332,7 +337,7 @@ export function afterReadOnlyText(): string {
  * limit (backend #109); the matrix's display copy (ADR 0020) is never counted from.
  */
 export function planChangeAheadText(change: PlanChangeAhead): string {
-  const date = dateText(change.at)
+  const date = dateText(change.at, change.utcDay === true)
   const plan = planName(change.plan)
   if (!change.syncs)
     return [

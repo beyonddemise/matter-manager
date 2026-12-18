@@ -3901,3 +3901,78 @@ describe('billing through Stripe (#263, phase 2)', () => {
     await waitUntil(() => element.checkoutReturn === undefined, 'the note outlived the page')
   })
 })
+
+describe('the account state (#432)', () => {
+  const selling = (): BillingApi => ({
+    offer: vi.fn(async () => ({ kind: 'offer', plans: ['home', 'pro'] }) as const),
+    checkout: vi.fn(async () => ({ kind: 'unavailable' }) as const),
+    portal: vi.fn(async () => ({ kind: 'unavailable' }) as const),
+  })
+  const AT = '2027-02-15T00:00:00Z'
+
+  it('hides the header’s Upgrade from a complimentary account, though a plan above is for sale', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'home', account: { state: 'complimentary', plan: 'home' } }),
+      billing: selling(),
+    })
+    // The cached profile read (its plan is not the default), and the offer heard.
+    await inputSettles(element, (input) => input.plan === 'home', 'the profile was never read')
+    await waitUntil(() => element.billingOffer !== undefined, 'the offer never arrived')
+    await element.updateComplete
+    expect(element.querySelector('[data-upgrade]')).toBeNull()
+  })
+
+  it('keeps the header’s Upgrade for a paying account on the same plan', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'home', account: { state: 'renewing', plan: 'home' } }),
+      billing: selling(),
+    })
+    await waitUntil(
+      () => element.querySelector('[data-upgrade]')?.getAttribute('href') === '#/account',
+      'Upgrade never became a link',
+    )
+  })
+
+  it('announces a complimentary plan’s end on the projects page, as a paid downgrade is', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({
+        plan: 'pro',
+        account: {
+          state: 'changing',
+          plan: 'pro',
+          change: { plan: 'free', at: AT, kind: 'comp-end' },
+          complimentary: { endsAt: '2027-02-15', endsTo: 'free' },
+        },
+      }),
+    })
+    const input = await inputSettles(
+      element,
+      (input) => input.pendingChange !== undefined,
+      'the end was never announced',
+    )
+    expect(input.pendingChange).toEqual({ plan: 'free', at: Date.parse(AT) / 1000, utcDay: true })
+    await waitUntil(
+      () => projectsView(element)?.querySelector('[data-plan-change]') !== null,
+      'no notice on the page',
+    )
+  })
+
+  it('still announces the subscription’s pending change when the backend sends no state', async () => {
+    const { element } = await mount({
+      cachedProfile: profile({
+        plan: 'pro',
+        billing: {
+          status: 'active',
+          cancelAtPeriodEnd: false,
+          pendingChange: { plan: 'home', at: AT },
+        },
+      }),
+    })
+    const input = await inputSettles(
+      element,
+      (input) => input.pendingChange !== undefined,
+      'the change was never announced',
+    )
+    expect(input.pendingChange).toEqual({ plan: 'home', at: Date.parse(AT) / 1000 })
+  })
+})

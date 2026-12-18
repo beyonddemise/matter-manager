@@ -6,10 +6,13 @@ import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Plan } from '../../src/domain/plan.js'
+import type { Account } from '../../src/ui/account-state.js'
 import type { Billing, BillingActions, SessionOutcome } from '../../src/ui/billing.js'
 import { activateLocale } from '../../src/ui/i18n/localization.js'
+import type { PlanMatrix } from '../../src/ui/plans.js'
 import type { SessionState } from '../../src/ui/session.js'
 import type { MethodsOutcome, SignInMethodsApi } from '../../src/ui/sign-in-methods.js'
+import { renderPlanComparison } from '../../src/ui/upgrade-dialog.js'
 import type { AccountView } from '../../src/ui/views/account.js'
 import '../../src/ui/views/account.js'
 import { shownDay } from './support/dates.js'
@@ -54,6 +57,8 @@ interface Options {
   readonly online?: boolean
   readonly session?: SessionState
   readonly checkoutReturn?: 'success' | 'cancel'
+  readonly accountState?: Account
+  readonly matrix?: PlanMatrix
 }
 
 async function account(options: Options = {}) {
@@ -70,6 +75,12 @@ async function account(options: Options = {}) {
     .online=${options.online ?? true}
     .session=${options.session ?? 'signed-in'}
     .checkoutReturn=${options.checkoutReturn}
+    .accountState=${options.accountState}
+    .loadPlans=${
+      options.matrix === undefined
+        ? undefined
+        : async (onMatrix: (matrix: PlanMatrix) => void) => onMatrix(options.matrix as PlanMatrix)
+    }
   ></account-view>`)) as AccountView
   await waitUntil(
     () => el.querySelector('[data-provider], [data-signed-out]') !== null,
@@ -493,6 +504,309 @@ describe('a plan change ahead (#397)', () => {
     const { el } = await account({ plan: 'pro', offer: ['home', 'pro'], billing: changing('home') })
     expect(text(el.querySelector('[data-plan-change]'))).toBe(
       `Am ${shownDay('2027-01-15T12:00:00Z', 'de')} wechselt Ihr Tarif zu Home. Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben; die über dem Limit des neuen Tarifs werden dann schreibgeschützt. Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.`,
+    )
+  })
+})
+
+describe('the account state (#432)', () => {
+  /** When the paid period ends and Stripe charges next, as the fixtures' backend says. */
+  const AT = '2027-01-14T00:00:00Z'
+  /** Nine euros, as Stripe states it: minor units, lowercase code. */
+  const NINE_EUROS = { amount: 900, currency: 'eur', at: AT }
+  const ACTIVE: Billing = { status: 'active', currentPeriodEnd: AT, cancelAtPeriodEnd: false }
+
+  /** The backend's own matrix fixture, its price row named as the backend names it. */
+  const MATRIX: PlanMatrix = {
+    free: { Projects: 1, Price: 'Free forever' },
+    home: { Projects: 3, Price: '€9 per month' },
+    pro: { Projects: 'Unlimited*', Price: '€19 per month' },
+  }
+
+  interface Scenario {
+    readonly name: string
+    readonly plan: Plan
+    readonly accountState: Account
+    readonly billing?: Billing
+    /** What the Plan card leads with, in English and in German. */
+    readonly headline: readonly [string, string]
+    /** The payment line under it, or `null` when there must be none. */
+    readonly payment: readonly [string, string] | null
+    /** The plans offered to buy, as their buttons read in English. */
+    readonly buys: readonly string[]
+    /** Whether Manage billing is offered. */
+    readonly manages: boolean
+    /** Whether the plan-change warning shows. */
+    readonly warns: boolean
+    /** What the comparison's price row says in the account's own column. */
+    readonly price: string
+  }
+
+  const SCENARIOS: readonly Scenario[] = [
+    {
+      name: 'free',
+      plan: 'free',
+      accountState: { state: 'free', plan: 'free' },
+      headline: ['Free plan', 'Tarif Kostenlos'],
+      payment: null,
+      buys: ['Upgrade to Home', 'Upgrade to Pro'],
+      manages: false,
+      warns: false,
+      price: 'Free forever',
+    },
+    {
+      name: 'renewing shows the next payment',
+      plan: 'home',
+      accountState: { state: 'renewing', plan: 'home', nextPayment: NINE_EUROS, periodEnd: AT },
+      billing: ACTIVE,
+      headline: ['Home', 'Home'],
+      payment: [
+        `Next payment €9.00 on ${shownDay(AT)}`,
+        `Nächste Zahlung 9,00 € am ${shownDay(AT, 'de')}`,
+      ],
+      buys: [],
+      manages: true,
+      warns: false,
+      price: '€9 per month',
+    },
+    {
+      name: 'changing',
+      plan: 'pro',
+      accountState: {
+        state: 'changing',
+        plan: 'pro',
+        change: { plan: 'home', at: AT, kind: 'downgrade' },
+        nextPayment: NINE_EUROS,
+        periodEnd: AT,
+      },
+      billing: ACTIVE,
+      headline: [
+        `Pro until ${shownDay(AT)}, then Home`,
+        `Pro bis ${shownDay(AT, 'de')}, danach Home`,
+      ],
+      payment: [
+        `No further payment for Pro. From ${shownDay(AT)}: €9.00 per month.`,
+        `Für Pro fällt keine weitere Zahlung an. Ab ${shownDay(AT, 'de')}: 9,00 € pro Monat.`,
+      ],
+      buys: [],
+      manages: true,
+      warns: true,
+      price: '€19 per month',
+    },
+    {
+      name: 'a cancellation',
+      plan: 'home',
+      accountState: {
+        state: 'changing',
+        plan: 'home',
+        change: { plan: 'free', at: AT, kind: 'cancel' },
+        periodEnd: AT,
+      },
+      billing: { ...ACTIVE, cancelAtPeriodEnd: true },
+      headline: [
+        `Home until ${shownDay(AT)}, then Free`,
+        `Home bis ${shownDay(AT, 'de')}, danach Kostenlos`,
+      ],
+      payment: ['No further payment for Home.', 'Für Home fällt keine weitere Zahlung an.'],
+      buys: [],
+      manages: true,
+      warns: true,
+      price: '€9 per month',
+    },
+    {
+      name: 'free extension',
+      plan: 'home',
+      accountState: {
+        state: 'renewing',
+        plan: 'home',
+        freeUntil: '2027-04-30',
+        nextPayment: { ...NINE_EUROS, at: '2027-04-30T00:00:00Z' },
+        periodEnd: '2027-04-30T00:00:00Z',
+      },
+      billing: { ...ACTIVE, status: 'trialing' },
+      headline: ['Home', 'Home'],
+      // A UTC day, so the same words in every time zone.
+      payment: [
+        'Free until Apr 30, 2027, then €9.00 per month',
+        'Kostenlos bis 30.04.2027, danach 9,00 € pro Monat',
+      ],
+      buys: [],
+      manages: true,
+      warns: false,
+      price: '€9 per month',
+    },
+    {
+      name: 'a cancellation during a free extension',
+      plan: 'pro',
+      accountState: {
+        state: 'changing',
+        plan: 'pro',
+        freeUntil: '2027-04-30',
+        change: { plan: 'free', at: '2027-04-30T00:00:00Z', kind: 'cancel' },
+      },
+      billing: { ...ACTIVE, status: 'trialing', cancelAtPeriodEnd: true },
+      headline: [
+        'Pro, free until Apr 30, 2027, then Free',
+        'Pro, kostenlos bis 30.04.2027, danach Kostenlos',
+      ],
+      payment: ['No further payment for Pro.', 'Für Pro fällt keine weitere Zahlung an.'],
+      buys: [],
+      manages: true,
+      warns: true,
+      price: '€19 per month',
+    },
+    {
+      name: 'complimentary',
+      plan: 'pro',
+      accountState: { state: 'complimentary', plan: 'pro' },
+      headline: ['Pro · complimentary', 'Pro · kostenfrei'],
+      payment: null,
+      buys: [],
+      manages: false,
+      warns: false,
+      price: 'Complimentary',
+    },
+    {
+      name: 'complimentary ending',
+      plan: 'pro',
+      accountState: {
+        state: 'changing',
+        plan: 'pro',
+        change: { plan: 'free', at: '2027-02-15T00:00:00Z', kind: 'comp-end' },
+        complimentary: { endsAt: '2027-02-15', endsTo: 'free' },
+      },
+      headline: [
+        'Pro, complimentary until Feb 15, 2027, then Free',
+        'Pro, kostenfrei bis 15.02.2027, danach Kostenlos',
+      ],
+      payment: null,
+      buys: [],
+      manages: false,
+      warns: true,
+      price: 'Complimentary',
+    },
+  ]
+
+  /** The scenario's page, on a deployment selling Home and Pro, with the published matrix. */
+  const page = (scenario: Scenario) =>
+    account({
+      plan: scenario.plan,
+      offer: ['home', 'pro'],
+      accountState: scenario.accountState,
+      matrix: MATRIX,
+      ...(scenario.billing === undefined ? {} : { billing: scenario.billing }),
+    })
+
+  describe.each(SCENARIOS)('$name', (scenario) => {
+    it('leads the Plan card with the state, and says what is paid next', async () => {
+      const { el } = await page(scenario)
+      const state = el.querySelector('[data-account-state]')
+      expect(state?.getAttribute('data-account-state')).toBe(scenario.accountState.state)
+      expect(text(el.querySelector('[data-account-headline]'))).toBe(scenario.headline[0])
+      const payment = el.querySelector('[data-account-payment]')
+      if (scenario.payment === null) expect(payment).toBeNull()
+      else expect(text(payment)).toBe(scenario.payment[0])
+      // The state replaces the dates read from the subscription: one statement, not two.
+      expect(el.querySelector('[data-billing-next], [data-billing-ends]')).toBeNull()
+    })
+
+    it('says it in German, formally, with the amount and days written the German way', async () => {
+      await activateLocale('de')
+      const { el } = await page(scenario)
+      expect(text(el.querySelector('[data-account-headline]'))).toBe(scenario.headline[1])
+      if (scenario.payment !== null)
+        expect(text(el.querySelector('[data-account-payment]'))).toBe(scenario.payment[1])
+    })
+
+    it('offers only the actions the state allows', async () => {
+      const { el } = await page(scenario)
+      expect(buttons(el, '[data-subscribe]').map(text)).toEqual(scenario.buys)
+      expect(el.querySelector('[data-manage-billing]') !== null).toBe(scenario.manages)
+      expect(el.querySelector('[data-plan-change]') !== null).toBe(scenario.warns)
+    })
+
+    it('says in the comparison’s price row what the account pays for its plan', async () => {
+      const { el } = await page(scenario)
+      const cell = el.querySelector(
+        `[data-plan-table] [data-row="Price"] [data-plan="${scenario.plan}"]`,
+      )
+      expect(text(cell)).toBe(scenario.price)
+    })
+  })
+
+  it('states the change’s consequences and where to choose, as for a paid downgrade (#397)', async () => {
+    const ending = SCENARIOS.find((scenario) => scenario.name === 'complimentary ending')
+    const { el } = await page(ending as Scenario)
+    expect(text(el.querySelector('[data-plan-change]'))).toBe(
+      `On ${shownDay('2027-02-15T00:00:00Z')} your plan changes to Free. Your projects on the server become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that. On the Projects page, keep one on this device, or export the others.`,
+    )
+  })
+
+  it('names German upgrade buttons formally', async () => {
+    await activateLocale('de')
+    const { el } = await page(SCENARIOS[0] as Scenario)
+    expect(buttons(el, '[data-subscribe]').map(text)).toEqual([
+      'Auf Home upgraden',
+      'Auf Pro upgraden',
+    ])
+  })
+
+  it('keeps warning of a failed payment alongside the state', async () => {
+    const renewing = SCENARIOS[1] as Scenario
+    const { el } = await page({ ...renewing, billing: { ...ACTIVE, status: 'past_due' } })
+    expect(el.querySelector('[data-account-headline]')).not.toBeNull()
+    expect(el.querySelector('wa-callout[data-billing-payment]')?.getAttribute('variant')).toBe(
+      'warning',
+    )
+  })
+
+  it('shows what it showed before when the backend sends no state', async () => {
+    const { el } = await account({
+      plan: 'home',
+      offer: ['home', 'pro'],
+      billing: ACTIVE,
+      matrix: MATRIX,
+    })
+    expect(el.querySelector('[data-account-state]')).toBeNull()
+    expect(text(el.querySelector('[data-billing-next]'))).toBe(`Next billing date: ${shownDay(AT)}`)
+    expect(text(el.querySelector('[data-plan-table] [data-row="Price"] [data-plan="home"]'))).toBe(
+      '€9 per month',
+    )
+  })
+
+  it('subscribes from a free account with the press of Upgrade', async () => {
+    const billing = actions()
+    const { el, redirect } = await account({
+      plan: 'free',
+      offer: ['home', 'pro'],
+      accountState: { state: 'free', plan: 'free' },
+      actions: billing,
+    })
+    ;(el.querySelector('[data-subscribe="home"]') as HTMLElement).click()
+    await waitUntil(() => redirect.mock.calls.length === 1, 'never redirected')
+    expect(billing.checkout).toHaveBeenCalledWith('home')
+  })
+})
+
+describe('the built-in comparison for a complimentary account (#432)', () => {
+  /** The built-in tables, as a device that never heard the published matrix renders them. */
+  const comparison = (complimentary: boolean) =>
+    fixture(html`<div>${renderPlanComparison('pro', undefined, complimentary)}</div>`)
+
+  it('says the account’s own plan is complimentary, and leaves the others’ prices', async () => {
+    const el = await comparison(true)
+    const price = (plan: Plan) =>
+      text(el.querySelector(`[data-plan-table] [data-row="price"] [data-plan="${plan}"]`))
+    expect(price('pro')).toBe('Complimentary')
+    expect(price('home')).toBe('Subscription')
+    expect(text(el.querySelector('[data-plan-card="pro"] [data-row="price"] dd'))).toBe(
+      'Complimentary',
+    )
+  })
+
+  it('states the subscription for a paying account', async () => {
+    const el = await comparison(false)
+    expect(text(el.querySelector('[data-plan-table] [data-row="price"] [data-plan="pro"]'))).toBe(
+      'Subscription',
     )
   })
 })

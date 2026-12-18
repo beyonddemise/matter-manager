@@ -675,7 +675,7 @@ export class ProjectsView extends LitElement {
       .projectName=${row?.name ?? ''}
       .deps=${{ api: this.api ?? projects(), online: () => this.input.online }}
       .limit=${owned ? this.input.memberLimit : undefined}
-      .canUpgrade=${this.upgrade !== undefined && showsUpgrade(this.input.plan)}
+      .canUpgrade=${this.offersUpgrade()}
       @share-close=${() => {
         this.sharing = undefined
       }}
@@ -935,16 +935,33 @@ export class ProjectsView extends LitElement {
       <ul class="wa-stack wa-gap-s app-project-slots">
         ${model.owned.map((row) => this.renderListRow(row, syncs ? [] : LOCAL_PLAN_HIDDEN))}
         ${Array.from({ length: model.emptySlots }, () => this.renderEmptySlot(model))}
-        ${Array.from({ length: model.lockedSlots }, () => this.renderLockedSlot())}
+        ${
+          // A complimentary plan is not bought (#432): no slot offers what it cannot buy.
+          this.input.complimentary === true
+            ? nothing
+            : Array.from({ length: model.lockedSlots }, () => this.renderLockedSlot())
+        }
       </ul>
       ${
-        !syncs && showsUpgrade(this.input.plan)
+        !syncs && showsUpgrade(this.input.plan) && this.input.complimentary !== true
           ? html`<p class="app-empty" data-upgrade-hint>
               ${msg('Upgrade to keep your projects in sync across devices.')}
             </p>`
           : nothing
       }
     `
+  }
+
+  /**
+   * Whether the page may offer a plan above this one: there is a way to it, the plan has one
+   * above, and the plan was bought — a complimentary one (#432) is the operator's to change.
+   */
+  private offersUpgrade(): boolean {
+    return (
+      this.upgrade !== undefined &&
+      showsUpgrade(this.input.plan) &&
+      this.input.complimentary !== true
+    )
   }
 
   /**

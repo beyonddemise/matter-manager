@@ -363,6 +363,8 @@ export interface PlanChangeAhead {
   readonly plan: Plan
   /** When, in seconds since the epoch. */
   readonly at: number
+  /** `at` is a UTC day, said as that day (see `PendingChange.utcDay`). */
+  readonly utcDay?: true
   /** Whether the new plan syncs; if not, every server project becomes read-only. */
   readonly syncs: boolean
   /** How many projects the new plan includes, `-1` unlimited, when GET /plans `limits` says. */
@@ -420,6 +422,12 @@ export interface ProjectsInput {
    * {@link pendingChange} to announce it: the page warns instead.
    */
   readonly paymentDue?: true
+  /**
+   * The account's plan is an operator's grant (#432): complimentary, or its end scheduled. It is
+   * changed by the operator, not bought — Checkout answers 409 — so the page offers no upgrade
+   * anywhere: not in the Share dialog at the member limit, not on locked slots.
+   */
+  readonly complimentary?: true
   /**
    * Each plan's project limit as GET /plans `limits` publishes it (ADR 0020, backend #109), for
    * the plans it states; `-1` is unlimited. Read for the locked slots (#388) and for the counts
@@ -766,6 +774,7 @@ function changeAhead(
   return {
     plan: change.plan,
     at: change.at,
+    ...(change.utcDay === true ? { utcDay: true as const } : {}),
     syncs,
     ...(limit === undefined ? {} : { limit }),
     owned: onServer.length,

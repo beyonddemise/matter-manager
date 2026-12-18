@@ -5,6 +5,7 @@ import { isLocalOnlyDatabase } from '../data/local-cache.js'
 import { PROJECT_KEY_PREFIX } from '../domain/documents/keys.js'
 import { PROJECT_DOCUMENT_ID } from '../domain/documents/project.js'
 import { DEFAULT_PLAN, type Plan, plansForSale } from '../domain/plan.js'
+import { isComplimentary } from './account-state.js'
 import type { AuthMethods, AuthMethodsApi } from './auth-methods.js'
 import {
   type BillingActions,
@@ -795,6 +796,15 @@ export class AppShell extends LitElement implements ViewHost {
   }
 
   /**
+   * Whether the account's plan is an operator's grant (#432): complimentary, or its end scheduled.
+   * The header then offers no Upgrade: Checkout would refuse it (409 `complimentary`), and the
+   * plan is changed by the operator, not bought.
+   */
+  private complimentary(): boolean {
+    return isComplimentary(this.projects.facts?.accountState)
+  }
+
+  /**
    * Asks before an in-app link leaves a view holding unsaved input: the header's navigation, a
    * view's own Cancel. Unlike `hashchange`, a click can be stopped before anything moves, so the
    * history keeps no entry for a navigation the person did not make. Capture phase, so the
@@ -1308,7 +1318,10 @@ export class AppShell extends LitElement implements ViewHost {
     // stay set and the dialog would reopen by itself when a later request brings the button back.
     // Here rather than in `updated()`, so it lands in the same render instead of a second one.
     // Likewise when billing turns Upgrade into a link to the account page.
-    if (this.upgrading && (!offersUpgrade(this.upgradeFacts()) || this.subscribes())) {
+    if (
+      this.upgrading &&
+      (!offersUpgrade(this.upgradeFacts()) || this.subscribes() || this.complimentary())
+    ) {
       // Closed because leaving the waitlist took Upgrade away: the dialog's own status region
       // goes with it, so the shell's says what happened, in this render.
       if (this.leavingWaitlist && !offersUpgrade(this.upgradeFacts())) {
@@ -1556,6 +1569,7 @@ export class AppShell extends LitElement implements ViewHost {
       .session=${this.session}
       .offer=${this.billingOffer}
       .billing=${this.projects.facts?.billing}
+      .accountState=${this.projects.facts?.accountState}
       .billingActions=${this.billingActions}
       .redirect=${this.redirect ?? ((url: string) => window.location.assign(url))}
       .checkoutReturn=${this.checkoutReturn}
@@ -2309,28 +2323,32 @@ export class AppShell extends LitElement implements ViewHost {
             >
               <wa-icon name="arrows-rotate" label=${msg('Refresh')}></wa-icon>
             </wa-button>
-            ${renderUpgrade(
-              {
-                plan: this.projects.facts?.plan ?? DEFAULT_PLAN,
-                session: this.session,
-                online: this.online,
-                cachedAccount: this.projects.facts?.email !== undefined,
-                request: this.projects.facts?.request,
-                busy: this.waitlistBusy,
-                problem: this.waitlistProblem,
-                left: this.waitlistLeft,
-              },
-              this.planMatrix,
-              this.upgrading,
-              this.onUpgrade,
-              this.onCloseUpgrade,
-              {
-                onJoin: this.onJoinWaitlist,
-                onLeave: this.onLeaveWaitlist,
-                onSignIn: this.onSignIn,
-              },
-              this.subscribes(),
-            )}
+            ${
+              this.complimentary()
+                ? ''
+                : renderUpgrade(
+                    {
+                      plan: this.projects.facts?.plan ?? DEFAULT_PLAN,
+                      session: this.session,
+                      online: this.online,
+                      cachedAccount: this.projects.facts?.email !== undefined,
+                      request: this.projects.facts?.request,
+                      busy: this.waitlistBusy,
+                      problem: this.waitlistProblem,
+                      left: this.waitlistLeft,
+                    },
+                    this.planMatrix,
+                    this.upgrading,
+                    this.onUpgrade,
+                    this.onCloseUpgrade,
+                    {
+                      onJoin: this.onJoinWaitlist,
+                      onLeave: this.onLeaveWaitlist,
+                      onSignIn: this.onSignIn,
+                    },
+                    this.subscribes(),
+                  )
+            }
             <wa-button data-scheme-toggle appearance="plain" size="s" @click=${this.cycleScheme}>
               <wa-icon
                 name=${SCHEME_ICON[this.schemePreference]}
