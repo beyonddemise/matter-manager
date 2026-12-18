@@ -92,6 +92,12 @@ export interface PendingChange {
   readonly plan: Plan
   /** When, in seconds since the epoch, as the page's other dates are. */
   readonly at: number
+  /**
+   * `at` is the start of a UTC day an operator picked (a complimentary plan's end, #432), not a
+   * moment: it is said as that day everywhere. Formatted locally, midnight UTC is the day before
+   * anywhere west of UTC, and the page would name two days for one change.
+   */
+  readonly utcDay?: true
 }
 
 const isStatus = (value: unknown): value is BillingStatus =>

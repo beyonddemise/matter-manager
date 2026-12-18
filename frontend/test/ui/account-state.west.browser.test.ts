@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { utcDayText } from '../../src/ui/account-state.js'
+import { planChangeOf, utcDayText } from '../../src/ui/account-state.js'
+import { dateText } from '../../src/ui/views/projects-text.js'
 
 /**
  * The days an operator picks (`freeUntil`, `complimentary.endsAt`, #432) west of UTC, where a
@@ -14,5 +15,37 @@ describe('an operator’s day, west of UTC', () => {
     ).toBe('Apr 29, 2027')
     expect(utcDayText('2027-04-30', 'en')).toBe('Apr 30, 2027')
     expect(utcDayText('2027-02-15', 'de')).toBe('15.02.2027')
+  })
+
+  it('says a complimentary plan’s end as the same day in every notice, not the evening before', () => {
+    const change = planChangeOf(
+      {
+        state: 'changing',
+        plan: 'pro',
+        change: { plan: 'free', at: '2027-02-15T00:00:00Z', kind: 'comp-end' },
+        complimentary: { endsAt: '2027-02-15', endsTo: 'free' },
+      },
+      undefined,
+    )
+    if (change === undefined) throw new Error('no change read')
+
+    expect(change.utcDay).toBe(true)
+    // The guard: said locally, this moment is the day before here.
+    expect(dateText(change.at)).toBe('Feb 14, 2027')
+    // The notices (account page and Projects page) say it as the operator's day, as the headline does.
+    expect(dateText(change.at, change.utcDay === true)).toBe(utcDayText('2027-02-15', 'en'))
+  })
+
+  it('keeps a Stripe downgrade a moment, said in the reader’s own zone', () => {
+    const change = planChangeOf(
+      {
+        state: 'changing',
+        plan: 'pro',
+        change: { plan: 'home', at: '2027-01-14T03:00:00Z', kind: 'downgrade' },
+      },
+      undefined,
+    )
+
+    expect(change).not.toHaveProperty('utcDay')
   })
 })

@@ -112,7 +112,12 @@ describe('planChangeOf', () => {
         plan: 'pro',
         change: { plan: 'free', at, kind },
       }
-      expect(planChangeOf(account, undefined)).toEqual({ plan: 'free', at: seconds })
+      // An operator's end is a UTC day, said as that day; Stripe's changes are moments.
+      expect(planChangeOf(account, undefined)).toEqual({
+        plan: 'free',
+        at: seconds,
+        ...(kind === 'comp-end' ? { utcDay: true } : {}),
+      })
     },
   )
 

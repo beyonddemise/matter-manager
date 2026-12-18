@@ -363,6 +363,8 @@ export interface PlanChangeAhead {
   readonly plan: Plan
   /** When, in seconds since the epoch. */
   readonly at: number
+  /** `at` is a UTC day, said as that day (see `PendingChange.utcDay`). */
+  readonly utcDay?: true
   /** Whether the new plan syncs; if not, every server project becomes read-only. */
   readonly syncs: boolean
   /** How many projects the new plan includes, `-1` unlimited, when GET /plans `limits` says. */
@@ -766,6 +768,7 @@ function changeAhead(
   return {
     plan: change.plan,
     at: change.at,
+    ...(change.utcDay === true ? { utcDay: true as const } : {}),
     syncs,
     ...(limit === undefined ? {} : { limit }),
     owned: onServer.length,

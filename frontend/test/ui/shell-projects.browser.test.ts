@@ -3950,7 +3950,7 @@ describe('the account state (#432)', () => {
       (input) => input.pendingChange !== undefined,
       'the end was never announced',
     )
-    expect(input.pendingChange).toEqual({ plan: 'free', at: Date.parse(AT) / 1000 })
+    expect(input.pendingChange).toEqual({ plan: 'free', at: Date.parse(AT) / 1000, utcDay: true })
     await waitUntil(
       () => projectsView(element)?.querySelector('[data-plan-change]') !== null,
       'no notice on the page',

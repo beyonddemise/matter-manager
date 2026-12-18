@@ -44,7 +44,7 @@ import {
 import { getLocale } from '../i18n/localization.js'
 import type { SessionState } from '../session.js'
 import { planName } from '../upgrade-dialog.js'
-import { afterReadOnlyText } from './projects-text.js'
+import { afterReadOnlyText, dateText } from './projects-text.js'
 
 /** Why the last Checkout or portal request did not send the browser to Stripe. */
 export type BillingProblem =
@@ -150,7 +150,7 @@ function dates(billing: Billing): TemplateResult | typeof nothing {
  */
 function planChange(change: PendingChange | undefined): TemplateResult | typeof nothing {
   if (change === undefined) return nothing
-  const date = day(new Date(change.at * 1000).toISOString())
+  const date = dateText(change.at, change.utcDay === true)
   const what = msg(str`On ${date} your plan changes to ${planName(change.plan)}.`)
   // What becomes read-only, then what the grace does to it (#397), then what the owner can do.
   const next = planSyncs(change.plan)

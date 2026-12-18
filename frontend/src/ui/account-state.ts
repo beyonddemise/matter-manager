@@ -148,7 +148,10 @@ export function planChangeOf(
   if (account === undefined) return pendingChangeOf(billing)
   const change = account.state === 'changing' ? account.change : undefined
   if (change === undefined) return undefined
-  return { plan: change.plan, at: Math.floor(Date.parse(change.at) / 1000) }
+  const at = Math.floor(Date.parse(change.at) / 1000)
+  return change.kind === 'comp-end'
+    ? { plan: change.plan, at, utcDay: true }
+    : { plan: change.plan, at }
 }
 
 /**
