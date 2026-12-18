@@ -410,6 +410,12 @@ export interface ProjectsInput {
   /** A plan change scheduled for the end of the paid period (#397), from the cached profile. */
   readonly pendingChange?: PendingChange
   /**
+   * The subscription's last payment failed and Stripe is retrying (`past_due`, #429). The plan
+   * still holds, but if the payment never goes through the plan ends at once, with no
+   * {@link pendingChange} to announce it: the page warns instead.
+   */
+  readonly paymentDue?: true
+  /**
    * Each plan's project limit as GET /plans `limits` publishes it (ADR 0020, backend #109), for
    * the plans it states; `-1` is unlimited. Read for the locked slots (#388) and for the counts
    * of a {@link pendingChange} (#397): never an entitlement, never the matrix's display copy.

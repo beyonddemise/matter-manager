@@ -193,6 +193,21 @@ describe('an account with a subscription', () => {
     const warning = el.querySelector('wa-callout[data-billing-payment]')
     expect(warning?.getAttribute('variant')).toBe('warning')
     expect(text(warning)).toContain('Update your payment method under Manage billing')
+    // While Stripe retries, the plan still holds: what happens if it is never paid (#429).
+    expect(text(warning)).toContain(
+      'If it stays unpaid, your plan ends and your projects on the server become read-only.',
+    )
+  })
+
+  it('does not promise what an unpaid plan has already lost', async () => {
+    const { el } = await account({
+      plan: 'free',
+      offer: ['pro'],
+      billing: { ...ACTIVE, status: 'unpaid' },
+    })
+    const warning = el.querySelector('wa-callout[data-billing-payment]')
+    expect(text(warning)).toContain('Update your payment method under Manage billing')
+    expect(text(warning)).not.toContain('If it stays unpaid')
   })
 
   it('opens the portal and sends the browser there', async () => {

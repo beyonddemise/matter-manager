@@ -2173,6 +2173,14 @@
   <source>Somebody else changed this at the same time. Please try again in a moment.</source>
   <target>Jemand anderes hat dies gleichzeitig geändert. Bitte versuchen Sie es gleich noch einmal.</target>
 </trans-unit>
+<trans-unit id="s08ab28ec35a7a20a">
+  <source>Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Manage billing.</source>
+  <target>Ihre letzte Zahlung ist nicht eingegangen. Bleibt sie aus, endet Ihr Tarif und Ihre Projekte auf dem Server sind nur noch lesbar. Aktualisieren Sie Ihre Zahlungsmethode unter „Abrechnung verwalten“.</target>
+</trans-unit>
+<trans-unit id="s93e7558c5d849127">
+  <source>Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Account, Manage billing.</source>
+  <target>Ihre letzte Zahlung ist nicht eingegangen. Bleibt sie aus, endet Ihr Tarif und Ihre Projekte auf dem Server sind nur noch lesbar. Aktualisieren Sie Ihre Zahlungsmethode unter „Konto“, „Abrechnung verwalten“.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

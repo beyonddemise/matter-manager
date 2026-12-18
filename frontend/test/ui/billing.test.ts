@@ -6,6 +6,7 @@ import {
   canCharge,
   isBilling,
   type OfferOutcome,
+  paymentDueOf,
   pendingChangeOf,
   resolveBillingOffer,
 } from '../../src/ui/billing.js'
@@ -339,5 +340,23 @@ describe('a plan change ahead (#397)', () => {
 
   it('is nothing without a subscription', () => {
     expect(pendingChangeOf(undefined)).toBeUndefined()
+  })
+})
+
+describe('a payment that did not go through (#429)', () => {
+  const billing = (status: 'active' | 'past_due' | 'unpaid' | 'canceled') => ({
+    status,
+    cancelAtPeriodEnd: false,
+  })
+
+  it('is due while Stripe retries and the plan still holds', () => {
+    expect(paymentDueOf(billing('past_due'))).toBe(true)
+  })
+
+  it('is not due once paid, lapsed, cancelled, or with no subscription', () => {
+    expect(paymentDueOf(billing('active'))).toBe(false)
+    expect(paymentDueOf(billing('unpaid'))).toBe(false)
+    expect(paymentDueOf(billing('canceled'))).toBe(false)
+    expect(paymentDueOf(undefined)).toBe(false)
   })
 })

@@ -75,6 +75,7 @@ import {
   type MenuAction,
   openRefusalText,
   overLimitText,
+  paymentDueText,
   planChangeAheadText,
   reasonText,
   swapText,
@@ -869,6 +870,16 @@ export class ProjectsView extends LitElement {
               <wa-icon slot="icon" name="calendar"></wa-icon>
               ${planChangeAheadText(model.pendingChange)}
             </wa-callout>`
+      }
+      ${
+        // A failed payment (#429): the plan still holds, but no scheduled change will announce
+        // its end, so the first sign would be projects turning read-only. Said here instead.
+        this.input.paymentDue === true
+          ? html`<wa-callout variant="warning" data-payment-due>
+              <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+              ${paymentDueText()}
+            </wa-callout>`
+          : nothing
       }
       ${
         // While the grace has locked some of the reader's projects, the over-limit sentence's
