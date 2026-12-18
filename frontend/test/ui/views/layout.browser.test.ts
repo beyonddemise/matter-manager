@@ -29,6 +29,7 @@ import '@awesome.me/webawesome-pro/dist/styles/themes/glossy.css'
 import '@awesome.me/webawesome-pro/dist/styles/color/palettes/anodized.css'
 import '../../../src/ui/styles/app.css'
 import '../../../src/ui/views/layout.js'
+import { lockedDatabase } from '../support/locked-database.js'
 
 /**
  * The layout view, `#/layouts/:id` (#143, spec *Viewing* and *Fetching a drawing on demand*).
@@ -895,5 +896,160 @@ describe('regenerating a stale woven copy', () => {
     await settled(element, 'shown')
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect((await repos.layouts.drawing(LAYOUT))?.wovenFrom).toBe('')
+  })
+})
+
+describe('exporting', () => {
+  let downloads: { bytes: Uint8Array; filename: string }[]
+
+  beforeEach(async () => {
+    downloads = []
+    await repos.devices.save(complete('kitchen', 'Kitchen light', 'Ground Floor/Kitchen'))
+    await importInto(repos, { kitchen: { x: 100, y: 50, at: AT } })
+  })
+
+  const exporting = async (from: ProjectRepositories = repos): Promise<LayoutView> => {
+    const element = (await fixture(
+      html`<layout-view
+        .repositories=${from}
+        .fetchDrawing=${fromServer}
+        .projectName=${'Home'}
+        .download=${(bytes: Uint8Array, filename: string) => downloads.push({ bytes, filename })}
+        uuid=${UUID}
+      ></layout-view>`,
+    )) as LayoutView
+    await waitUntil(() => element.loaded, 'never loaded')
+    await settled(element, 'shown')
+    return element
+  }
+
+  /** Opens the ⋯ menu as a person does, and chooses `file`. */
+  const choose = async (element: LayoutView, file: 'woven' | 'plan'): Promise<void> => {
+    const trigger = element.querySelector('[data-layout-actions] wa-button[slot="trigger"]')
+    await userEvent.click(trigger as HTMLElement)
+    const item = element.querySelector(`wa-dropdown-item[data-export="${file}"]`) as HTMLElement
+    await waitUntil(() => item.checkVisibility(), 'menu never opened')
+    await userEvent.click(item)
+    await waitUntil(() => downloads.length > 0, 'nothing downloaded')
+  }
+
+  it('offers both downloads in a menu named for the plan, to a writer and a reader alike', async () => {
+    for (const editable of [true, false]) {
+      useProjectDatabase('project_local', editable)
+      const element = await exporting()
+      const trigger = element.querySelector('[data-layout-actions] wa-button[slot="trigger"]')
+      expect(trigger?.querySelector('wa-icon')?.getAttribute('label')).toBe('Plan actions')
+      const items = [...element.querySelectorAll('[data-layout-actions] wa-dropdown-item')]
+      expect(items.map((item) => [item.getAttribute('data-export'), text(item)])).toEqual([
+        ['woven', 'Download plan with devices'],
+        ['plan', 'Download original plan'],
+      ])
+      element.remove()
+    }
+  })
+
+  it('downloads the plan with devices, woven now, named after the project and the plan', async () => {
+    const element = await exporting()
+    await choose(element, 'woven')
+    expect(downloads[0]?.filename).toBe('Home – Ground floor plan.svg')
+    const woven = new TextDecoder().decode(downloads[0]?.bytes)
+    expect(woven).toContain('href="#/devices/kitchen"')
+    expect(woven).not.toContain('34970112332')
+  })
+
+  it('downloads the original plan, without devices', async () => {
+    const element = await exporting()
+    await choose(element, 'plan')
+    expect(downloads[0]?.filename).toBe('Home – Ground floor plan (original).svg')
+    const plan = new TextDecoder().decode(downloads[0]?.bytes)
+    expect(plan).toContain('id="wall"')
+    expect(plan).not.toContain('#/devices/')
+  })
+
+  it('is not offered while placing', async () => {
+    const element = await exporting()
+    ;(element.querySelector('[data-place-devices]') as HTMLElement).click()
+    await element.updateComplete
+    expect(element.querySelector('[data-layout-actions]')).toBeNull()
+  })
+
+  it('exports from a locked project, which may view its plans', async () => {
+    const store = await lockedDatabase()
+    try {
+      await store.unlocked.devices.save(
+        complete('kitchen', 'Kitchen light', 'Ground Floor/Kitchen'),
+      )
+      await importInto(store.unlocked, { kitchen: { x: 100, y: 50, at: AT } })
+      const rev = (await store.locked.layouts.drawing(LAYOUT))?._rev
+      const element = await exporting(store.locked)
+      await choose(element, 'woven')
+      const woven = new TextDecoder().decode(downloads[0]?.bytes)
+      expect(woven).toContain('<title>Kitchen light</title>')
+      expect(woven).not.toMatch(/\d{11}/)
+      expect((await store.locked.layouts.drawing(LAYOUT))?._rev).toBe(rev)
+    } finally {
+      await store.destroy()
+    }
+  })
+
+  it('lets a placing save wait for an export still writing its copy back, so neither conflicts', async () => {
+    const element = await exporting()
+    // Opening regenerated the imported copy; a rename since makes it stale again, so the export
+    // writes back. The page is not told, as replication would tell it, so only the export writes.
+    await waitUntil(async () => (await repos.layouts.drawing(LAYOUT))?.wovenFrom !== '', 'open')
+    await repos.devices.save({
+      ...(await repos.devices.get(documentId('device', 'kitchen'))),
+      name: 'Pendant',
+    } as never)
+    const { saveWoven } = repos.layouts
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    // The interleaving that conflicts: the export's write is held, the save reads the drawing,
+    // the export's write lands, and the save then writes on top of the revision it read.
+    let exportWrite: Promise<unknown> = Promise.resolve()
+    let calls = 0
+    repos.layouts.saveWoven = async (...args) => {
+      calls += 1
+      if (calls === 1) {
+        exportWrite = held.then(() => saveWoven(...args))
+        return exportWrite as ReturnType<typeof saveWoven>
+      }
+      await exportWrite.catch(() => undefined)
+      return saveWoven(...args)
+    }
+    await choose(element, 'woven')
+    ;(element.querySelector('[data-place-devices]') as HTMLElement).click()
+    await element.updateComplete
+    ;(element.querySelector('[data-place="kitchen"]') as HTMLElement).click()
+    await element.updateComplete
+    await userEvent.keyboard('{ArrowRight}{Enter}')
+    ;(element.querySelector('[data-save-placing]') as HTMLElement).click()
+    setTimeout(release, 100)
+    await waitUntil(
+      () =>
+        element.querySelector('[data-place-devices]') !== null ||
+        element.querySelector('[data-placing-failure]') !== null,
+      'the save never finished',
+    )
+    expect(element.querySelector('[data-placing-failure]')).toBeNull()
+    expect((await repos.layouts.get(LAYOUT))?.placements.kitchen?.x).toBe(102)
+  })
+
+  it('says so when the plan is gone by the time it is chosen', async () => {
+    const element = await exporting()
+    // Deleted on another device after the page read it.
+    repos.layouts.get = async () => undefined
+    const trigger = element.querySelector('[data-layout-actions] wa-button[slot="trigger"]')
+    await userEvent.click(trigger as HTMLElement)
+    const item = element.querySelector('wa-dropdown-item[data-export="woven"]') as HTMLElement
+    await waitUntil(() => item.checkVisibility(), 'menu never opened')
+    await userEvent.click(item)
+    await waitUntil(() => element.querySelector('[data-export-failure]') !== null, 'no message')
+    expect(text(element.querySelector('[data-export-failure]'))).toBe(
+      'The plan was not downloaded. It may have been deleted on another device.',
+    )
+    expect(downloads).toEqual([])
   })
 })

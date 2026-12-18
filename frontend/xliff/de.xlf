@@ -2582,6 +2582,43 @@
   <target><x id="0" equiv-text="${name}"/>, vom Plan genommen</target>
   <note from="lit-localize">Announced when a device is taken off a plan while placing.</note>
 </trans-unit>
+<trans-unit id="sa1a630533b97d75d">
+  <source>Plan actions</source>
+  <target>Planaktionen</target>
+</trans-unit>
+<trans-unit id="s80b8a706636a631f">
+  <source>Download plan with devices</source>
+  <target>Plan mit Geräten herunterladen</target>
+</trans-unit>
+<trans-unit id="s736725d530c97e13">
+  <source>Download original plan</source>
+  <target>Originalplan herunterladen</target>
+</trans-unit>
+<trans-unit id="sf09b3c732663b843">
+  <source>The plan was not downloaded. It may have been deleted on another device.</source>
+  <target>Der Plan wurde nicht heruntergeladen. Er wurde möglicherweise auf einem anderen Gerät gelöscht.</target>
+</trans-unit>
+<trans-unit id="s655a45e377981bcc">
+  <source>The plan was not downloaded: its drawing is not on this device. Try again when this device is online.</source>
+  <target>Der Plan wurde nicht heruntergeladen: Seine Zeichnung ist nicht auf diesem Gerät. Versuchen Sie es erneut, sobald dieses Gerät online ist.</target>
+</trans-unit>
+<trans-unit id="s46ec0a2b91cf10fd">
+  <source>This plan cannot be shown, so it cannot be downloaded.</source>
+  <target>Dieser Plan kann nicht angezeigt und deshalb nicht heruntergeladen werden.</target>
+</trans-unit>
+<trans-unit id="sb1e955d7da55d737">
+  <source>The plan was not downloaded. Try again.</source>
+  <target>Der Plan wurde nicht heruntergeladen. Versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s8eb811a748a883f2">
+  <source>Plans are not in the archive. Download each one from its page.</source>
+  <target>Pläne sind nicht im Archiv enthalten. Laden Sie jeden Plan auf seiner Seite herunter.</target>
+</trans-unit>
+<trans-unit id="sfbf0b22d501fc972">
+  <source>original</source>
+  <target>Original</target>
+  <note from="lit-localize">In the file name of the original plan, before .svg.</note>
+</trans-unit>
 <trans-unit id="s35a89c37efdb14d9">
   <source><x id="0" equiv-text="${where}"/>, at the edge of the plan</source>
   <target><x id="0" equiv-text="${where}"/>, am Rand des Plans</target>

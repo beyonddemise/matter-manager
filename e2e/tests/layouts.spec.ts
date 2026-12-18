@@ -1,13 +1,15 @@
-import { expect, goOffline, openSignedIn, recordDevice, test } from './fixtures'
+import { readFile } from 'node:fs/promises'
+import type { Page } from '@playwright/test'
+import { expect, goOffline, openSignedIn, PAYLOAD, recordDevice, test } from './fixtures'
 
 /**
- * Plans (#143, spec *Test plan*, E2E): importing one, placing a device on it by keyboard, and
- * opening it again offline.
+ * Plans (#143, spec *Test plan*, E2E): importing one, placing devices on it by keyboard, opening
+ * it again offline, and exporting it.
  *
- * Export is the journey's last step (PR 8). What this proves already is the part no unit test
- * can: the shipped bundle imports a plan and saves a placement, and an installed application
- * draws both again with the network gone. That needs the drawing in IndexedDB **and** the
- * sanitiser's lazy chunk in the service worker's cache, since every render sanitises.
+ * What this proves is the part no unit test can: the shipped bundle imports a plan and saves a
+ * placement, and an installed application draws both again with the network gone. That needs the
+ * drawing in IndexedDB **and** the sanitiser's lazy chunk in the service worker's cache, since
+ * every render sanitises. The export then hands over real files, read back from disk.
  */
 
 const PLAN = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
@@ -74,13 +76,23 @@ test('a plan can be imported and drawn offline on a first visit, from the precac
   await expect(page.locator('[data-plan-state="shown"]')).toBeVisible()
 })
 
-test('a device placed by keyboard is still on the plan after a reload offline', async ({
+/** Chooses one of the plan's downloads from its ⋯ menu, and answers the file's name and text. */
+async function download(page: Page, item: string): Promise<{ name: string; text: string }> {
+  await page.getByRole('button', { name: 'Plan actions' }).click()
+  const started = page.waitForEvent('download')
+  await page.getByRole('menuitem', { name: item }).click()
+  const file = await started
+  return { name: file.suggestedFilename(), text: await readFile(await file.path(), 'utf8') }
+}
+
+test('devices placed by keyboard stay on the plan offline, and export with it', async ({
   page,
   context,
 }) => {
   await openSignedIn(page, '/#/devices')
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
   await recordDevice(page, 'Kitchen light', 'Ground Floor/Kitchen')
+  await recordDevice(page, 'Hall sensor', 'Ground Floor/Hall')
 
   await page.goto('/#/rooms')
   await page.locator('[data-add-plan-page]').click()
@@ -109,6 +121,14 @@ test('a device placed by keyboard is still on the plan after a reload offline', 
   await expect(page.locator('[data-placing-status]')).toHaveText(
     'Kitchen light, 40% across, 40% down',
   )
+  await page.getByRole('button', { name: /^Place ?: Hall sensor$/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Hall sensor', exact: true })).toBeFocused()
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-placing-status]')).toHaveText(
+    'Hall sensor, 60% across, 50% down',
+  )
   await page.locator('[data-save-placing]').click()
   await expect(page.locator('[data-place-devices]')).toBeVisible()
 
@@ -121,4 +141,22 @@ test('a device placed by keyboard is still on the plan after a reload offline', 
     .and(page.locator('[data-marker]'))
   await expect(placed).toBeVisible()
   await expect(placed).toHaveAttribute('style', /left: ?40%; ?top: ?40%/)
+
+  // Export, still offline: both files, each from the plan as sanitised again.
+  const woven = await download(page, 'Download plan with devices')
+  expect(woven.name).toMatch(/ – Ground floor plan\.svg$/)
+  const links = [...woven.text.matchAll(/<a href="(#\/devices\/[\w-]+)"/g)].map((m) => m[1])
+  expect(links).toHaveLength(2)
+  expect(woven.text).toContain('<title>Kitchen light</title>')
+  expect(woven.text).toContain('<title>Hall sensor</title>')
+  expect(woven.text).toContain('id="e2e-wall"')
+  // No setup code in any form: neither the QR payload nor an 11-digit manual code.
+  expect(woven.text).not.toContain(PAYLOAD)
+  expect(woven.text).not.toMatch(/\d{11}/)
+  expect(woven.text).not.toMatch(/<script/i)
+
+  const original = await download(page, 'Download original plan')
+  expect(original.name).toMatch(/ – Ground floor plan \(original\)\.svg$/)
+  expect(original.text).toContain('id="e2e-wall"')
+  expect(original.text).not.toMatch(/#\/devices\/|<script/i)
 })

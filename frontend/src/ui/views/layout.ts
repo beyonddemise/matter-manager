@@ -1,3 +1,5 @@
+import '@awesome.me/webawesome-pro/dist/components/dropdown/dropdown.js'
+import '@awesome.me/webawesome-pro/dist/components/dropdown-item/dropdown-item.js'
 import '../layouts/plan-canvas.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit'
@@ -28,6 +30,12 @@ import {
 } from '../db/project-database.js'
 import { displayOrder, getLocale } from '../i18n/localization.js'
 import { refusedChangeMessage, type WriteRefusal, writeRefusalOf } from '../i18n/problems.js'
+import {
+  exportLayout,
+  type LayoutExportResult,
+  type LayoutFile,
+  offerSvgDownload,
+} from '../layouts/export.js'
 import { PlacingSession } from '../layouts/placing-session.js'
 import type { PlanCanvas } from '../layouts/plan-canvas.js'
 import { deleteNeedsConnectionText } from '../layouts/plan-messages.js'
@@ -90,7 +98,9 @@ const DRAG_ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'] as const
  * **A stale woven copy is regenerated when a writer opens the layout** (spec, *Who writes
  * what*), never per move: a plan can be 1 MB and every revision stores it again.
  *
- * Export (PR 8) is not here yet.
+ * **Export** (spec, *Export*) is the ⋯ menu beside the title, for everyone who can see the plan,
+ * locked projects included: the plan with devices, woven again in memory, and the original plan,
+ * sanitised again. See `ui/layouts/export.ts`.
  *
  * @module
  */
@@ -117,6 +127,9 @@ export class LayoutView extends LitElement implements LeaveGuard {
     announcement: { state: true },
     saving: { state: true },
     saveFailure: { state: true },
+    download: { attribute: false },
+    exporting: { state: true },
+    exportFailure: { state: true },
   }
 
   /** The layout's uuid from the route: `#/layouts/<uuid>`, without the `layout:` prefix. */
@@ -148,6 +161,15 @@ export class LayoutView extends LitElement implements LeaveGuard {
   declare saving: boolean
   /** Why the last Save wrote nothing: refused by the project, or by storage. */
   declare saveFailure: WriteRefusal | 'storage' | undefined
+  /**
+   * A seam because the real one clicks a link: in a test browser that is a download prompt, and
+   * the bytes are what a test wants to read.
+   */
+  declare download?: (bytes: Uint8Array, filename: string) => void
+  /** An export is being built: the menu's items wait for it, so one click makes one file. */
+  declare exporting: boolean
+  /** Why the last export offered no file; `error` when a read or the sanitiser's chunk failed. */
+  declare exportFailure: Exclude<LayoutExportResult, 'downloaded'> | 'error' | undefined
 
   constructor() {
     super()
@@ -166,6 +188,8 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.announcement = ''
     this.saving = false
     this.saveFailure = undefined
+    this.exporting = false
+    this.exportFailure = undefined
   }
 
   private resolved: ProjectRepositories | undefined
@@ -255,6 +279,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.planBytes = undefined
     this.confirmingDelete = false
     this.refused = undefined
+    this.exportFailure = undefined
     this.endPlacing()
     void this.readHead(generation).then((found) => {
       if (found && generation === this.generation) void this.openPicture(generation)
@@ -372,6 +397,56 @@ export class LayoutView extends LitElement implements LeaveGuard {
       this.refused = writeRefusalOf(error) ?? 'storage'
     } finally {
       this.busy = false
+    }
+  }
+
+  /**
+   * Downloads one of the layout's files (spec, *Export*), from a fresh read rather than what the
+   * page holds, after fetching the drawing when online.
+   *
+   * Offered to readers and to locked projects alike: a layout holds no codes, so the reason a
+   * locked project may not export does not apply (ADR 0023, 9). Whether the woven copy is also
+   * written back is `exportLayout`'s rule: only by a writer, only when stale, never when locked.
+   */
+  private onExport(file: LayoutFile): Promise<void> {
+    // One at a time: a second choice while one runs keeps the run a save must wait for.
+    if (!this.exporting) this.exportRun = this.runExport(file)
+    return this.exportRun
+  }
+
+  /**
+   * The export under way, write-back included, until it settles. A placing save waits for it:
+   * the export may still be writing the woven copy back, and a save that read the drawing before
+   * that write landed would write on top of a revision no longer current, and fail as a conflict.
+   */
+  private exportRun: Promise<void> = Promise.resolve()
+
+  private async runExport(file: LayoutFile): Promise<void> {
+    const id = this.layoutId()
+    if (id === undefined) return
+    const generation = this.generation
+    this.exporting = true
+    this.exportFailure = undefined
+    try {
+      const repositories = this.repos()
+      const result = await exportLayout(id, file, this.projectName, {
+        layouts: repositories.layouts,
+        devices: () => repositories.devices.list(),
+        ...(navigator.onLine
+          ? { fetch: this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName()) }
+          : {}),
+        writer: projectIsEditable(),
+        download: (bytes, filename) => {
+          // A file for the plan left behind would land under this one's name: dropped.
+          if (generation === this.generation) (this.download ?? offerSvgDownload)(bytes, filename)
+        },
+      })
+      if (generation === this.generation && result !== 'downloaded') this.exportFailure = result
+    } catch {
+      // Not logged: the error may carry the plan's title.
+      if (generation === this.generation) this.exportFailure = 'error'
+    } finally {
+      this.exporting = false
     }
   }
 
@@ -629,6 +704,8 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.saving = true
     this.saveFailure = undefined
     try {
+      // Never rejects; see {@link exportRun}.
+      await this.exportRun
       if (navigator.onLine) {
         const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
         await fetch([drawingIdOf(id)]).catch(() => undefined)
@@ -689,10 +766,14 @@ export class LayoutView extends LitElement implements LeaveGuard {
       <div class="wa-stack wa-gap-l">
         <div class="wa-stack wa-gap-3xs">
           <a class="app-back" href="#/rooms">${msg('Back to rooms')}</a>
-          <h1>${head.title}</h1>
+          <div class="wa-split wa-align-items-center wa-gap-s">
+            <h1>${head.title}</h1>
+            ${this.renderActions()}
+          </div>
           <span class="app-empty" data-layout-room>${roomBreadcrumb(head.room)}</span>
           ${projectLine(this.projectName)}
         </div>
+        ${this.renderExportFailure()}
         ${this.renderPlacingBar(head)}
         <div class="wa-flank:end wa-align-items-start wa-gap-l app-layout">
           ${this.renderPicture(head, placed)}
@@ -706,6 +787,54 @@ export class LayoutView extends LitElement implements LeaveGuard {
         <leave-dialog></leave-dialog>
       </div>
     `
+  }
+
+  /**
+   * The layout's ⋯ menu: both downloads, once the plan is on screen and not while placing, when
+   * the file would not show the moves yet to be saved. The icon names the menu (WCAG 4.1.2).
+   */
+  private renderActions(): TemplateResult | typeof nothing {
+    if (this.plan !== 'shown' || this.session !== undefined) return nothing
+    return html`
+      <wa-dropdown
+        data-layout-actions
+        placement="bottom-end"
+        @wa-select=${(event: CustomEvent<{ item: Element }>) => {
+          const file = event.detail.item.getAttribute('data-export')
+          if (file === 'woven' || file === 'plan') void this.onExport(file)
+        }}
+      >
+        <wa-button slot="trigger" appearance="plain" ?loading=${this.exporting}>
+          <wa-icon name="ellipsis-vertical" label=${msg('Plan actions')}></wa-icon>
+        </wa-button>
+        <wa-dropdown-item data-export="woven" ?disabled=${this.exporting}>
+          <wa-icon slot="icon" name="download"></wa-icon>
+          ${msg('Download plan with devices')}
+        </wa-dropdown-item>
+        <wa-dropdown-item data-export="plan" ?disabled=${this.exporting}>
+          <wa-icon slot="icon" name="image"></wa-icon>
+          ${msg('Download original plan')}
+        </wa-dropdown-item>
+      </wa-dropdown>
+    `
+  }
+
+  /** Why the last download offered no file, in words that say what to do. */
+  private renderExportFailure(): TemplateResult | typeof nothing {
+    const failure = this.exportFailure
+    if (failure === undefined) return nothing
+    const words = {
+      gone: msg('The plan was not downloaded. It may have been deleted on another device.'),
+      unavailable: msg(
+        'The plan was not downloaded: its drawing is not on this device. Try again when this device is online.',
+      ),
+      unshowable: msg('This plan cannot be shown, so it cannot be downloaded.'),
+      error: msg('The plan was not downloaded. Try again.'),
+    }
+    return html`<wa-callout variant="danger" data-export-failure>
+      <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+      ${words[failure]}
+    </wa-callout>`
   }
 
   /**
