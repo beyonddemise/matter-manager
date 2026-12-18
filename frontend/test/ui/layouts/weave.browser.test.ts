@@ -82,7 +82,7 @@ describe('weave', () => {
     const root = woven.documentElement
     const group = root.lastElementChild as Element
     expect(group.getAttribute('id')).toBe('mm-devices')
-    expect(group.getAttribute('data-mm-format')).toBe('1')
+    expect(group.getAttribute('data-mm-format')).toBe('2')
     expect(group.getAttribute('data-mm-layout')).toBe(UUID)
     const link = group.querySelector('a') as Element
     expect(link.getAttribute('href')).toBe('#/devices/kitchen')
@@ -147,6 +147,30 @@ describe('weave', () => {
     ])
     // The output passes its own check, which the weave runs anyway.
     checkWovenGroup(woven.documentElement.lastElementChild as Element)
+  })
+
+  it('keeps markers drawable on a plan measured in tiny units', () => {
+    const tiny = `<svg xmlns="${SVG_NS}" viewBox="0 0 0.1 0.1"><rect width="0.1" height="0.1" fill="#eee"/></svg>`
+    const woven = weave(sanitised(tiny), { uuid: UUID, viewBox: [0, 0, 0.1, 0.1] }, [
+      placed('a', 'One', 0.05, 0.05),
+      placed('b', 'Two', 0.02, 0.02, { draft: true }),
+    ])
+    const circles = [...parse(woven).querySelectorAll('circle')]
+    for (const circle of circles) {
+      expect(Number(circle.getAttribute('r'))).toBeCloseTo(0.001, 6)
+      expect(Number(circle.getAttribute('stroke-width'))).toBeGreaterThan(0)
+    }
+    const dashes = (circles[1]?.getAttribute('stroke-dasharray') ?? '').split(' ').map(Number)
+    expect(dashes.every((dash) => dash > 0)).toBe(true)
+    // Rendered, the marker has a size.
+    const host = document.createElement('div')
+    document.body.append(host)
+    try {
+      host.append(document.importNode(parse(woven).documentElement, true))
+      expect((host.querySelector('circle') as SVGCircleElement).getBBox().width).toBeGreaterThan(0)
+    } finally {
+      host.remove()
+    }
   })
 
   it('writes the same bytes for the same inputs', () => {
