@@ -11,7 +11,7 @@
  * @module
  */
 
-import { parsePolicy } from './headers-file.mjs'
+import { duplicateDirectives, parsePolicy } from './headers-file.mjs'
 
 const CSP = 'content-security-policy'
 
@@ -64,6 +64,11 @@ export function comparePolicy(expected, served) {
       findings.push({ kind: 'directive-extra', header, directive, served: sources })
     }
   }
+  // Compared above by its first copy, the one browsers enforce; the repeat is named as well,
+  // since a later copy that matched `_headers` is exactly what would otherwise hide it.
+  for (const directive of duplicateDirectives(served)) {
+    findings.push({ kind: 'directive-duplicate', header, directive })
+  }
   return findings
 }
 
@@ -102,6 +107,8 @@ function lines(finding) {
       return [`  - ${[finding.directive, ...finding.expected].join(' ')}`]
     case 'directive-extra':
       return [`  + ${[finding.directive, ...finding.served].join(' ')}`]
+    case 'directive-duplicate':
+      return [`  + ${finding.directive} served more than once (browsers enforce the first)`]
     case 'sources-differ':
       return [
         ...(finding.missing.length > 0

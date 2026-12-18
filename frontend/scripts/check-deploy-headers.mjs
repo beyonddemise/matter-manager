@@ -38,7 +38,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { matcher, parseHeaders, parsePolicy } from './lib/headers-file.mjs'
+import { duplicateDirectives, matcher, parseHeaders, parsePolicy } from './lib/headers-file.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -234,6 +234,16 @@ for (const rule of servingShell.filter((candidate) =>
   candidate.headers.has('content-security-policy'),
 )) {
   const policy = parsePolicy(rule.headers.get('content-security-policy'))
+
+  // Browsers enforce the first copy of a directive and ignore the rest (CSP3), so a repeat
+  // means the policy does not say what it appears to. Refused whichever copy is the looser.
+  for (const name of duplicateDirectives(rule.headers.get('content-security-policy'))) {
+    problems.push({
+      where: `${rule.path} (line ${rule.line})`,
+      what: `the policy sets ${name} more than once`,
+      detail: 'Browsers enforce the first copy and ignore the others. Write it once.',
+    })
+  }
 
   // `script-src` falls back to `default-src`. Whichever is in force is the one to inspect —
   // and a policy with neither restricts nothing about script while still being a valid header.

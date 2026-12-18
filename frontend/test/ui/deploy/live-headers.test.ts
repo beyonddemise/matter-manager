@@ -82,6 +82,22 @@ describe('comparing a served policy with the one in _headers', () => {
     ])
   })
 
+  it('reads a repeated directive as browsers do, first copy wins, and names the repeat', () => {
+    // CSP3: a repeated directive is ignored. Read last-wins, this served policy would compare
+    // equal to `_headers` while browsers enforce `script-src 'unsafe-eval'`.
+    const served = `script-src 'unsafe-eval'; ${POLICY}`
+    expect(comparePolicy(POLICY, served)).toEqual([
+      {
+        kind: 'sources-differ',
+        header: 'Content-Security-Policy',
+        directive: 'script-src',
+        missing: ["'self'"],
+        extra: ["'unsafe-eval'"],
+      },
+      { kind: 'directive-duplicate', header: 'Content-Security-Policy', directive: 'script-src' },
+    ])
+  })
+
   it('reports a policy that is not served at all', () => {
     expect(comparePolicy(POLICY, null)).toEqual([
       { kind: 'header-missing', header: 'Content-Security-Policy', expected: POLICY },
@@ -154,6 +170,7 @@ describe('the printed diff', () => {
         directive: 'upgrade-insecure-requests',
         served: [],
       },
+      { kind: 'directive-duplicate', header: 'Content-Security-Policy', directive: 'script-src' },
     ])
     expect(lines).toEqual([
       'X-Content-Type-Options',
@@ -166,6 +183,7 @@ describe('the printed diff', () => {
       '  - connect-src data:',
       '  + connect-src https://x.test',
       '  + upgrade-insecure-requests',
+      '  + script-src served more than once (browsers enforce the first)',
     ])
   })
 })

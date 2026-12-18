@@ -92,14 +92,46 @@ export function parseHeaders(text, problems) {
  * The directives of a policy, as a map from lowercased name to its source list, in the order
  * written.
  *
+ * **A repeated directive keeps its first copy**, because that is the one browsers enforce: CSP3
+ * ignores a directive whose name has already been seen. Kept last-wins, a policy reading
+ * `script-src 'unsafe-eval'; …; script-src 'self'` would look strict while browsers allowed eval.
+ * {@link duplicateDirectives} names the repeats, so a check can refuse them outright.
+ *
  * @param {string} value a Content-Security-Policy header value
  * @returns {Map<string, string[]>}
  */
 export function parsePolicy(value) {
   const directives = new Map()
-  for (const part of value.split(';')) {
-    const [name, ...sources] = part.trim().split(/\s+/)
-    if (name !== undefined && name !== '') directives.set(name.toLowerCase(), sources)
+  for (const [name, sources] of directivesOf(value)) {
+    if (!directives.has(name)) directives.set(name, sources)
   }
   return directives
+}
+
+/**
+ * The directives a policy names more than once, each once, in the order first repeated. Browsers
+ * ignore every copy after the first, so a repeat is at best dead text and at worst a reader's
+ * mistake about which sources are in force.
+ *
+ * @param {string} value a Content-Security-Policy header value
+ * @returns {string[]}
+ */
+export function duplicateDirectives(value) {
+  const seen = new Set()
+  const repeated = new Set()
+  for (const [name] of directivesOf(value)) {
+    if (seen.has(name)) repeated.add(name)
+    seen.add(name)
+  }
+  return [...repeated]
+}
+
+/** Every directive as written, repeats included: `[lowercased name, sources]`. */
+function directivesOf(value) {
+  const all = []
+  for (const part of value.split(';')) {
+    const [name, ...sources] = part.trim().split(/\s+/)
+    if (name !== undefined && name !== '') all.push([name.toLowerCase(), sources])
+  }
+  return all
 }

@@ -28,6 +28,7 @@ export type Finding =
       readonly missing: readonly string[]
       readonly extra: readonly string[]
     }
+  | { readonly kind: 'directive-duplicate'; readonly header: string; readonly directive: string }
 
 /** What a response's headers offer: `Headers` has this shape. */
 export interface ServedHeaders {
