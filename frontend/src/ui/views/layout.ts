@@ -21,6 +21,7 @@ import {
 import { displayOrder, getLocale } from '../i18n/localization.js'
 import { refusedChangeMessage, type WriteRefusal, writeRefusalOf } from '../i18n/problems.js'
 import type { PlanCanvas } from '../layouts/plan-canvas.js'
+import { deleteNeedsConnectionText } from '../layouts/plan-messages.js'
 import { draftTag, shownName } from './draft-marker.js'
 import { projectLine } from './project-line.js'
 import { roomBreadcrumb } from './room-breadcrumb.js'
@@ -94,8 +95,11 @@ export class LayoutView extends LitElement {
   declare plan: PlanState
   declare confirmingDelete: boolean
   declare busy: boolean
-  /** Why the last delete failed: refused by the project, or by storage. */
-  declare refused: WriteRefusal | 'storage' | undefined
+  /**
+   * Why the last delete did nothing: refused by the project, by storage, or `offline` when the
+   * drawing had to be fetched first and could not be.
+   */
+  declare refused: WriteRefusal | 'storage' | 'offline' | undefined
 
   constructor() {
     super()
@@ -255,7 +259,12 @@ export class LayoutView extends LitElement {
     this.busy = true
     this.refused = undefined
     try {
-      await this.repos().layouts.remove({ _id: head._id, _rev: head._rev })
+      const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
+      const removal = await this.repos().layouts.remove({ _id: head._id, _rev: head._rev }, fetch)
+      if (removal.kind === 'unavailable') {
+        this.refused = 'offline'
+        return
+      }
       this.confirmingDelete = false
       window.location.hash = '#/rooms'
     } catch (error) {
@@ -425,7 +434,15 @@ export class LayoutView extends LitElement {
         <div class="wa-stack wa-gap-m">
           <p>${msg('The plan and the positions of its devices are deleted on every device. The devices stay.')}</p>
           ${
-            this.refused === undefined
+            this.refused === 'offline'
+              ? html`<wa-callout variant="warning" data-delete-offline>
+                  <wa-icon slot="icon" name="circle-info"></wa-icon>
+                  ${deleteNeedsConnectionText()}
+                </wa-callout>`
+              : nothing
+          }
+          ${
+            this.refused === undefined || this.refused === 'offline'
               ? nothing
               : html`<wa-callout variant="danger">
                   <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>

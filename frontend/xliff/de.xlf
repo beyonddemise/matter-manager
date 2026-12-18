@@ -2496,6 +2496,10 @@
   <note from="lit-localize">The default title of a plan for a room: "Kitchen plan".</note>
   <target>Plan <x id="0" equiv-text="${splitRoomPath(this.room).at(-1) ?? this.room}"/></target>
 </trans-unit>
+<trans-unit id="s24aec0e702f30e2e">
+  <source>The plan was not deleted: deleting it needs a connection. Try again when you are online.</source>
+  <target>Der Plan wurde nicht gelöscht: Zum Löschen ist eine Verbindung nötig. Versuchen Sie es erneut, wenn Sie online sind.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

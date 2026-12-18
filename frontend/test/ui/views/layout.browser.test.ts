@@ -286,6 +286,29 @@ describe('a layout whose drawing is not here yet', () => {
     await waitUntil(async () => (await repos.layouts.get(LAYOUT)) === undefined, 'not deleted')
   })
 
+  it('deletes nothing, and says why, when the connection went before Delete', async () => {
+    // The deletion fetches the drawing first so that it reaches the server's copy too; with no
+    // connection it is refused whole rather than leaving that copy behind.
+    await importInto(projectRepositories(server))
+    await PouchDB.replicate(server, local, { doc_ids: [LAYOUT] })
+    await server.remove(await server.get(`drawing:${UUID}`))
+    let online = true
+    const element = await view(async (ids) => {
+      if (!online) throw new TypeError('Failed to fetch')
+      await fromServer(ids)
+    })
+    await settled(element, 'missing')
+    online = false
+    ;(element.querySelector('[data-delete-layout]') as HTMLElement).click()
+    await element.updateComplete
+    ;(element.querySelector('[data-confirm-delete-layout]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-delete-offline]') !== null, 'no reason')
+    expect(text(element.querySelector('[data-delete-offline]'))).toBe(
+      'The plan was not deleted: deleting it needs a connection. Try again when you are online.',
+    )
+    expect(await repos.layouts.get(LAYOUT)).toBeDefined()
+  })
+
   it('offers no Delete to someone who may only read', async () => {
     await importInto(projectRepositories(server))
     await PouchDB.replicate(server, local, { doc_ids: [LAYOUT] })

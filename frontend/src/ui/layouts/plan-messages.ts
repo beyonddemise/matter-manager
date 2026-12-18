@@ -88,6 +88,17 @@ function countText(kind: keyof RemovedCounts, count: number): string | undefined
 }
 
 /**
+ * Why a deletion did nothing: the drawing was not on this device, and deleting it means fetching
+ * it first so the deletion reaches the server's copy (`LayoutRepository.remove`). One sentence
+ * for the layout view and the Rooms page.
+ */
+export function deleteNeedsConnectionText(): string {
+  return msg(
+    'The plan was not deleted: deleting it needs a connection. Try again when you are online.',
+  )
+}
+
+/**
  * "Removed: 2 scripts, 14 event handlers, and 1 external reference.", so a person whose plan
  * looks different knows why. `undefined` when nothing was removed.
  */

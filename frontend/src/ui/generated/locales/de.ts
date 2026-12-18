@@ -94,6 +94,7 @@
 's23a287d243fa6683': `Alle Geräte in diesem Raum erhalten diesen Namen.`,
 's23e1f4ae62cdc3b8': `Zum Freischalten upgraden`,
 's247c22e9516af7c0': `Es werden nur Kombinationen angeboten, die den Kontraststandard AA erfüllen.`,
+'s24aec0e702f30e2e': `Der Plan wurde nicht gelöscht: Zum Löschen ist eine Verbindung nötig. Versuchen Sie es erneut, wenn Sie online sind.`,
 's262d1a755553c6f0': `Was Sie in diesem Formular eingegeben haben, ist nicht gespeichert. Wenn Sie es verlassen, geht es verloren.`,
 's264cd9c6b80ca0fb': `Unbenannter Entwurf`,
 's26ce66b212d5a265': `Wählen Sie eine SVG-Zeichnung mit höchstens 2 MB. Alles, was ausgeführt oder von anderswo geladen werden könnte, wird vor dem Speichern entfernt.`,

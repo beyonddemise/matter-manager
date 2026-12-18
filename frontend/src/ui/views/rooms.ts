@@ -1,7 +1,7 @@
 import './layout-import-dialog.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyDeclarations, type TemplateResult } from 'lit'
-import type { ProjectRepositories, UnreadableLayout } from '../../data/index.js'
+import type { DrawingFetch, ProjectRepositories, UnreadableLayout } from '../../data/index.js'
 import {
   type LayoutHead,
   type Room,
@@ -14,8 +14,13 @@ import {
   type StoredDevice,
   uuidOf,
 } from '../../domain/index.js'
+import { drawingFetch } from '../composition.js'
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
-import { projectDatabase, projectIsEditable } from '../db/project-database.js'
+import {
+  currentProjectDatabaseName,
+  projectDatabase,
+  projectIsEditable,
+} from '../db/project-database.js'
 import { deviceCountText, draftCountText } from '../i18n/counts.js'
 import { displayOrder } from '../i18n/localization.js'
 import {
@@ -24,6 +29,7 @@ import {
   type WriteRefusal,
   writeRefusalOf,
 } from '../i18n/problems.js'
+import { deleteNeedsConnectionText } from '../layouts/plan-messages.js'
 import { fieldValue } from './device-form.js'
 import { projectLine } from './project-line.js'
 import { roomSpellings } from './room-breadcrumb.js'
@@ -60,10 +66,12 @@ export class RoomsView extends LitElement {
 
   static override properties: PropertyDeclarations = {
     repositories: { attribute: false },
+    fetchDrawing: { attribute: false },
     projectName: { attribute: false },
     unreadable: { state: true },
     importing: { state: true },
     deleting: { state: true },
+    deleteOffline: { state: true },
     devices: { state: true },
     layouts: { state: true },
     loaded: { state: true },
@@ -75,6 +83,8 @@ export class RoomsView extends LitElement {
   }
 
   declare repositories?: ProjectRepositories
+  /** Bound by a test; otherwise the open project's `drawingFetch`, which a deletion needs. */
+  declare fetchDrawing?: DrawingFetch
   /** The open project's name, from the shell; see `projectLine`. */
   declare projectName: string
   /** Every device: the rooms are derived from them. */
@@ -90,6 +100,8 @@ export class RoomsView extends LitElement {
   declare importing: string | undefined
   /** The unreadable plan whose deletion is being confirmed. */
   declare deleting: UnreadableLayout | undefined
+  /** The confirmed deletion did nothing: its drawing had to be fetched first, and could not be. */
+  declare deleteOffline: boolean
   declare loaded: boolean
   /** A read or a rename did not finish. */
   declare failed: boolean
@@ -116,6 +128,7 @@ export class RoomsView extends LitElement {
     this.loaded = false
     this.failed = false
     this.refused = undefined
+    this.deleteOffline = false
     this.busy = false
   }
 
@@ -259,8 +272,15 @@ export class RoomsView extends LitElement {
   private async onDeleteUnreadable(layout: UnreadableLayout): Promise<void> {
     this.busy = true
     this.refused = undefined
+    this.deleteOffline = false
     try {
-      await this.repos().layouts.remove(layout)
+      const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
+      const removal = await this.repos().layouts.remove(layout, fetch)
+      // Nothing was written: the dialog stays open with the reason, for another try online.
+      if (removal.kind === 'unavailable') {
+        this.deleteOffline = true
+        return
+      }
       this.deleting = undefined
       await this.load()
     } catch (error) {
@@ -404,10 +424,22 @@ export class RoomsView extends LitElement {
         open
         label=${msg('Delete this plan?')}
         @wa-after-hide=${(event: Event) => {
-          if (event.target === event.currentTarget) this.deleting = undefined
+          if (event.target !== event.currentTarget) return
+          this.deleting = undefined
+          this.deleteOffline = false
         }}
       >
-        <p>${msg('The plan and the positions of its devices are deleted on every device. The devices stay.')}</p>
+        <div class="wa-stack wa-gap-m">
+          <p>${msg('The plan and the positions of its devices are deleted on every device. The devices stay.')}</p>
+          ${
+            this.deleteOffline
+              ? html`<wa-callout variant="warning" data-delete-offline>
+                  <wa-icon slot="icon" name="circle-info"></wa-icon>
+                  ${deleteNeedsConnectionText()}
+                </wa-callout>`
+              : nothing
+          }
+        </div>
         <wa-button slot="footer" data-dialog="close" appearance="outlined">${msg('Cancel')}</wa-button>
         <wa-button
           slot="footer"

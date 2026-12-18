@@ -5,7 +5,7 @@ import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { ProjectRepositories } from '../../../src/data/index.js'
+import type { DrawingFetch, ProjectRepositories } from '../../../src/data/index.js'
 import {
   type DeviceDocument,
   documentId,
@@ -66,9 +66,10 @@ const plan = (uuid: string, room: string, title = `${room} plan`): Promise<Layou
 
 const view = async (
   repositories: ProjectRepositories = database.repositories,
+  fetchDrawing: DrawingFetch = async () => {},
 ): Promise<RoomsView> => {
   const element = (await fixture(
-    html`<rooms-view .repositories=${repositories}></rooms-view>`,
+    html`<rooms-view .repositories=${repositories} .fetchDrawing=${fetchDrawing}></rooms-view>`,
   )) as RoomsView
   await waitUntil(() => element.loaded, 'never loaded')
   await element.updateComplete
@@ -137,6 +138,50 @@ describe("a room's plans", () => {
       viewBox: [0, 0, 0, 0],
     })
     const element = await view()
+    expect(element.querySelectorAll('[data-unreadable-plan]')).toHaveLength(1)
+  })
+})
+
+describe('deleting a plan that cannot be shown', () => {
+  /** A head no client would write: a viewBox with no area. Its drawing is not here. */
+  const unreadable = async () => {
+    await plan('fine', 'Attic')
+    const { _rev, ...fine } = (await database.repositories.layouts.get('layout:fine')) as LayoutHead
+    await database.repositories.layouts.save({
+      ...fine,
+      _id: 'layout:broken',
+      viewBox: [0, 0, 0, 0],
+    })
+  }
+
+  const confirmDelete = async (element: RoomsView) => {
+    ;(element.querySelector('[data-delete-unreadable]') as HTMLElement).click()
+    await element.updateComplete
+    ;(element.querySelector('[data-confirm-delete-unreadable]') as HTMLElement).click()
+  }
+
+  it('deletes it, fetching its drawing first so the deletion reaches the server', async () => {
+    await unreadable()
+    const fetched: string[] = []
+    const element = await view(database.repositories, async (ids) => {
+      fetched.push(...ids)
+    })
+    await confirmDelete(element)
+    await waitUntil(() => element.querySelector('[data-unreadable-plan]') === null, 'not deleted')
+    expect(fetched).toEqual(['drawing:broken'])
+    expect(await database.repositories.layouts.get('layout:broken')).toBeUndefined()
+  })
+
+  it('deletes nothing, and says why, with no connection', async () => {
+    await unreadable()
+    const element = await view(database.repositories, async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    await confirmDelete(element)
+    await waitUntil(() => element.querySelector('[data-delete-offline]') !== null, 'no reason')
+    expect(text(element.querySelector('[data-delete-offline]'))).toBe(
+      'The plan was not deleted: deleting it needs a connection. Try again when you are online.',
+    )
     expect(element.querySelectorAll('[data-unreadable-plan]')).toHaveLength(1)
   })
 })
