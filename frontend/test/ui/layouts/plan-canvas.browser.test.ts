@@ -87,6 +87,36 @@ describe('<mm-plan-canvas>', () => {
     expect(box.height).toBeCloseTo(200, 0)
   })
 
+  it("keeps a benign plan's styling: class rules, fill attributes, strokes, text", async () => {
+    // A floor plan as drawing tools write one. Every colour here must survive sanitising and the
+    // holder; a lost rule would leave its shape on the default black fill.
+    const element = canvas()
+    await element.showPlan(
+      bytes(`<svg xmlns="${SVG_NS}" viewBox="0 0 400 200">
+  <style>.kitchen { fill: #fdf1d6 } .wall { fill: none; stroke: #2b2b2b; stroke-width: 6 }</style>
+  <g transform="translate(10 10)">
+    <rect id="kitchen" class="kitchen" width="180" height="180"/>
+    <rect id="bath" fill="#dff5ec" x="180" width="200" height="180"/>
+    <path id="wall" class="wall" d="M0 0 H380 V180 H0 Z"/>
+    <text id="label" x="20" y="30" fill="#444444">Kitchen</text>
+  </g>
+</svg>`),
+    )
+    const style = (id: string) => {
+      const found = element.shadowRoot?.getElementById(id)
+      if (!found) throw new Error(`#${id} was not shown`)
+      return getComputedStyle(found)
+    }
+    expect(style('kitchen').fill).toBe('rgb(253, 241, 214)')
+    expect(style('bath').fill).toBe('rgb(223, 245, 236)')
+    expect(style('wall').fill).toBe('none')
+    expect(style('wall').stroke).toBe('rgb(43, 43, 43)')
+    expect(style('label').fill).toBe('rgb(68, 68, 68)')
+    expect(element.shadowRoot?.querySelector('g')?.getAttribute('transform')).toBe(
+      'translate(10 10)',
+    )
+  })
+
   it('shows nothing for a plan the sanitiser refuses, and says why', async () => {
     const element = canvas()
     await element.showPlan(bytes(HOSTILE))
