@@ -60,24 +60,34 @@ export interface LayoutExportDependencies {
   readonly download: (bytes: Uint8Array, filename: string) => void
 }
 
-/** The longest file name stem, in characters: well inside every file system's limit of 255 bytes. */
-const STEM_MAX = 140
+/**
+ * The longest file name, in UTF-8 bytes, suffix and `.svg` included. File systems count bytes,
+ * not characters: ext4 and APFS allow 255 per name, and 140 emoji are already 560. 200 leaves
+ * room for a browser's " (1)" when the name is taken.
+ */
+const NAME_MAX_BYTES = 200
+
+/**
+ * Names Windows reserves for devices, whatever follows a dot: `CON.svg` is the console, not a
+ * file. Matched on the stem after {@link safePart}, which has already removed the trailing dots
+ * and spaces Windows would ignore, so `CON .` is caught as `CON`. Superscript digits count too.
+ */
+const RESERVED = /^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\s*\..*)?$/i
 
 /**
  * Makes one part of a file name safe for Windows, macOS and Linux alike.
  *
  * The characters those refuse are replaced, not dropped, so `A/B` stays readable as `A-B`.
- * Control characters are dropped, white space runs become one space, and leading or trailing
- * dots and spaces go, since Windows strips trailing ones and a leading dot hides a file.
+ * Control characters (C0, DEL and C1) and format characters are dropped: the latter include the
+ * bidirectional overrides and isolates, with which `x\u202Eexe.svg` displays as `xgvs.exe`, and
+ * zero-width characters that make two names look alike. White space runs, including what a
+ * dropped character left between two spaces, become one space, and leading or trailing dots and
+ * spaces go, since Windows strips trailing ones and a leading dot hides a file.
  */
 function safePart(text: string): string {
   return (
-    [...text]
-      .filter((character) => {
-        const code = character.codePointAt(0) ?? 0
-        return code >= 0x20 && code !== 0x7f
-      })
-      .join('')
+    text
+      .replace(/[\p{Cc}\p{Cf}]/gu, '')
       .replace(/[\\/:*?"<>|]/g, '-')
       .replace(/\s+/g, ' ')
       // Dots and spaces at either end, whatever their mix: "..x . " is "x".
@@ -85,13 +95,27 @@ function safePart(text: string): string {
   )
 }
 
+/** The longest prefix of `text` whose UTF-8 fits in `budget` bytes, cut between code points. */
+function fitBytes(text: string, budget: number): string {
+  const encoder = new TextEncoder()
+  let used = 0
+  let kept = ''
+  for (const character of text) {
+    used += encoder.encode(character).length
+    if (used > budget) break
+    kept += character
+  }
+  return kept
+}
+
 /**
  * The file name of an export: `<project> – <title>.svg`, and `(original)` before the extension
  * for the original plan, so both can sit in one folder.
  *
  * Every part is made safe for a file system ({@link safePart}). A project without a name is left
- * out rather than written as a dangling dash; a title with nothing left becomes `plan`. The stem
- * is capped in code points, so a long title never splits a character.
+ * out rather than written as a dangling dash; a title with nothing left becomes `plan`. The whole
+ * name is capped at {@link NAME_MAX_BYTES} of UTF-8, cut between code points, and a stem Windows
+ * reserves for a device ({@link RESERVED}) gets a leading `_`.
  */
 export function layoutFilename(project: string, title: string, file: LayoutFile): string {
   const named = [safePart(project), safePart(title) || 'plan'].filter((part) => part !== '')
@@ -99,8 +123,12 @@ export function layoutFilename(project: string, title: string, file: LayoutFile)
     file === 'plan'
       ? ` (${msg('original', { desc: 'In the file name of the original plan, before .svg.' })})`
       : ''
-  const stem = [...`${named.join(' – ')}`].slice(0, STEM_MAX - [...suffix].length).join('')
-  return `${stem.trimEnd()}${suffix}.svg`
+  const tail = `${suffix}.svg`
+  const whole = named.join(' – ')
+  const budget = NAME_MAX_BYTES - new TextEncoder().encode(tail).length - 1 // 1 for a `_`
+  // A cut can end on a space or a dot, which Windows would strip; trimmed again after it.
+  const stem = fitBytes(whole, budget).replace(/[\s.]+$/, '') || 'plan'
+  return `${RESERVED.test(stem) ? '_' : ''}${stem}${tail}`
 }
 
 /**

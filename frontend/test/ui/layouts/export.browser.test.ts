@@ -291,10 +291,60 @@ describe('layoutFilename', () => {
     expect(layoutFilename('Home', '///', 'woven')).toBe('Home – ---.svg')
   })
 
-  it('caps a long name without splitting a character', () => {
-    const name = layoutFilename('Home', '😀'.repeat(300), 'woven')
-    expect([...name].length).toBeLessThanOrEqual(150)
-    expect(name.endsWith('😀.svg')).toBe(true)
+  /** File systems count bytes: ext4 and APFS allow 255 of UTF-8 per name, extension included. */
+  const bytes = (name: string): number => new TextEncoder().encode(name).length
+
+  it('caps a long name in UTF-8 bytes, suffix and extension included, never splitting a character', () => {
+    for (const title of [
+      '😀'.repeat(300),
+      '平面図'.repeat(200),
+      'a'.repeat(400),
+      `a${'😀'.repeat(100)}`,
+    ]) {
+      for (const file of ['woven', 'plan'] as const) {
+        const name = layoutFilename('Home', title, file)
+        expect(bytes(name)).toBeLessThanOrEqual(200)
+        expect(bytes(name)).toBeGreaterThan(190)
+        expect(name).toMatch(file === 'plan' ? / \(original\)\.svg$/ : /[^)]\.svg$/)
+        // A cut half a surrogate pair would encode as U+FFFD.
+        expect(name).not.toContain('\uFFFD')
+        expect(new TextDecoder().decode(new TextEncoder().encode(name))).toBe(name)
+      }
+    }
+  })
+
+  it('drops bidi overrides, invisible format characters and C1 controls', () => {
+    const tricks =
+      '\u202Aa\u202Bb\u202Cc\u202Dd\u202Ee\u2066f\u2067g\u2068h\u2069i\u200Ej\u200Fk\u0085l\u009Fm\u200Bn\uFEFFo'
+    expect(layoutFilename('Home', tricks, 'woven')).toBe('Home – abcdefghijklmno.svg')
+    // Displayed as "xgvs.exe" with the override left in.
+    expect(layoutFilename('', 'x\u202Eexe.svg', 'woven')).toBe('xexe.svg.svg')
+    // What a removed character leaves between spaces is one space, not two.
+    expect(layoutFilename('Home', 'Ground \u202E floor', 'woven')).toBe('Home – Ground floor.svg')
+  })
+
+  it('never answers a name Windows reserves for a device', () => {
+    for (const reserved of [
+      'CON',
+      'prn',
+      'Aux',
+      'NUL',
+      'COM1',
+      'com9',
+      'LPT1',
+      'lpt9',
+      'CON.',
+      'NUL .',
+      'CON.txt',
+      'AUX\u202E',
+    ]) {
+      const name = layoutFilename('', reserved, 'woven')
+      expect(name.startsWith('_')).toBe(true)
+    }
+    expect(layoutFilename('', 'CONSOLE', 'woven')).toBe('CONSOLE.svg')
+    expect(layoutFilename('', 'COM', 'woven')).toBe('COM.svg')
+    expect(layoutFilename('Home', 'CON', 'woven')).toBe('Home – CON.svg')
+    expect(layoutFilename('', 'CON', 'plan')).toBe('_CON (original).svg')
   })
 })
 

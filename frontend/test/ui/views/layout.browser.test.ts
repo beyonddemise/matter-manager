@@ -919,6 +919,51 @@ describe('exporting', () => {
     }
   })
 
+  it('lets a placing save wait for an export still writing its copy back, so neither conflicts', async () => {
+    const element = await exporting()
+    // Opening regenerated the imported copy; a rename since makes it stale again, so the export
+    // writes back. The page is not told, as replication would tell it, so only the export writes.
+    await waitUntil(async () => (await repos.layouts.drawing(LAYOUT))?.wovenFrom !== '', 'open')
+    await repos.devices.save({
+      ...(await repos.devices.get(documentId('device', 'kitchen'))),
+      name: 'Pendant',
+    } as never)
+    const { saveWoven } = repos.layouts
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    // The interleaving that conflicts: the export's write is held, the save reads the drawing,
+    // the export's write lands, and the save then writes on top of the revision it read.
+    let exportWrite: Promise<unknown> = Promise.resolve()
+    let calls = 0
+    repos.layouts.saveWoven = async (...args) => {
+      calls += 1
+      if (calls === 1) {
+        exportWrite = held.then(() => saveWoven(...args))
+        return exportWrite as ReturnType<typeof saveWoven>
+      }
+      await exportWrite.catch(() => undefined)
+      return saveWoven(...args)
+    }
+    await choose(element, 'woven')
+    ;(element.querySelector('[data-place-devices]') as HTMLElement).click()
+    await element.updateComplete
+    ;(element.querySelector('[data-place="kitchen"]') as HTMLElement).click()
+    await element.updateComplete
+    await userEvent.keyboard('{ArrowRight}{Enter}')
+    ;(element.querySelector('[data-save-placing]') as HTMLElement).click()
+    setTimeout(release, 100)
+    await waitUntil(
+      () =>
+        element.querySelector('[data-place-devices]') !== null ||
+        element.querySelector('[data-placing-failure]') !== null,
+      'the save never finished',
+    )
+    expect(element.querySelector('[data-placing-failure]')).toBeNull()
+    expect((await repos.layouts.get(LAYOUT))?.placements.kitchen?.x).toBe(102)
+  })
+
   it('says so when the plan is gone by the time it is chosen', async () => {
     const element = await exporting()
     // Deleted on another device after the page read it.

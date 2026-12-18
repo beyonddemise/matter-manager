@@ -408,9 +408,22 @@ export class LayoutView extends LitElement implements LeaveGuard {
    * locked project may not export does not apply (ADR 0023, 9). Whether the woven copy is also
    * written back is `exportLayout`'s rule: only by a writer, only when stale, never when locked.
    */
-  private async onExport(file: LayoutFile): Promise<void> {
+  private onExport(file: LayoutFile): Promise<void> {
+    // One at a time: a second choice while one runs keeps the run a save must wait for.
+    if (!this.exporting) this.exportRun = this.runExport(file)
+    return this.exportRun
+  }
+
+  /**
+   * The export under way, write-back included, until it settles. A placing save waits for it:
+   * the export may still be writing the woven copy back, and a save that read the drawing before
+   * that write landed would write on top of a revision no longer current, and fail as a conflict.
+   */
+  private exportRun: Promise<void> = Promise.resolve()
+
+  private async runExport(file: LayoutFile): Promise<void> {
     const id = this.layoutId()
-    if (id === undefined || this.exporting) return
+    if (id === undefined) return
     const generation = this.generation
     this.exporting = true
     this.exportFailure = undefined
@@ -678,6 +691,8 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.saving = true
     this.saveFailure = undefined
     try {
+      // Never rejects; see {@link exportRun}.
+      await this.exportRun
       if (navigator.onLine) {
         const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
         await fetch([drawingIdOf(id)]).catch(() => undefined)
