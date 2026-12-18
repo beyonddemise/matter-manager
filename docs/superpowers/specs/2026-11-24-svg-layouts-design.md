@@ -288,11 +288,11 @@ judges the selector whenever the source is a local database (corrected in PR 2; 
 
 | Event | Head | `woven.svg` |
 |---|---|---|
-| Import | Created | Created: the plan plus an empty device group |
+| Import | Created | Created: the plan plus an empty device group, woven at import and current (PR 7) |
 | Save in the placing view | Placements written | Regenerated in the same save, drawing first |
 | Device renamed, moved within the subtree, made a draft or completed | Nothing | Stale; regenerated lazily (below) |
 | Device moved out of the subtree | Nothing | Stale; the marker disappears from the view at once, the entry is pruned at the next save |
-| Device deleted | Nothing | Stale; the entry is pruned at the next save |
+| Device deleted | Nothing | Stale; the marker disappears at once. The entry is kept by a save, since a deleted device cannot be told from one not yet replicated (corrected in PR 7) |
 | Room renamed or merged | `room` rewritten and `roomAt` stamped, as part of the rename | Not touched; the room is not in the woven ids |
 | Layout deleted | Deleted | The drawing is fetched, then deleted, first |
 
@@ -301,8 +301,10 @@ devices that may not have the drawing, and it would fan one rename out into one 
 per layout. Instead:
 
 - **`wovenFrom` says whether `woven.svg` is current.** It is the SHA-256 (WebCrypto) of the
-  weave format version, `plan.digest`, and, for every visible placement sorted by device id,
-  the coordinates and the woven device fields. The same inputs give the same hash and, because
+  weave format version, `plan.digest`, and, for every visible placement sorted by device id
+  (code-point order, never the reader's locale), the coordinates and the woven device fields
+  (`wovenFromOf` in `ui/layouts/weave.ts`; corrected in PR 7). The layout's uuid and the marker
+  size are not inputs: a drawing belongs to one layout, and the size follows from the plan. The same inputs give the same hash and, because
   generation is deterministic (sorted, fixed number formatting), the same bytes.
 - **A writer regenerates lazily** when it opens a layout, has the drawing, is unlocked, and
   computes a `wovenFrom` that differs from the stored one. It also does so at every save.
@@ -390,7 +392,8 @@ Checks, in this order, each with its own message:
 - **Saving writes the drawing, then the head.** If the head write fails, the drawing is deleted
   again, so no drawing exists without a head (the archive import's "all or nothing" rule). A
   refused write (quota, locked project) uses the existing storage-refusal messages.
-- After saving, the app opens the new layout in placing mode.
+- After saving, the app opens the new layout in placing mode (`#/layouts/<uuid>?place`; the view
+  takes the query off without a navigation, so a reload opens it in view mode).
 - **Writers only.** The action is hidden for read-only members, and the repository refuses
   anyway.
 
@@ -482,9 +485,14 @@ something only `weave` produces, and only from trusted inputs:
 
 ### The woven copy
 
-`ui/layouts/weave.ts`, `weave(planText, devices, placements): string`. It parses `plan.svg`,
-appends one group as the root's last child (so it paints on top), and serialises with
-`XMLSerializer`.
+`ui/layouts/weave.ts`, `weave(plan, layout, placements): string`, where `plan` is the tree
+`sanitisePlan` answered, `layout` the uuid and `viewBox`, and `placements` what
+`wovenPlacements(head, devices)` picks: the visible markers, sorted by device id, each a
+`WovenDevice` and its position (corrected in PR 7: a tree rather than text, so the weave can
+never be handed an unsanitised plan by mistake, and keeps no static import of the sanitiser).
+It clones the tree, appends one group as the root's last child (so it paints on top), and
+serialises with `XMLSerializer`. `wovenCopy(plan.svg, head, devices)` is the one caller that
+starts from stored bytes: it sanitises them again first, behind `import()`.
 
 ```xml
 <g id="mm-devices" data-mm-format="1" data-mm-layout="3b0c6f0e-…">
@@ -539,6 +547,9 @@ appends one group as the root's last child (so it paints on top), and serialises
   declaration beats any `!important` declaration from a stylesheet. Presentation attributes
   carry the same values, for viewers that ignore CSS.
 - **The marker radius** is 1 % of the shorter `viewBox` side, so markers scale with the plan.
+- **The file's own words are English**, "(draft)" and "Untitled draft", whatever the writer's
+  language (PR 7). The bytes must follow from the `wovenFrom` inputs alone, or two writers in
+  different languages would store different files under one hash.
 - **Drafts are woven**, with `data-mm-status="draft"`, "(draft)" in the title and a dashed
   outline, following the 2026-11-24 decision that drafts are shown everywhere. If #358's final
   design keeps drafts out of exports, the weave uses the same predicate as the other exports.
@@ -585,13 +596,17 @@ Pointer:
 Keyboard (WCAG 2.1.1, 2.4.7, 2.4.11):
 
 - Every device in the subtree is a button in the side list: **Place**, or **Move** if placed.
-  Activating it selects the device. An unplaced device appears at the plan's centre.
+  Activating it selects the device. An unplaced device appears at the plan's centre. The
+  button's name carries the device ("Place: Kitchen light"), in visually hidden text rather than
+  an `aria-label`, which on a `<wa-button>` host does not reach the button inside it (PR 7).
 - With a marker selected (it has focus, and a visible ring that the plan cannot cover):
   - **Arrow keys** move it by 1 % of the `viewBox`, **Shift + arrow** by 10 %.
   - **Enter** confirms, **Escape** returns it to where it was.
   - **Delete** or **Backspace** removes it from the plan (a `removed` tombstone on save).
 - **Every move is announced** in a polite live region (WCAG 4.1.3): "Kitchen ceiling light,
-  40 % across, 25 % down". When the room-outline PR has landed, the announcement also names the
+  40% across, 25% down", the percentages whole and formatted by the interface's locale ("40 %"
+  in German); a drag is announced once, where it lands; a removal as "Kitchen ceiling light,
+  removed from the plan" (PR 7). When the room-outline PR has landed, the announcement also names the
   outline under the marker ("in Kitchen").
 - Markers in placing mode are `<button>`s with the same 24 px minimum target, so Tab, Enter and
   Space behave as people expect.
@@ -600,6 +615,20 @@ Keyboard (WCAG 2.1.1, 2.4.7, 2.4.11):
 
 **Pointer to user units:** `x = minX + (clientX − box.left) / box.width × width`, the same
 linear map in reverse, rounded to two decimals and clamped into the `viewBox`.
+
+**One pointer at a time:** a drag belongs to the pointer that started it; a second finger
+neither starts a drag nor moves anything until the first is lifted.
+
+**Save** writes on top of a fresh read of the head and the devices, never the revision read when
+placing began, so a replication that arrived meanwhile does not turn the save into a conflict.
+Only the entries placing changed are stamped; every other entry keeps its `at`. The entry of a
+device that has moved out of the subtree is pruned. The entry of a device this replica does not
+know is **kept** (corrected in PR 7): a deleted device and one whose document has not arrived
+yet look alike here, and pruning the second would lose a placement made on another phone.
+
+**Locked projects:** the view cannot ask the key state, so Place devices is offered to every
+writer, and a locked project's Save is refused with the usual locked-project message; nothing is
+written (PR 7).
 
 ### Export
 

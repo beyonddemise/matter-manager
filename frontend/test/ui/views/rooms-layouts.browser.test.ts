@@ -14,6 +14,7 @@ import {
   type Unsaved,
 } from '../../../src/domain/index.js'
 import { useProjectDatabase } from '../../../src/ui/db/project-database.js'
+import { wovenFromOf } from '../../../src/ui/layouts/weave.js'
 import type { RoomsView } from '../../../src/ui/views/rooms.js'
 import '../../../src/ui/views/rooms.js'
 import { browserDatabase, type TestDatabase } from '../support/browser-database.js'
@@ -228,7 +229,10 @@ describe('adding a plan', () => {
 
     ;(element.querySelector('[data-save-plan]') as HTMLElement).click()
     await waitUntil(() => window.location.hash.startsWith('#/layouts/'), 'never opened the plan')
-    const uuid = window.location.hash.slice('#/layouts/'.length)
+    // Opened in placing mode (spec, *Import*: "After saving, the app opens the new layout in
+    // placing mode").
+    expect(window.location.hash).toMatch(/^#\/layouts\/[\w-]+\?place$/)
+    const uuid = window.location.hash.slice('#/layouts/'.length, -'?place'.length)
     const saved = await database.repositories.layouts.get(documentId('layout', uuid))
     expect(saved).toMatchObject({
       room: 'Ground Floor',
@@ -239,6 +243,11 @@ describe('adding a plan', () => {
     const stored = new TextDecoder().decode(drawing?.plan)
     expect(stored).toContain('id="wall"')
     expect(stored).not.toContain('script')
+    // The woven copy is woven at import: the plan plus an empty device group, and current.
+    const woven = new TextDecoder().decode(drawing?.woven)
+    expect(woven).toContain('id="wall"')
+    expect(woven).toMatch(/<g id="mm-devices" [^>]*data-mm-layout="[\w-]+"[^>]*\/>/)
+    expect(drawing?.wovenFrom).toBe(await wovenFromOf(saved?.plan.digest ?? '', []))
   })
 
   it('says why a file was refused, and saves nothing', async () => {

@@ -4,9 +4,10 @@ import { html, LitElement, nothing, type TemplateResult } from 'lit'
 import type { ProjectRepositories } from '../../data/index.js'
 import { type NewLayoutProblem, planNewLayout, splitRoomPath } from '../../domain/index.js'
 import { problemMessage, refusedChangeMessage, writeRefusalOf } from '../i18n/problems.js'
-import { NOT_WOVEN, type PlanChoice, type PreparedPlan, preparePlan } from '../layouts/import.js'
+import { type PlanChoice, type PreparedPlan, preparePlan } from '../layouts/import.js'
 import type { PlanCanvas } from '../layouts/plan-canvas.js'
 import { planProblemText, removedText } from '../layouts/plan-messages.js'
+import { weave, wovenFromOf } from '../layouts/weave.js'
 import { fieldValue } from './device-form.js'
 
 /** The longest title a layout may have, in characters: `readLayoutHead` refuses longer. */
@@ -138,13 +139,17 @@ export class LayoutImportDialog extends LitElement {
     this.saving = true
     this.failure = undefined
     try {
+      // Woven now, with no device yet: the plan plus an empty group (spec, *Who writes what*).
+      // Woven from the tree the import stores, so it is current the moment it is written and
+      // opening the layout does not rewrite a 1 MB attachment straight away.
+      const woven = weave(choice.plan.svg, { uuid, viewBox: choice.plan.viewBox }, [])
       await repositories.layouts.create(planned.head, {
         plan: choice.plan.bytes,
-        woven: choice.plan.bytes,
-        wovenFrom: NOT_WOVEN,
+        woven: new TextEncoder().encode(woven),
+        wovenFrom: await wovenFromOf(choice.plan.digest, []),
       })
-      // Placing mode is PR 7; until then the new layout opens in view mode.
-      window.location.hash = `#/layouts/${uuid}`
+      // Straight into placing mode: placing devices is why a plan is imported.
+      window.location.hash = `#/layouts/${uuid}?place`
     } catch (error) {
       const refusal = writeRefusalOf(error)
       this.failure =

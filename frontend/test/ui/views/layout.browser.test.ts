@@ -6,6 +6,7 @@ import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import PouchDB from 'pouchdb-browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 import {
   type DrawingFetch,
   type ProjectRepositories,
@@ -20,6 +21,7 @@ import {
 } from '../../../src/domain/index.js'
 import { useProjectDatabase } from '../../../src/ui/db/project-database.js'
 import { PlanCanvas } from '../../../src/ui/layouts/plan-canvas.js'
+import { wovenFromOf } from '../../../src/ui/layouts/weave.js'
 import type { LayoutView } from '../../../src/ui/views/layout.js'
 import '@awesome.me/webawesome-pro/dist/styles/webawesome.css'
 import '@awesome.me/webawesome-pro/dist/styles/themes/glossy.css'
@@ -386,4 +388,328 @@ it('says there is no plan at an address that names none', async () => {
   const element = await view()
   expect(element.querySelector('[data-layout-missing]')).not.toBeNull()
   expect(element.querySelector('mm-plan-canvas')).toBeNull()
+})
+
+describe('placing devices', () => {
+  /** Floor lamp is in the room and not yet placed; Kitchen light is at the centre. */
+  beforeEach(async () => {
+    await repos.devices.save(complete('kitchen', 'Kitchen light', 'Ground Floor/Kitchen'))
+    await repos.devices.save(complete('lamp', 'Floor lamp', 'Ground Floor'))
+    await repos.devices.save(draft('hall', 'Hall sensor', 'Ground Floor/Hall'))
+    await importInto(repos, { kitchen: { x: 100, y: 50, at: AT } })
+  })
+
+  /** Opens the view and switches it to placing mode. */
+  const placing = async (): Promise<LayoutView> => {
+    const element = await view()
+    await settled(element, 'shown')
+    ;(element.querySelector('[data-place-devices]') as HTMLElement).click()
+    await element.updateComplete
+    return element
+  }
+
+  const marker = (element: LayoutView, uuid: string) =>
+    element.querySelector<HTMLButtonElement>(`button[data-marker][data-device="${uuid}"]`)
+
+  const announced = (element: LayoutView): string =>
+    text(element.querySelector('[data-placing-status]'))
+
+  const select = async (element: LayoutView, uuid: string): Promise<HTMLButtonElement> => {
+    ;(element.querySelector(`[data-place="${uuid}"]`) as HTMLElement).click()
+    await element.updateComplete
+    await waitUntil(() => document.activeElement === marker(element, uuid), 'marker not focused')
+    return marker(element, uuid) as HTMLButtonElement
+  }
+
+  const position = (button: HTMLElement | null) => [button?.style.left, button?.style.top]
+
+  it('starts at once when the address asks for it, as after an import', async () => {
+    window.history.replaceState(null, '', `#/layouts/${UUID}?place`)
+    try {
+      const element = await view()
+      await settled(element, 'shown')
+      await waitUntil(() => element.querySelector('[data-placing-bar]') !== null, 'not placing')
+      // Once: the query goes, so a reload or Back does not start placing again.
+      expect(window.location.hash).toBe(`#/layouts/${UUID}`)
+    } finally {
+      window.history.replaceState(null, '', '#/')
+    }
+  })
+
+  it('is offered to a writer only', async () => {
+    const element = await view()
+    await settled(element, 'shown')
+    expect(element.querySelector('[data-place-devices]')).not.toBeNull()
+    useProjectDatabase('project_local', false)
+    const reader = await view()
+    await settled(reader, 'shown')
+    expect(reader.querySelector('[data-place-devices]')).toBeNull()
+  })
+
+  it('makes every device in the room a Place or Move button, and every marker a button', async () => {
+    const element = await placing()
+    const buttons = [...element.querySelectorAll('[data-place]')].map((button) => text(button))
+    expect(buttons).toEqual(['Move: Kitchen light', 'Place: Floor lamp', 'Place: Hall sensor'])
+    expect(marker(element, 'kitchen')?.getAttribute('aria-label')).toBe('Kitchen light')
+    expect(element.querySelector('a[data-marker]')).toBeNull()
+  })
+
+  it('places a device from the list at the centre, focused, and says where', async () => {
+    const element = await placing()
+    const lamp = await select(element, 'lamp')
+    expect(position(lamp)).toEqual(['50%', '50%'])
+    expect(lamp.hasAttribute('data-selected')).toBe(true)
+    expect(element.querySelector('[data-placing-status]')?.getAttribute('aria-live')).toBe('polite')
+    expect(announced(element)).toBe('Floor lamp, 50% across, 50% down')
+  })
+
+  it('moves the selected marker by 1 % with the arrows and 10 % with Shift', async () => {
+    const element = await placing()
+    const lamp = await select(element, 'lamp')
+    await userEvent.keyboard('{ArrowRight}')
+    await element.updateComplete
+    expect(position(marker(element, 'lamp'))).toEqual(['51%', '50%'])
+    expect(announced(element)).toBe('Floor lamp, 51% across, 50% down')
+    await userEvent.keyboard('{Shift>}{ArrowDown}{/Shift}')
+    await userEvent.keyboard('{ArrowUp}{ArrowLeft}{ArrowLeft}')
+    await element.updateComplete
+    expect(position(marker(element, 'lamp'))).toEqual(['49%', '59%'])
+    expect(announced(element)).toBe('Floor lamp, 49% across, 59% down')
+    expect(document.activeElement).toBe(lamp)
+  })
+
+  it('returns a marker to where it was with Escape', async () => {
+    const element = await placing()
+    await select(element, 'kitchen')
+    await userEvent.keyboard('{Shift>}{ArrowLeft}{ArrowLeft}{/Shift}')
+    await element.updateComplete
+    expect(position(marker(element, 'kitchen'))).toEqual(['30%', '50%'])
+    await userEvent.keyboard('{Escape}')
+    await element.updateComplete
+    expect(position(marker(element, 'kitchen'))).toEqual(['50%', '50%'])
+    expect(marker(element, 'kitchen')?.hasAttribute('data-selected')).toBe(false)
+    expect(announced(element)).toBe('Kitchen light, 50% across, 50% down')
+    // A device placed from the list goes back off the plan.
+    await select(element, 'lamp')
+    await userEvent.keyboard('{Escape}')
+    await element.updateComplete
+    expect(marker(element, 'lamp')).toBeNull()
+  })
+
+  it('keeps the position with Enter and lets the marker go', async () => {
+    const element = await placing()
+    await select(element, 'kitchen')
+    await userEvent.keyboard('{ArrowDown}{Enter}')
+    await element.updateComplete
+    const kitchen = marker(element, 'kitchen')
+    expect(position(kitchen)).toEqual(['50%', '51%'])
+    expect(kitchen?.hasAttribute('data-selected')).toBe(false)
+    // An arrow on a marker that is not selected does nothing.
+    await userEvent.keyboard('{ArrowDown}')
+    await element.updateComplete
+    expect(position(marker(element, 'kitchen'))).toEqual(['50%', '51%'])
+  })
+
+  it('takes a marker off the plan with Delete, and saves that as a removal', async () => {
+    const element = await placing()
+    await select(element, 'kitchen')
+    await userEvent.keyboard('{Delete}')
+    await element.updateComplete
+    expect(marker(element, 'kitchen')).toBeNull()
+    expect(announced(element)).toBe('Kitchen light, removed from the plan')
+    // Focus goes to the device's own button, not to the top of the page.
+    expect(document.activeElement).toBe(element.querySelector('[data-place="kitchen"]'))
+    ;(element.querySelector('[data-save-placing]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-place-devices]') !== null, 'not saved')
+    const saved = await repos.layouts.get(LAYOUT)
+    expect(saved?.placements.kitchen).toMatchObject({ removed: true })
+  })
+
+  it('walks the markers in name order with Tab', async () => {
+    const element = await placing()
+    await select(element, 'lamp')
+    await userEvent.keyboard('{Enter}')
+    await select(element, 'hall')
+    await userEvent.keyboard('{Enter}')
+    await element.updateComplete
+    const order = [...element.querySelectorAll('button[data-marker]')].map((button) =>
+      button.getAttribute('data-device'),
+    )
+    expect(order).toEqual(['lamp', 'hall', 'kitchen'])
+  })
+
+  it('moves the selected device to a point clicked on the plan, at any size', async () => {
+    for (const width of ['300px', '800px']) {
+      const element = await placing()
+      element.style.display = 'block'
+      element.style.width = width
+      await select(element, 'lamp')
+      const box = (element.querySelector('.app-plan') as HTMLElement).getBoundingClientRect()
+      const canvas = element.querySelector('mm-plan-canvas') as HTMLElement
+      canvas.dispatchEvent(
+        new MouseEvent('click', {
+          bubbles: true,
+          clientX: box.left + box.width * 0.25,
+          clientY: box.top + box.height * 0.75,
+        }),
+      )
+      await element.updateComplete
+      // Within a pixel: a MouseEvent's coordinates are whole pixels.
+      const [left, top] = position(marker(element, 'lamp')).map((value) =>
+        Number.parseFloat(value ?? ''),
+      )
+      expect(left).toBeCloseTo(25, 0)
+      expect(top).toBeCloseTo(75, 0)
+      expect(announced(element)).toBe('Floor lamp, 25% across, 75% down')
+    }
+  })
+
+  it('drags a marker with one pointer, and ignores a second pointer meanwhile', async () => {
+    const element = await placing()
+    const kitchen = marker(element, 'kitchen') as HTMLButtonElement
+    const box = (element.querySelector('.app-plan') as HTMLElement).getBoundingClientRect()
+    const at = (type: string, pointerId: number, across: number, down: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId,
+        isPrimary: pointerId === 1,
+        button: 0,
+        clientX: box.left + box.width * across,
+        clientY: box.top + box.height * down,
+      })
+    kitchen.dispatchEvent(at('pointerdown', 1, 0.5, 0.5))
+    kitchen.dispatchEvent(at('pointermove', 1, 0.1, 0.2))
+    await element.updateComplete
+    expect(position(marker(element, 'kitchen'))).toEqual(['10%', '20%'])
+    // A second finger, on the same marker: neither starts a drag nor moves anything.
+    kitchen.dispatchEvent(at('pointerdown', 2, 0.9, 0.9))
+    kitchen.dispatchEvent(at('pointermove', 2, 0.9, 0.9))
+    await element.updateComplete
+    expect(position(marker(element, 'kitchen'))).toEqual(['10%', '20%'])
+    kitchen.dispatchEvent(at('pointerup', 1, 0.1, 0.2))
+    kitchen.dispatchEvent(at('pointermove', 1, 0.7, 0.7))
+    await element.updateComplete
+    expect(position(marker(element, 'kitchen'))).toEqual(['10%', '20%'])
+    expect(announced(element)).toBe('Kitchen light, 10% across, 20% down')
+  })
+
+  it('saves the drawing first, with the woven copy regenerated, then the head', async () => {
+    const element = await placing()
+    const order: string[] = []
+    const { saveWoven, save } = repos.layouts
+    repos.layouts.saveWoven = (...args) => {
+      order.push('drawing')
+      return saveWoven(...args)
+    }
+    repos.layouts.save = (...args) => {
+      order.push('head')
+      return save(...args)
+    }
+    await select(element, 'lamp')
+    await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}{Enter}')
+    expect(element.holdsInput()).toBe(true)
+    ;(element.querySelector('[data-save-placing]') as HTMLElement).click()
+    await waitUntil(() => element.querySelector('[data-place-devices]') !== null, 'not saved')
+    expect(order).toEqual(['drawing', 'head'])
+    expect(element.holdsInput()).toBe(false)
+    const saved = await repos.layouts.get(LAYOUT)
+    expect(saved?.placements.lamp).toMatchObject({ x: 120, y: 50 })
+    expect(saved?.placements.kitchen).toEqual({ x: 100, y: 50, at: AT })
+    const drawing = await repos.layouts.drawing(LAYOUT)
+    const woven = new TextDecoder().decode(drawing?.woven)
+    expect(woven).toContain('href="#/devices/lamp"')
+    expect(woven).toContain('href="#/devices/kitchen"')
+    expect(woven).not.toContain('34970112332')
+    expect(element.querySelector('[data-marker][href="#/devices/lamp"]')).not.toBeNull()
+  })
+
+  it('asks before leaving with unsaved moves, in words about the plan', async () => {
+    const element = await placing()
+    expect(element.hasAttribute('data-leave-guard')).toBe(true)
+    expect(element.holdsInput()).toBe(false)
+    await select(element, 'kitchen')
+    await userEvent.keyboard('{ArrowRight}{Enter}')
+    expect(element.holdsInput()).toBe(true)
+    const answer = element.confirmLeave()
+    await waitUntil(
+      () => element.querySelector('[data-leave-dialog][open]') !== null,
+      'no question',
+    )
+    expect(text(element.querySelector('[data-leave-dialog] p'))).toBe(
+      'The devices you moved on this plan have not been saved. If you leave, the moves are lost.',
+    )
+    const dialog = element.querySelector('[data-leave-dialog]') as HTMLElement
+    const hidden = new Promise((resolve) => dialog.addEventListener('wa-after-hide', resolve))
+    ;(element.querySelector('[data-leave-discard]') as HTMLElement).click()
+    expect(await answer).toBe(true)
+    // Closed for good, so the focus it hands back cannot land in the next test.
+    await hidden
+    element.release()
+    expect(element.holdsInput()).toBe(false)
+  })
+
+  it('discards every change with Cancel', async () => {
+    const element = await placing()
+    await select(element, 'kitchen')
+    await userEvent.keyboard('{ArrowRight}{Enter}')
+    ;(element.querySelector('[data-cancel-placing]') as HTMLElement).click()
+    await element.updateComplete
+    expect(element.holdsInput()).toBe(false)
+    expect(
+      (element.querySelector('a[data-marker][href="#/devices/kitchen"]') as HTMLElement).style.left,
+    ).toBe('50%')
+  })
+})
+
+describe('regenerating a stale woven copy', () => {
+  beforeEach(async () => {
+    await repos.devices.save(complete('kitchen', 'Kitchen light', 'Ground Floor/Kitchen'))
+    // Imported with a woven copy that is no weave at all, as before PR 7.
+    await importInto(repos, { kitchen: { x: 100, y: 50, at: AT } })
+  })
+
+  const current = async (): Promise<string> => {
+    const head = await repos.layouts.get(LAYOUT)
+    const { wovenPlacements } = await import('../../../src/domain/index.js')
+    return wovenFromOf(
+      head?.plan.digest ?? '',
+      wovenPlacements(head as LayoutHead, await repos.devices.list()),
+    )
+  }
+
+  it('is regenerated when a writer opens the layout', async () => {
+    const element = await view()
+    await settled(element, 'shown')
+    const expected = await current()
+    await waitUntil(
+      async () => (await repos.layouts.drawing(LAYOUT))?.wovenFrom === expected,
+      'never regenerated',
+    )
+    const woven = new TextDecoder().decode((await repos.layouts.drawing(LAYOUT))?.woven)
+    expect(woven).toContain('href="#/devices/kitchen"')
+  })
+
+  it('is not written again when it is current', async () => {
+    const first = await view()
+    await settled(first, 'shown')
+    const expected = await current()
+    await waitUntil(
+      async () => (await repos.layouts.drawing(LAYOUT))?.wovenFrom === expected,
+      'never regenerated',
+    )
+    const rev = (await repos.layouts.drawing(LAYOUT))?._rev
+    first.remove()
+    const second = await view()
+    await settled(second, 'shown')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect((await repos.layouts.drawing(LAYOUT))?._rev).toBe(rev)
+  })
+
+  it('is left alone by someone who may only read', async () => {
+    useProjectDatabase('project_local', false)
+    const element = await view()
+    await settled(element, 'shown')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect((await repos.layouts.drawing(LAYOUT))?.wovenFrom).toBe('')
+  })
 })

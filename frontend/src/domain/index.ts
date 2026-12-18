@@ -70,6 +70,7 @@ export {
   HIGHEST_ID_CHARACTER,
   ID_SEPARATOR,
   idRange,
+  isSafeUuid,
   uuidOf,
 } from './documents/ids.js'
 export {
@@ -134,8 +135,19 @@ export {
   type MarkerOffset,
   markerOffset,
   type PlacedDevice,
+  type WovenPlacement,
+  wovenPlacements,
 } from './layouts/markers.js'
 export { type NewLayout, type NewLayoutProblem, planNewLayout } from './layouts/new-layout.js'
+export {
+  nudged,
+  type PlacingChange,
+  type PlanPosition,
+  placementsAfter,
+  planCentre,
+  planPercent,
+  pointOnPlan,
+} from './layouts/placing.js'
 export { type WovenDevice, wovenDeviceOf } from './layouts/woven-device.js'
 export { BASE38_ALPHABET, Base38Error, decodeBase38, encodeBase38 } from './matter/base38.js'
 export { type DeviceCredential, readCredential } from './matter/credential.js'

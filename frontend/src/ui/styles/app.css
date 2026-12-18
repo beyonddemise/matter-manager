@@ -920,6 +920,28 @@ mm-plan-canvas {
   outline-offset: var(--wa-focus-ring-offset);
 }
 
+/* Placing (#143): the plan takes a click as "put the selected device here", and a marker is a
+   button that is dragged, so a touch drag moves the marker rather than scrolling the page. */
+.app-plan[data-placing] {
+  cursor: crosshair;
+}
+
+.app-plan[data-placing] .app-plan-marker {
+  appearance: none;
+  padding: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+/* The selected marker: a ring whether or not it has focus, and larger, so the device being moved
+   is plain to see. Outside the canvas's shadow root, so nothing in a plan can cover it. */
+.app-plan-marker[data-selected] {
+  outline: var(--wa-focus-ring);
+  outline-offset: var(--wa-focus-ring-offset);
+  scale: 1.25;
+  z-index: 1;
+}
+
 /* A list of links laid out by a layout utility (#143: a room's plans, the devices beside a plan,
    the plans a device is on): no bullets, no indent. */
 .app-plain-list {
