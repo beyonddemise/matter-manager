@@ -36,6 +36,12 @@ import {
  * re-wraps the key for the second browser's device key, as the backend does on `POST /escrow`.
  */
 
+/**
+ * The reference payload's manual pairing code (`fixtures.ts`), as `plan-downgrade.spec.ts`
+ * anchors it: shown only once the project's key opens on this browser.
+ */
+const MANUAL_CODE = '749701123365521327687'
+
 /** The project the "server" makes for the account. */
 const DB_NAME = 'project_p-home'
 
@@ -198,8 +204,10 @@ test('two browsers edit one device offline: both remarks survive, the newer name
   await b.getByRole('link', { name: 'Kitchen light', exact: true }).click()
   expect(new URL(b.url()).hash).toBe(devicePath)
   await expect(b.locator('h1')).toContainText('Kitchen light')
-  // Unlocked: the edit form opens with the stored values, which a locked project refuses.
-  await expect(b.locator('[data-edit]')).toBeVisible()
+  // Unlocked, which escrow recovery makes so asynchronously after the first locked read: only
+  // then does the pairing code show. Going offline before it would leave the second browser
+  // locked, refusing every edit. (Edit is offered locked too, so it proves nothing.)
+  await expect(b.locator('[data-manual-code]')).toHaveText(MANUAL_CODE)
 
   // Both offline, served by their service workers; each edits the same device.
   for (const [context, page] of [
