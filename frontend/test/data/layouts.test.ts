@@ -135,6 +135,11 @@ const fetchFrom =
     await local.replicate.from(server, { doc_ids: [...docIds] })
   }
 
+/** A fetch for a test whose drawing is local: being asked anything is the failure. */
+const notAsked: DrawingFetch = async (docIds) => {
+  throw new Error(`fetched ${docIds.join(', ')} though the drawing was here`)
+}
+
 /** The routine pull: everything but drawings, as the live sync takes it. */
 const routinePull = (local: PouchDB.Database, server: PouchDB.Database) =>
   local.replicate.from(server, { selector: ROUTINE_PULL_SELECTOR })
@@ -325,7 +330,7 @@ describe('deleting a layout', () => {
       },
     })
 
-    await expect(on(refusing).layouts.remove(head)).rejects.toBeInstanceOf(AggregateError)
+    await expect(on(refusing).layouts.remove(head, notAsked)).rejects.toBeInstanceOf(AggregateError)
     // The other order would leave a drawing nothing can reach, here and on every replica.
     expect(await stored(database, LAYOUT)).toBeDefined()
   })
@@ -349,6 +354,10 @@ describe('deleting a layout', () => {
     // "Not here" would start a fetch, or say the plan was deleted on another device.
     await expect(layouts.drawing(LAYOUT)).rejects.toThrow('IndexedDB is gone')
     await expect(layouts.dropDrawing(LAYOUT)).rejects.toThrow('IndexedDB is gone')
+    // Nor may a deletion take "not here" for granted and delete the head alone.
+    await expect(layouts.remove({ _id: LAYOUT, _rev: '1-x' }, notAsked)).rejects.toThrow(
+      'IndexedDB is gone',
+    )
   })
 
   it('deletes the drawing first, then the head', async () => {
@@ -358,20 +367,22 @@ describe('deleting a layout', () => {
     const head = await layouts.create(newHead(), content())
     writes.length = 0
 
-    await layouts.remove(head)
+    await layouts.remove(head, notAsked)
 
     expect(writes).toEqual([`delete ${DRAWING}`, `delete ${LAYOUT}`])
     expect(await stored(database, DRAWING)).toBeUndefined()
     expect(await stored(database, LAYOUT)).toBeUndefined()
   })
 
-  it('deletes a head whose drawing never arrived here, and an unreadable one', async () => {
+  it('deletes an unreadable head whose drawing the server has not got either', async () => {
     const database = memoryDatabase()
     const layouts = on(database).layouts
     const broken = documentId('layout', 'broken')
     const { rev } = await database.put({ _id: broken, type: 'layout' })
 
-    await layouts.remove({ _id: broken, _rev: rev })
+    expect(await layouts.remove({ _id: broken, _rev: rev }, async () => {})).toEqual({
+      kind: 'removed',
+    })
 
     expect(await stored(database, broken)).toBeUndefined()
   })
@@ -381,7 +392,7 @@ describe('deleting a layout', () => {
     const head = await on(database).layouts.create(newHead(), content())
     const locked = projectRepositories(database, fixedClock(T2), { kind: 'locked' }).layouts
 
-    await expect(locked.remove(head)).rejects.toBeInstanceOf(ProjectLockedError)
+    await expect(locked.remove(head, notAsked)).rejects.toBeInstanceOf(ProjectLockedError)
     expect(await stored(database, DRAWING)).toBeDefined()
   })
 })
@@ -452,6 +463,53 @@ describe('fetching a drawing on demand', () => {
     expect(asked).toEqual([[drawingIdOf(second)]])
     expect(left).toEqual([])
     expect(await layouts.drawing(second)).toBeDefined()
+  })
+
+  it('deletes the server’s drawing too, from a device that never fetched it', async () => {
+    // The routine pull never brings a drawing, so without a fetch there would be no revision
+    // here to delete, and the server's drawing would stay live with nothing pointing at it.
+    const asked: string[][] = []
+    const layouts = on(three.deviceB).layouts
+    const head = await layouts.get(LAYOUT)
+    if (head === undefined) throw new Error('no head')
+
+    const removal = await layouts.remove(head, fetchFrom(three.deviceB, three.server, asked))
+
+    expect(removal).toEqual({ kind: 'removed' })
+    expect(asked).toEqual([[DRAWING]])
+    await syncOnce(three.deviceB, three.server)
+    expect(await stored(three.server, DRAWING)).toBeUndefined()
+    expect(await stored(three.server, LAYOUT)).toBeUndefined()
+  })
+
+  it('refuses the deletion, writing nothing, when the drawing cannot be fetched', async () => {
+    const writes: string[] = []
+    const layouts = on(recording(three.deviceB, writes)).layouts
+    const head = await layouts.get(LAYOUT)
+    if (head === undefined) throw new Error('no head')
+    const failure = new Error('Failed to fetch')
+
+    const removal = await layouts.remove(head, async () => {
+      throw failure
+    })
+
+    // Deleting the head alone would strand the server's drawing for good.
+    expect(removal).toEqual({ kind: 'unavailable', error: failure })
+    expect(writes).toEqual([])
+    expect(await stored(three.deviceB, LAYOUT)).toBeDefined()
+  })
+
+  it('deletes the head alone when the server has no drawing either', async () => {
+    const drawing = (await three.server.get(DRAWING)) as { _rev: string }
+    await three.server.remove(DRAWING, drawing._rev)
+    const layouts = on(three.deviceB).layouts
+    const head = await layouts.get(LAYOUT)
+    if (head === undefined) throw new Error('no head')
+
+    const removal = await layouts.remove(head, fetchFrom(three.deviceB, three.server))
+
+    expect(removal).toEqual({ kind: 'removed' })
+    expect(await stored(three.deviceB, LAYOUT)).toBeUndefined()
   })
 
   it('names the layouts whose drawings are still not here after the pull', async () => {
@@ -586,7 +644,7 @@ describe('conflicts', () => {
     const head = await layouts.get(LAYOUT)
     if (head === undefined) throw new Error('no head')
 
-    await layouts.remove(head)
+    await layouts.remove(head, notAsked)
 
     // Deleting only the winner would promote the losing branch to winner: a live drawing again.
     expect(await stored(three.deviceA, DRAWING)).toBeUndefined()
@@ -599,7 +657,7 @@ describe('conflicts', () => {
     watches.push(on(three.deviceB).watchConflicts())
     const head = await on(three.deviceA).layouts.get(LAYOUT)
     if (head === undefined) throw new Error('no head')
-    await on(three.deviceA).layouts.remove(head)
+    await on(three.deviceA).layouts.remove(head, notAsked)
     await syncOnce(three.deviceA, three.server)
     await routinePull(three.deviceB, three.server)
     expect(await stored(three.deviceB, LAYOUT)).toBeUndefined()
@@ -626,7 +684,7 @@ describe('conflicts', () => {
     watches.push(on(failing).watchConflicts((error) => errors.push(error)))
     const head = await on(three.deviceA).layouts.get(LAYOUT)
     if (head === undefined) throw new Error('no head')
-    await on(three.deviceA).layouts.remove(head)
+    await on(three.deviceA).layouts.remove(head, notAsked)
     await syncOnce(three.deviceA, three.server)
     await routinePull(three.deviceB, three.server)
 
@@ -641,7 +699,7 @@ describe('conflicts', () => {
     watches.push(locked.watchConflicts())
     const head = await on(three.deviceA).layouts.get(LAYOUT)
     if (head === undefined) throw new Error('no head')
-    await on(three.deviceA).layouts.remove(head)
+    await on(three.deviceA).layouts.remove(head, notAsked)
     await syncOnce(three.deviceA, three.server)
     await routinePull(three.deviceB, three.server)
 

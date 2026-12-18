@@ -11,8 +11,12 @@
  * Two orders keep the pair consistent. **An import writes the drawing, then the head**, and
  * deletes the drawing again if the head fails, so no drawing exists without a head. **A deletion
  * deletes the drawing, then the head**, so a head never points at a drawing that was meant to go.
- * The one gap left, a head deleted on another device, is closed by the conflict watch
- * (`project-database.ts`), which deletes the local drawing when that deletion arrives.
+ * A device that never fetched the drawing fetches it first, so the deletion reaches the server's
+ * copy too; when it cannot, the deletion is refused rather than leaving that copy stranded.
+ *
+ * One gap is not closed yet: a head deleted on another device leaves this device's drawing in
+ * place. The conflict watch (`project-database.ts`) deletes it when that deletion arrives, but
+ * only once something starts the watch, and nothing in the application does yet (#457).
  *
  * Nothing here is secret (ADR 0022): a head and a drawing hold room names, a title, positions
  * and the plan. The writes are refused in a locked project all the same, as every write is.
@@ -92,6 +96,13 @@ export type DrawingAvailability =
   | { readonly kind: 'unavailable'; readonly error: unknown }
   | { readonly kind: 'missing' }
 
+/**
+ * What a deletion did: `removed`, or `unavailable` when the drawing had to be fetched first and
+ * could not be (usually offline). Nothing was written then; the reader tries again online.
+ */
+export type LayoutRemoval =
+  { readonly kind: 'removed' } | { readonly kind: 'unavailable'; readonly error: unknown }
+
 /** Reading and writing a project's layouts. */
 export interface LayoutRepository {
   /** Every layout head, in id order. */
@@ -116,8 +127,15 @@ export interface LayoutRepository {
   fetchDrawings(fetch: DrawingFetch): Promise<readonly string[]>
   /** Replaces `woven.svg` and `wovenFrom`, leaving `plan.svg` as stored. */
   saveWoven(drawing: StoredDrawing, woven: Uint8Array, wovenFrom: string): Promise<StoredDrawing>
-  /** Deletes a layout: its drawing (every revision of it), then its head. */
-  remove(layout: UnreadableLayout): Promise<void>
+  /**
+   * Deletes a layout: its drawing (every revision of it), then its head.
+   *
+   * A drawing not on this device is fetched first, with `fetch`, because the routine pull never
+   * brings one: without a local revision to delete, the server's drawing would outlive its head
+   * with nothing able to reach it. If the fetch fails, nothing is written and the answer is
+   * `unavailable`. If the server has no drawing either, the head alone is deleted.
+   */
+  remove(layout: UnreadableLayout, fetch: DrawingFetch): Promise<LayoutRemoval>
   /**
    * Deletes the local drawing of a head that was deleted elsewhere, for the conflict watch.
    * Nothing when there is none.
@@ -258,6 +276,17 @@ export function layoutRepository(
     return settled === undefined ? undefined : asStored(settled)
   }
 
+  /** Whether a drawing is in this database, read without its attachments (up to 4 MiB). */
+  const hasDrawing = async (id: string): Promise<boolean> => {
+    try {
+      await database.get(id)
+      return true
+    } catch (error) {
+      if (isMissing(error)) return false
+      throw error
+    }
+  }
+
   /** Deletes every revision of a drawing, so no losing branch is left to become the winner. */
   const deleteDrawing = async (layoutId: string): Promise<void> => {
     const id = drawingIdOf(layoutId)
@@ -394,13 +423,25 @@ export function layoutRepository(
       return { ...updated, _rev: rev, plan: current.plan, woven }
     },
 
-    async remove(layout: UnreadableLayout): Promise<void> {
+    async remove(layout: UnreadableLayout, fetch: DrawingFetch): Promise<LayoutRemoval> {
       await refuseIfBarred('deleting a plan')
+      const id = drawingIdOf(layout._id)
+      // Fetched when absent, so there is a revision here to delete and the deletion replicates to
+      // the server. A local drawing is deleted as it is: the push carries its tombstone.
+      if (!(await hasDrawing(id))) {
+        try {
+          await fetch([id])
+        } catch (error) {
+          return { kind: 'unavailable', error }
+        }
+      }
       // The drawing first: if the head went first and the drawing then failed, the drawing would
-      // be unreachable here, and on every replica that has it.
+      // be unreachable here, and on every replica that has it. Still absent after the fetch means
+      // the server has none either, and the head alone is what is left to delete.
       await deleteDrawing(layout._id)
       await refuseIfBarred('deleting a plan')
       await database.remove(layout._id, layout._rev)
+      return { kind: 'removed' }
     },
 
     dropDrawing: deleteDrawing,

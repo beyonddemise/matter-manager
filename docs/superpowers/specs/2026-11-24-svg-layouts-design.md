@@ -266,6 +266,19 @@ judges the selector whenever the source is a local database (corrected in PR 2; 
 - **A head deleted elsewhere** leaves a local drawing nobody can reach. The conflict watcher sees
   the head's deletion arrive and deletes the local drawing too. If the server already deleted
   it, the result is two deletions, which do not conflict in any way that matters.
+  **Not yet in effect:** this needs the watcher (`watchConflicts()`) running, and nothing in the
+  application starts it yet ([#457](https://github.com/beyonddemise/matter-manager-ui/issues/457)).
+  Until then such a drawing stays on the device. Even once it runs, the watch reads the change
+  feed `since: 'now'`, so a deletion that arrived while the project was locked, or before the
+  watch started, is never seen again. #457 needs a sweep on start (local drawings whose head is
+  gone) as well as starting the watch.
+- **Deleting a layout on a device that never fetched its drawing** fetches the drawing first,
+  by id, and then deletes every revision of it and the head (corrected in PR 4). The routine pull
+  never brings a drawing, so without the fetch there would be no revision here to delete, and the
+  server's drawing would stay live with nothing able to reach it. If the fetch cannot run
+  (offline, server unreachable), the deletion is refused and nothing is written; deleting the
+  head alone would strand the drawing for good. If the server has no drawing either, the head
+  alone is deleted.
 
 ### Who writes what, and how conflicts resolve
 
@@ -277,7 +290,7 @@ judges the selector whenever the source is a local database (corrected in PR 2; 
 | Device moved out of the subtree | Nothing | Stale; the marker disappears from the view at once, the entry is pruned at the next save |
 | Device deleted | Nothing | Stale; the entry is pruned at the next save |
 | Room renamed or merged | `room` rewritten and `roomAt` stamped, as part of the rename | Not touched; the room is not in the woven ids |
-| Layout deleted | Deleted | The drawing is deleted first |
+| Layout deleted | Deleted | The drawing is deleted first, fetched first if it is not local |
 
 **Nobody rewrites a 1 MB attachment because a device changed.** A device edit happens on
 devices that may not have the drawing, and it would fan one rename out into one plan revision
