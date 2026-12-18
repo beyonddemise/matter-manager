@@ -832,13 +832,6 @@ export class DeviceView extends LitElement {
     `
   }
 
-  /**
-   * The remark log, and the box that adds to it.
-   *
-   * Append-only, by design rather than by omission: there is no control here that edits or
-   * removes a remark, because the conflict merge unions remarks by id (ADR 0010) and is only
-   * sound while an id means one fixed piece of text.
-   */
   /** The plans this device is on, each a link to it; nothing when it is on none (#143). */
   private renderPlans(): TemplateResult | '' {
     if (this.plans.length === 0) return ''
@@ -856,6 +849,13 @@ export class DeviceView extends LitElement {
     `
   }
 
+  /**
+   * The remark log, and the box that adds to it.
+   *
+   * Append-only, by design rather than by omission: there is no control here that edits or
+   * removes a remark, because the conflict merge unions remarks by id (ADR 0010) and is only
+   * sound while an id means one fixed piece of text.
+   */
   private renderRemarks(device: StoredDevice): TemplateResult {
     const remarks = remarksNewestFirst(device.remarks)
     return html`
