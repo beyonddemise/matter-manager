@@ -157,7 +157,7 @@ export async function fetchProjectList(
  *   used, flagged stale. The caller passes `undefined` whenever the session is not signed in, so
  *   a list nobody is entitled to have just heard is never presented as fresh.
  * @param signedIn whether this device holds a session (a stored refresh token). Signed out,
- *   nothing is hidden; signed in, entries stamped for any other account are
+ *   every stamped entry is hidden (#391); signed in, entries stamped for any other account are
  */
 export async function readProjectFacts(
   cache: LocalCache,
@@ -178,15 +178,15 @@ export async function readProjectFacts(
   // device (hiding is listing; removal is a sign-out's decision). An unstamped entry predates
   // the stamp or was made signed out, and shows until the first account signed in here claims
   // it (`claimUnstampedProjects`, #391), which the shell does before this read whenever the
-  // account is known; a downloaded copy is never claimed. Signed out, nothing is hidden:
-  // there is nobody to hide it from, and a profile a half-failed sign-out left behind names
-  // nobody who is still here. Signed in with no profile yet - a fresh sign-in forgets it, so the
-  // next person is never shown as the last - every stamped entry is somebody else's until the
-  // profile says whose this session is.
-  const sub = profile?.sub
-  const visible = signedIn
-    ? local.filter((entry) => entry.account === undefined || entry.account === sub)
-    : local
+  // account is known; a downloaded copy is never claimed. Signed out, every stamped entry is
+  // hidden (#391): a browser that keeps local projects after a sign-out still opens offline on
+  // its data, and whoever uses it next is nobody the stamp names; the entries show again once
+  // their account signs back in. The profile is not asked: one a half-failed sign-out left
+  // behind names nobody who is still here. Signed in with no profile yet - a fresh sign-in
+  // forgets it, so the next person is never shown as the last - every stamped entry is
+  // somebody else's until the profile says whose this session is.
+  const sub = signedIn ? profile?.sub : undefined
+  const visible = local.filter((entry) => entry.account === undefined || entry.account === sub)
   // The catalogue is the views' fallback by name, so its being hidden has to be said (#391).
   const catalogueHidden = local.some(
     (entry) => entry.dbName === LOCAL_DATABASE_NAME && !visible.includes(entry),

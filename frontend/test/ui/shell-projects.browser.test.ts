@@ -1313,6 +1313,27 @@ describe('another account’s local data on a shared browser (#391)', () => {
   })
 })
 
+describe('a shared browser while signed out (#391)', () => {
+  it('lists no stamped project and does not open a stamped catalogue', async () => {
+    // Signed out after keeping local projects, offline: the browser still opens on its data.
+    // What an account put here waits for that account to sign in again.
+    const { element } = await mount({
+      session: 'signed-out',
+      local: [
+        entry({ dbName: 'project_local', name: 'Their catalogue', account: 'google|2' }),
+        entry({ name: 'Theirs', account: 'google|2' }),
+      ],
+    })
+
+    await waitUntil(
+      () => currentProjectDatabaseName() === NO_PROJECT_DATABASE_NAME,
+      `opened ${currentProjectDatabaseName()}`,
+    )
+    const input = await inputSettles(element, () => true, 'no input')
+    expect(input.local).toEqual([])
+  })
+})
+
 describe('a project the server deleted for good (#290)', () => {
   it('classifies orphans only by a list as new as the epoch it is checked against', async () => {
     // Found by review. A read classifies with the list it captured; a newer list landing
@@ -1632,9 +1653,12 @@ describe('a kept copy following its server project (#429)', () => {
     keptFrom: { projectId: 'p1', dbName: 'project_p1' },
   })
 
-  /** A store holding the kept copy, keyed for this device as a kept copy of a keyed replica is. */
+  /**
+   * A store holding the kept copy, keyed for this device as a kept copy of a keyed replica is.
+   * Signed in, as the session is: a stamped copy is hidden signed out (#391).
+   */
   async function keptStore(): Promise<LocalProjectDependencies> {
-    const store = isolatedProjectStore()
+    const store = { ...isolatedProjectStore(), signedIn: async () => true }
     await createProjectKeys(store.database(kept.dbName), null)
     return store
   }

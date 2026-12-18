@@ -438,9 +438,10 @@ range and one database has exactly one entry (`LocalProjectEntry`, `frontend/src
   but not overwritten (`accountPending`), since it may be this account's, hidden only until the
   profile arrives. When nothing this account may see is on the device and `project_local` is
   another account's, the views open an empty read-only `mm-no-project` rather than that
-  catalogue (`catalogueHidden`). Signed out, it hides nothing. Hiding is listing only: the data
-  stays on the device, and removal remains a sign-out's decision. Not a security boundary —
-  anyone with the browser profile can read IndexedDB.
+  catalogue (`catalogueHidden`). Signed out, it hides every stamped entry and shows unstamped
+  ones only; a stamped entry shows again once its account signs back in. Hiding is listing
+  only: the data stays on the device, and removal remains a sign-out's decision. Not a security
+  boundary — anyone with the browser profile can read IndexedDB.
 - Rewritten by the same revision-retry loop as the rest of `mm-local`. On sign-out the index is
   destroyed with `mm-local`, and the entries of the local-only projects that were kept are
   written again into the fresh one — their `account` stamps included, so a later different

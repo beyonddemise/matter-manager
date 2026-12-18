@@ -104,24 +104,34 @@ describe('whose local projects are listed', () => {
     expect((await readProjectFacts(cache, undefined, true)).catalogueHidden).toBeUndefined()
   })
 
-  it('does not call the catalogue hidden signed out, where nothing is hidden (#391)', async () => {
+  it('calls a stamped catalogue hidden signed out, so it is not the fallback (#391)', async () => {
     await cache.addLocalProject(stamped('project_local', 'Their catalogue', 'github|2'))
+
+    const facts = await readProjectFacts(cache, undefined, false)
+
+    expect(facts.local.map((entry) => entry.dbName)).not.toContain('project_local')
+    expect(facts.catalogueHidden).toBe(true)
+  })
+
+  it('does not call an unstamped catalogue hidden signed out (#391)', async () => {
+    await cache.addLocalProject(stamped('project_local', 'Device catalogue'))
 
     expect((await readProjectFacts(cache, undefined, false)).catalogueHidden).toBeUndefined()
   })
 
-  it('shows everything signed out', async () => {
+  it('shows only the device’s entries signed out: a stamped one waits for its account (#391)', async () => {
     const facts = await readProjectFacts(cache, undefined, false)
 
-    expect(facts.local.map((entry) => entry.name)).toEqual(['Mine', 'Theirs', 'Device'])
+    expect(facts.local.map((entry) => entry.name)).toEqual(['Device'])
   })
 
-  it('shows everything once signed out, even with a profile still cached', async () => {
+  it('hides stamped entries signed out even with a profile still cached (#391)', async () => {
+    // A profile a half-failed sign-out left behind names nobody who is still here.
     await cache.writeProfile({ sub: 'google|1', plan: 'free', fetchedAt: FETCHED })
 
     const facts = await readProjectFacts(cache, undefined, false)
 
-    expect(facts.local.map((entry) => entry.name)).toEqual(['Mine', 'Theirs', 'Device'])
+    expect(facts.local.map((entry) => entry.name)).toEqual(['Device'])
   })
 })
 

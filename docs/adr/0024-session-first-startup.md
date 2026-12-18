@@ -87,7 +87,8 @@ never stored unencrypted: field encryption needs this device's key, and that key
 at sign-in. On a shared browser a local project is listed only for the account that put it on
 this device. One made while nobody was signed in is claimed by the first account that signs in
 (`claimUnstampedProjects`), and another account's `project_local` is never opened as the
-fallback. Nothing is deleted at sign-out.
+fallback. Signed out, only unstamped local projects are listed or opened; a stamped one shows
+again once its account signs back in. Nothing is deleted at sign-out.
 
 ## Consequences
 
