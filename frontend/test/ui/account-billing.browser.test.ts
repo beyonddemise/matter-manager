@@ -260,6 +260,10 @@ describe('what Stripe’s answers say', () => {
       { kind: 'already-subscribed' },
       'You already have a subscription. Change it under Manage billing.',
     ],
+    [
+      { kind: 'complimentary' },
+      'Your plan is complimentary, so there is nothing to pay. To change it, please contact us.',
+    ],
     [{ kind: 'rate-limited' }, 'Too many attempts. Please wait a minute and try again.'],
     [{ kind: 'unavailable' }, 'Billing could not be reached. Please try again.'],
     [{ kind: 'not-offered' }, 'Billing could not be reached. Please try again.'],

@@ -163,6 +163,11 @@ export type SessionOutcome =
   | { readonly kind: 'signed-out' }
   /** Checkout's 409: a subscription that can still charge exists; change it in the portal. */
   | { readonly kind: 'already-subscribed' }
+  /**
+   * Checkout's 409 `complimentary` (backend #116): the account pays nothing, and only an operator
+   * changes its plan. There is no subscription, so the portal is no answer either.
+   */
+  | { readonly kind: 'complimentary' }
   /** The portal's 409: the account never started a Checkout, so there is nothing to manage. */
   | { readonly kind: 'no-billing-account' }
   /** 429: too many sessions started by this account. */
@@ -205,6 +210,21 @@ function sessionUrl(body: unknown): string | undefined {
 }
 
 /**
+ * The `reason` of a problem body, or `undefined` when there is none to read: a body that is not
+ * JSON (a proxy's page) is not a reason, and the caller falls back to what the status means.
+ */
+async function problemReason(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json()
+    if (typeof body !== 'object' || body === null) return undefined
+    const reason = (body as Record<string, unknown>).reason
+    return typeof reason === 'string' ? reason : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * The API client, in the style of `waitlistApi`: the access token is read when a call is made,
  * and with none held nothing is asked.
  *
@@ -214,7 +234,10 @@ function sessionUrl(body: unknown): string | undefined {
 export function billingApi(baseUrl: string, fetchImpl: typeof fetch = fetch): BillingApi {
   const base = baseUrl.replace(/\/+$/, '')
 
-  /** Starts a session; `conflict` is what this route's 409 means. */
+  /**
+   * Starts a session; `conflict` is what this route's 409 means unless its `reason` says the
+   * account is complimentary, which either route may answer and neither conflict describes.
+   */
   const start = async (
     path: string,
     conflict: SessionOutcome,
@@ -238,7 +261,10 @@ export function billingApi(baseUrl: string, fetchImpl: typeof fetch = fetch): Bi
       return UNAVAILABLE
     }
     if (response.status === 401) return { kind: 'signed-out' }
-    if (response.status === 409) return conflict
+    if (response.status === 409)
+      return (await problemReason(response)) === 'complimentary'
+        ? { kind: 'complimentary' }
+        : conflict
     if (response.status === 429) return { kind: 'rate-limited' }
     if (response.status === 404 || response.status === 400) return { kind: 'not-offered' }
     if (!response.ok) return UNAVAILABLE

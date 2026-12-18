@@ -25,11 +25,14 @@ function answering(response: Response | Error) {
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-const problem = (status: number) =>
-  new Response(JSON.stringify({ title: 'x', status }), {
-    status,
-    headers: { 'content-type': 'application/problem+json' },
-  })
+const problem = (status: number, reason?: string) =>
+  new Response(
+    JSON.stringify({ title: 'x', status, ...(reason === undefined ? {} : { reason }) }),
+    {
+      status,
+      headers: { 'content-type': 'application/problem+json' },
+    },
+  )
 
 const headersOf = (init: RequestInit | undefined) => (init?.headers ?? {}) as Record<string, string>
 
@@ -115,6 +118,22 @@ describe('starting a checkout', () => {
   ])('reads a %i as %s', async (status, kind) => {
     const { fetchImpl } = answering(problem(status))
     expect(await billingApi('/api', fetchImpl).checkout('home')).toEqual({ kind })
+  })
+
+  it.each([
+    ['complimentary', 'complimentary'],
+    ['already-subscribed', 'already-subscribed'],
+    ['a reason this build does not know', 'already-subscribed'],
+  ])('reads a 409 with the reason %s by that reason (#431)', async (reason, kind) => {
+    const { fetchImpl } = answering(problem(409, reason))
+    expect(await billingApi('/api', fetchImpl).checkout('pro')).toEqual({ kind })
+  })
+
+  it('reads a 409 whose body is not JSON as the route’s own conflict', async () => {
+    const { fetchImpl } = answering(new Response('<html>', { status: 409 }))
+    expect(await billingApi('/api', fetchImpl).checkout('pro')).toEqual({
+      kind: 'already-subscribed',
+    })
   })
 
   it.each([
