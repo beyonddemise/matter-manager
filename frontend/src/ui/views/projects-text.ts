@@ -304,6 +304,19 @@ export function deletionText(seconds: number): string {
 }
 
 /**
+ * The quiet line on a kept copy that still picks up members' changes (#429): until the day a
+ * scheduled change to a plan that does not synchronize makes the server project read-only, when
+ * the page knows that day, else until it becomes read-only.
+ *
+ * @param until the scheduled change's day, in epoch seconds
+ */
+export function keptFollowsText(until?: number): string {
+  return until === undefined
+    ? msg('Picks up members’ changes until the server project becomes read-only.')
+    : msg(str`Picks up members’ changes until ${dateText(until)}.`)
+}
+
+/**
  * What follows read-only, said wherever a scheduled change makes projects read-only (#397): the
  * grace archives them 30 days later and deletes them 90 days after that (`GraceLifecycle.GRACE`,
  * `ArchiveReaper.RETENTION`). No dates: the change has not happened, so none is known yet.

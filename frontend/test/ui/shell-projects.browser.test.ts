@@ -26,6 +26,7 @@ import {
   PROJECT_DATA_CHANGED,
   writeCurrentProjectId,
 } from '../../src/ui/current-project.js'
+import { createProjectKeys } from '../../src/ui/db/keyring.js'
 import {
   currentProjectDatabaseName,
   projectIsEditable,
@@ -33,7 +34,7 @@ import {
 } from '../../src/ui/db/project-database.js'
 import { SOURCE_LOCALE } from '../../src/ui/i18n/locale.js'
 import { activateLocale } from '../../src/ui/i18n/localization.js'
-import type { LocalProjectDependencies } from '../../src/ui/local-projects.js'
+import type { KeptCopyPull, LocalProjectDependencies } from '../../src/ui/local-projects.js'
 import {
   matrixOf,
   type PlanMatrix,
@@ -197,6 +198,8 @@ interface Options {
   readonly local?: readonly LocalProjectEntry[]
   readonly cachedProfile?: CachedProfile
   readonly list?: () => Promise<readonly Project[]>
+  /** A kept copy's pull (#429); one that pulls nothing by default, so no test reaches a server. */
+  readonly pullKept?: KeptCopyPull
   readonly network?: ReturnType<typeof fakeNetwork>
   readonly followLocale?: unknown
   readonly signOutOf?: unknown
@@ -255,6 +258,9 @@ const DEFAULT_ALREADY_GIVEN = (): Pick<Storage, 'getItem' | 'setItem'> => ({
   setItem: () => {},
 })
 
+/** A kept copy's pull that finds nothing new, so no test reaches a server by accident (#429). */
+const PULLS_NOTHING: KeptCopyPull = async () => ({ pulled: 0, failed: 0, docIds: [] })
+
 /** A billing API that knows nothing: the answer the real one gives without a token. */
 const NO_BILLING: BillingApi = {
   offer: async () => ({ kind: 'unknown' }),
@@ -292,6 +298,7 @@ async function mount(options: Options = {}) {
       .connectivity=${options.network ?? fakeNetwork(true)}
       .followLocale=${options.followLocale ?? (async () => undefined)}
       .listProjects=${list}
+      .pullKept=${options.pullKept ?? PULLS_NOTHING}
       .makeSync=${(_onState: unknown, onIncoming: (projectId: string) => void) => {
         incoming = onIncoming
         return sync.manager
@@ -1572,6 +1579,119 @@ describe('a project the server deleted for good (#290)', () => {
     expect(await store.cache().readLocalProjects()).toMatchObject([
       { dbName: 'project_p1', projectId: 'p1', role: 'read' },
     ])
+  })
+})
+
+describe('a kept copy following its server project (#429)', () => {
+  const kept = entry({
+    dbName: 'project_local_kept',
+    name: 'Kept',
+    account: 'google|1',
+    keptFrom: { projectId: 'p1', dbName: 'project_p1' },
+  })
+
+  /** A store holding the kept copy, keyed for this device as a kept copy of a keyed replica is. */
+  async function keptStore(): Promise<LocalProjectDependencies> {
+    const store = isolatedProjectStore()
+    await createProjectKeys(store.database(kept.dbName), null)
+    return store
+  }
+
+  /** A pull that records what it was asked for and answers `outcome`. */
+  function recordingPull(outcome = { pulled: 0, failed: 0 }) {
+    const asked: string[] = []
+    const pull: KeptCopyPull = async (_into, serverDbName) => {
+      asked.push(serverDbName)
+      return { ...outcome, docIds: [] }
+    }
+    return { asked, pull }
+  }
+
+  const linked = async (store: LocalProjectDependencies): Promise<boolean> =>
+    (await store.cache().readLocalProjects()).some(
+      (candidate) => candidate.dbName === kept.dbName && candidate.keptFrom !== undefined,
+    )
+
+  it('pulls from the server project while it takes edits, and stays linked', async () => {
+    const store = await keptStore()
+    const { asked, pull } = recordingPull()
+    await mount({
+      store,
+      local: [kept],
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      list: async () => [project()],
+      pullKept: pull,
+    })
+
+    await waitUntil(() => asked.length > 0, 'the kept copy was never pulled into')
+    expect(asked).toEqual(['project_p1'])
+    expect(await linked(store)).toBe(true)
+  })
+
+  it('pulls a last time once the server project is read-only, then unlinks', async () => {
+    const store = await keptStore()
+    const { asked, pull } = recordingPull()
+    await mount({
+      store,
+      local: [kept],
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      list: async () => [project({ readOnly: true })],
+      pullKept: pull,
+    })
+
+    await waitUntil(async () => !(await linked(store)), 'the kept copy was never unlinked')
+    expect(asked).toEqual(['project_p1'])
+  })
+
+  it('stays linked when the last pull could not write everything', async () => {
+    const store = await keptStore()
+    const { asked, pull } = recordingPull({ pulled: 1, failed: 1 })
+    await mount({
+      store,
+      local: [kept],
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      list: async () => [project({ archived: true })],
+      pullKept: pull,
+    })
+
+    await waitUntil(() => asked.length > 0, 'the kept copy was never pulled into')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(await linked(store)).toBe(true)
+  })
+
+  it('unlinks, without pulling, once a fresh list no longer names the server project', async () => {
+    const store = await keptStore()
+    const { asked, pull } = recordingPull()
+    await mount({
+      store,
+      local: [kept],
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      list: async () => [],
+      pullKept: pull,
+    })
+
+    await waitUntil(async () => !(await linked(store)), 'the kept copy was never unlinked')
+    expect(asked).toEqual([])
+  })
+
+  it('does nothing offline, where only the last list heard is to hand', async () => {
+    const store = await keptStore()
+    // The remembered list no longer names the project: stale, it must not unlink.
+    await store.cache().writeProjects([], '2026-10-01T00:00:00.000Z')
+    const { asked, pull } = recordingPull()
+    const { element } = await mount({
+      store,
+      local: [kept],
+      cachedProfile: profile({ plan: 'free', projectLimit: 1 }),
+      network: fakeNetwork(false),
+      pullKept: pull,
+    })
+
+    await inputSettles(element, (input) => input.local.length > 0, 'the index was never read')
+    await projectsView(element)?.refresh?.()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(asked).toEqual([])
+    expect(await linked(store)).toBe(true)
   })
 })
 

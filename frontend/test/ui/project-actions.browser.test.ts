@@ -1477,6 +1477,37 @@ describe('keeping a project on this device (#398)', () => {
     expect((await w.view(charlie.dbName, FREE)).row.location).toBe('server')
   })
 
+  it('links the kept copy to a server project members can still edit (#429)', async () => {
+    const w = world()
+    const bravo = await w.syncedProject()
+    // The replica holds this device's wrap, so the copy shares the server project's DEK.
+    await createProjectKeys(w.database(bravo.dbName), null)
+    const { model, row } = await w.view(bravo.dbName, FREE)
+
+    await w.actions.keep(model, row)
+
+    const [kept] = await w.cache.readLocalProjects()
+    expect(kept?.keptFrom).toEqual({ projectId: bravo.projectId, dbName: bravo.dbName })
+    expect((await w.view(kept?.dbName as string, FREE)).row.follows).toBe(true)
+  })
+
+  it('does not link a copy of a project already read-only (#429)', async () => {
+    const w = world()
+    const charlie = serverOnly(w)
+    w.state.onPull = async () => {
+      const copy = w.database(charlie.dbName)
+      await createProjectKeys(copy, null)
+      await copy.bulkDocs([device('device:one')])
+    }
+    const { model, row } = await w.view(charlie.dbName, FREE)
+
+    await w.actions.keep(model, row)
+
+    const [kept] = await w.cache.readLocalProjects()
+    expect(kept?.dbName.startsWith('project_local_')).toBe(true)
+    expect(kept).not.toHaveProperty('keptFrom')
+  })
+
   it('is refused on a plan that syncs, before anything is touched', async () => {
     const w = world()
     const charlie = serverOnly(w)

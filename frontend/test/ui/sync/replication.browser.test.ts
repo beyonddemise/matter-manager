@@ -1,5 +1,6 @@
 import PouchDB from 'pouchdb-browser'
 import { afterEach, describe, expect, it } from 'vitest'
+import { followedByKeptCopy } from '../../../src/ui/composition.js'
 import {
   pullOnce,
   pushOnce,
@@ -572,5 +573,66 @@ describe('pulling once', () => {
 
     await expect(pulled).rejects.toThrow(/cancelled/)
     expect(cancelled).toBe(true)
+  })
+})
+
+describe('pulling once into a kept copy (#429)', () => {
+  it('takes devices and schema markers, and leaves the project and key documents behind', async () => {
+    const local = database()
+    const remote = database()
+    await remote.bulkDocs([
+      { _id: 'project', type: 'project', name: 'Beta', serverDb: 'project_p1' },
+      { _id: 'key:abc', type: 'key' },
+      { _id: 'schema:2', type: 'schema', version: 2 },
+      device('device:one'),
+    ])
+
+    const result = await pullOnce(local as never, remote, { filter: followedByKeptCopy })
+
+    expect(result.pulled).toBe(2)
+    expect(result.failed).toBe(0)
+    const ids = (await local.allDocs()).rows.map((row) => row.id)
+    expect(ids).toEqual(['device:one', 'schema:2'])
+  })
+
+  it('lets a device’s deletion through', async () => {
+    const local = database()
+    const remote = database()
+    const { rev } = await remote.put(device('device:one'))
+    await pullOnce(local as never, remote, { filter: followedByKeptCopy })
+    await remote.remove('device:one', rev)
+
+    const result = await pullOnce(local as never, remote, { filter: followedByKeptCopy })
+
+    expect(result.pulled).toBe(1)
+    expect(await has(local, 'device:one')()).toBe(false)
+  })
+
+  it('writes nothing to the source', async () => {
+    const local = database()
+    const remote = database()
+    await remote.put(device('device:one'))
+    const before = (await remote.info()).update_seq
+
+    await pullOnce(local as never, remote, { filter: followedByKeptCopy })
+    await pullOnce(local as never, remote, { filter: followedByKeptCopy })
+
+    expect((await remote.info()).update_seq).toBe(before)
+  })
+
+  it('reports what could not be written', async () => {
+    const local = {
+      replicate: {
+        from: () => ({
+          on: (event: string, handler: (info: unknown) => void) => {
+            if (event === 'complete')
+              queueMicrotask(() => handler({ docs_written: 1, doc_write_failures: 2 }))
+          },
+          cancel: () => {},
+        }),
+      },
+    }
+
+    expect(await pullOnce(local as never, {})).toEqual({ pulled: 1, failed: 2, docIds: [] })
   })
 })

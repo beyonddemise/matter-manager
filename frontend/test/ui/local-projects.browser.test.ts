@@ -1,5 +1,6 @@
 import PouchDB from 'pouchdb-browser'
 import { afterEach, describe, expect, it } from 'vitest'
+import { projectRepositories } from '../../src/data/index.js'
 import { encodeBase64 } from '../../src/domain/crypto/base64.js'
 import { decryptField, deriveKid, encryptField } from '../../src/domain/crypto/envelope.js'
 import {
@@ -8,8 +9,9 @@ import {
   projectKeyRange,
 } from '../../src/domain/documents/keys.js'
 import { PROJECT_DOCUMENT_ID } from '../../src/domain/documents/project.js'
+import { followedByKeptCopy } from '../../src/ui/composition.js'
 import { ensureDeviceKey } from '../../src/ui/db/device-key.js'
-import { createProjectKeys, unlockProject } from '../../src/ui/db/keyring.js'
+import { createProjectKeys, fieldCipher, unlockProject } from '../../src/ui/db/keyring.js'
 import {
   localDatabase,
   localProfileCache,
@@ -26,14 +28,18 @@ import {
   destroyLocalProject,
   detachServerCopy,
   indexServerProject,
+  type KeptCopyPull,
   localProjectDefaults,
+  pullKeptChanges,
   renameLocalProject,
   resolveAccount,
   setLocalClient,
+  unlinkKeptCopy,
 } from '../../src/ui/local-projects.js'
 import type { Profile } from '../../src/ui/profile.js'
 import { projectActionRunning } from '../../src/ui/project-busy.js'
 import { ProjectCreationError } from '../../src/ui/projects.js'
+import { pullOnce } from '../../src/ui/sync/replication.js'
 import { pouchRefreshTokenStore } from '../../src/ui/tokens.js'
 
 /** Whether a database holds any document, opened fresh so no memoised handle can answer. */
@@ -1027,5 +1033,153 @@ describe('signing out with indexed local projects', () => {
     await removeLocalDatabases()
 
     expect(await documentCount(dbName)).toBe(0)
+  })
+})
+
+describe('a kept copy follows its server project (#429)', () => {
+  const NOW = () => '2026-12-18T10:00:00.000Z'
+  const SERVER = 'kept-test-server'
+  const remark = (id: string, text: string) => ({
+    id,
+    text,
+    authorSub: 'someone',
+    authorName: 'Someone',
+    createdAt: '2026-12-01T00:00:00.000Z',
+  })
+
+  afterEach(async () => {
+    await new PouchDB(SERVER).destroy().catch(() => undefined)
+  })
+
+  /**
+   * A replica holding this device's own wrap, and a stand-in for its server project holding
+   * everything the replica does: as a download leaves the two.
+   */
+  async function keyedReplica() {
+    await indexServerProject({ projectId: 'p1', dbName: 'project_p1', name: 'Beta', role: 'owner' })
+    const source = rawDatabase('project_p1')
+    await source.put({ _id: PROJECT_DOCUMENT_ID, type: 'project', name: 'Beta' })
+    const keyState = {
+      kind: 'unlocked',
+      cipher: fieldCipher(await createProjectKeys(source, null)),
+    } as const
+    await projectRepositories(source, NOW, keyState).devices.save(device('device:one'))
+    const server = new PouchDB(SERVER)
+    await source.replicate.to(server)
+    return { server, keyState }
+  }
+
+  /** The pull the application makes, from the stand-in rather than over HTTP. */
+  const pullFrom =
+    (server: PouchDB.Database): KeptCopyPull =>
+    (into) =>
+      pullOnce(into as never, server, { filter: followedByKeptCopy })
+
+  async function keptCopy() {
+    const replica = await keyedReplica()
+    const entry = await detachServerCopy('project_p1', localProjectDefaults, {}, { follow: true })
+    if (entry === undefined) throw new Error('the detach yielded, with no other tab around')
+    return { ...replica, entry }
+  }
+
+  it('links the copy when the replica held a wrap of its own', async () => {
+    const { entry } = await keptCopy()
+
+    expect(entry.keptFrom).toEqual({ projectId: 'p1', dbName: 'project_p1' })
+    expect(await localProfileCache().readLocalProjects()).toEqual([entry])
+  })
+
+  it('does not link a keyless replica, whose copy gets a DEK the server never had', async () => {
+    await indexServerProject({ projectId: 'p1', dbName: 'project_p1', name: 'Beta', role: 'owner' })
+    await rawDatabase('project_p1').put(device('device:one'))
+
+    const entry = await detachServerCopy('project_p1', localProjectDefaults, {}, { follow: true })
+
+    expect(entry).toBeDefined()
+    expect(entry).not.toHaveProperty('keptFrom')
+  })
+
+  it('does not link an orphan, which is detached without following', async () => {
+    await keyedReplica()
+
+    const entry = await detachServerCopy('project_p1')
+
+    expect(entry).toBeDefined()
+    expect(entry).not.toHaveProperty('keptFrom')
+  })
+
+  it('brings in a member’s encrypted edit, which decrypts in the copy', async () => {
+    const { server, keyState, entry } = await keptCopy()
+    const member = projectRepositories(server, NOW, keyState).devices
+    const seen = await member.get('device:one')
+    if (seen === undefined) throw new Error('the server has no device')
+    await member.save({ ...seen, remarks: [remark('r1', 'Moved to the hall')] })
+
+    const outcome = await pullKeptChanges(entry.dbName, pullFrom(server))
+
+    expect(outcome).toEqual({ pulled: 1, failed: 0 })
+    const raw = (await rawDatabase(entry.dbName).get('device:one')) as { manualCode?: string }
+    expect(raw.manualCode).toMatch(/^enc:v1:/)
+    const copy = projectRepositories(rawDatabase(entry.dbName), NOW, keyState).devices
+    expect(await copy.get('device:one')).toMatchObject({
+      manualCode: '34970112332',
+      remarks: [{ id: 'r1', text: 'Moved to the hall' }],
+    })
+  })
+
+  it('keeps both sides’ remarks when the owner and a member edited at once', async () => {
+    const { server, keyState, entry } = await keptCopy()
+    const copyDatabase = rawDatabase(entry.dbName)
+    const owner = projectRepositories(copyDatabase, NOW, keyState).devices
+    const member = projectRepositories(server, NOW, keyState).devices
+    const mine = await owner.get('device:one')
+    const theirs = await member.get('device:one')
+    if (mine === undefined || theirs === undefined) throw new Error('a side has no device')
+    await owner.save({ ...mine, remarks: [remark('mine', 'Owner’s note')] })
+    await member.save({ ...theirs, remarks: [remark('theirs', 'Member’s note')] })
+
+    await pullKeptChanges(entry.dbName, pullFrom(server))
+
+    // Merged and written back: no losing branch is left for a later read to find.
+    const raw = await copyDatabase.get('device:one', { conflicts: true })
+    expect(raw._conflicts ?? []).toEqual([])
+    const merged = await owner.get('device:one')
+    expect(merged?.remarks.map((each) => each.id).sort()).toEqual(['mine', 'theirs'])
+  })
+
+  it('writes nothing on a second pull with nothing new', async () => {
+    const { server, entry } = await keptCopy()
+    await pullKeptChanges(entry.dbName, pullFrom(server))
+
+    expect(await pullKeptChanges(entry.dbName, pullFrom(server))).toEqual({ pulled: 0, failed: 0 })
+  })
+
+  it('tries nothing, and creates no database, once the copy has been deleted', async () => {
+    const { server, entry } = await keptCopy()
+    // Whether IndexedDB holds the copy's store, under whatever prefix this file's isolation adds.
+    const onDisk = async () =>
+      (await indexedDB.databases()).some((database) => database.name?.endsWith(entry.dbName))
+    expect(await onDisk()).toBe(true)
+    await destroyLocalProject(entry.dbName)
+    let asked = false
+
+    const outcome = await pullKeptChanges(entry.dbName, (into, name) => {
+      asked = true
+      return pullFrom(server)(into, name)
+    })
+
+    expect(outcome).toBeUndefined()
+    expect(asked).toBe(false)
+    expect(await onDisk()).toBe(false)
+  })
+
+  it('unlinks, leaving an ordinary local project', async () => {
+    const { server, entry } = await keptCopy()
+
+    await unlinkKeptCopy(entry.dbName)
+
+    const { keptFrom: _gone, ...rest } = entry
+    expect(await localProfileCache().readLocalProjects()).toEqual([rest])
+    expect(await pullKeptChanges(entry.dbName, pullFrom(server))).toBeUndefined()
   })
 })

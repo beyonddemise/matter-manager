@@ -2332,3 +2332,53 @@ describe('handing a project over (#399)', () => {
     )
   })
 })
+
+describe('a kept copy that still follows its server project (#429)', () => {
+  const AT = 1_793_016_000 // 2026-10-26, noon UTC
+  const kept = entry({
+    dbName: 'project_local_kept',
+    name: 'Kept',
+    keptFrom: { projectId: 'p1', dbName: 'project_p1' },
+  })
+  const line = (view: ProjectsView): string =>
+    text(find(view, '[data-row="project_local_kept"] [data-kept-follows]')).trim()
+
+  it('says on its row until when it picks up members’ changes', async () => {
+    const view = await page({
+      plan: 'home',
+      local: [kept],
+      server: [project()],
+      pendingChange: { plan: 'free', at: AT },
+    })
+
+    expect(line(view)).toBe(`Picks up members’ changes until ${shownDay(AT)}.`)
+  })
+
+  it('says until the server project turns read-only when no day is known', async () => {
+    const view = await page({ local: [kept], server: [project()] })
+
+    expect(line(view)).toBe('Picks up members’ changes until the server project becomes read-only.')
+  })
+
+  it('says nothing on a local project that follows nothing', async () => {
+    const view = await page({ local: [entry()] })
+
+    expect(view.querySelector('[data-kept-follows]')).toBeNull()
+  })
+
+  it('speaks German', async () => {
+    await activateLocale('de')
+    const dated = await page({
+      plan: 'home',
+      local: [kept],
+      server: [project()],
+      pendingChange: { plan: 'free', at: AT },
+    })
+    expect(line(dated)).toBe(`Übernimmt Änderungen der Mitglieder bis zum ${shownDay(AT, 'de')}.`)
+
+    const open = await page({ local: [kept], server: [project()] })
+    expect(line(open)).toBe(
+      'Übernimmt Änderungen der Mitglieder, bis das Projekt auf dem Server schreibgeschützt wird.',
+    )
+  })
+})

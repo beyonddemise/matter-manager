@@ -210,6 +210,9 @@ export interface CachedProject extends ServerProject {
  * The index exists because IndexedDB cannot be enumerated portably (`indexedDB.databases()` is
  * missing from Firefox before 126), so "which databases does this browser hold for me" has to be
  * written down. It names every local-only project and every downloaded copy of a server one.
+ *
+ * Stored and read back whole, unvalidated, so an optional field such as {@link keptFrom} survives
+ * every rewrite that spreads the stored entry (`updateLocalProject`, `setLocalClient`).
  */
 export interface LocalProjectEntry {
   /** The PouchDB name: `project_local_<uuid>`, `project_local`, or a server `project_<id>`. */
@@ -242,6 +245,18 @@ export interface LocalProjectEntry {
    * itself stays on the device (hiding is listing, removal is a sign-out's decision).
    */
   readonly account?: string
+  /**
+   * The server project a kept copy still picks members' changes up from (#429): set when a
+   * Free-bound owner keeps a still-writable server project on this device before the paid period
+   * ends, and removed once the server project turns read-only, is archived, or is no longer
+   * listed (`keptCopySteps` in `projects-model.ts`). Only ever on a local-only database.
+   *
+   * A field of its own rather than {@link projectId}: rows are matched to server projects by
+   * `projectId` and `dbName`, and a kept copy carrying the id would be read as that project's
+   * replica — counted, replicated and offered its actions. This link is read by nothing but the
+   * one-way pull (`pullKeptChanges` in `local-projects.ts`), which only reads from the server.
+   */
+  readonly keptFrom?: { readonly projectId: string; readonly dbName: string }
   /** When this device first knew of the project, ISO-8601. */
   readonly createdAt: string
 }

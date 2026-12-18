@@ -22,6 +22,8 @@
 
 import PouchDB from 'pouchdb-browser'
 import { isLocalOnlyDatabase, type LocalCache } from '../data/index.js'
+import { DOCUMENT_PREFIX } from '../domain/documents/ids.js'
+import { SCHEMA_MARKER_PREFIX } from '../domain/documents/schema.js'
 import { type AuthMethodsApi, authMethodsApi, probeAuthMethods } from './auth-methods.js'
 import { type BillingApi, billingApi } from './billing.js'
 import { answeringTestVendors, type CatalogApi, catalogApi } from './catalog.js'
@@ -59,7 +61,7 @@ import { type SignInMethodsApi, signInMethodsApi } from './sign-in-methods.js'
 import type { Probe } from './startup.js'
 import { type ManagerDependencies, type SyncManager, syncManager } from './sync/manager.js'
 import { type RemoteDatabase, remoteProject } from './sync/remote.js'
-import { pullOnce, type Syncable, type SyncState } from './sync/replication.js'
+import { pullOnce, type ReplicatedDoc, type Syncable, type SyncState } from './sync/replication.js'
 import {
   accessToken,
   forgetTokens,
@@ -344,6 +346,38 @@ function serverCopy(dbName: string): RemoteDatabase {
     origin: window.location.origin,
     token: accessToken,
     open: (url, options) => new PouchDB(url, { fetch: options.fetch }),
+  })
+}
+
+/** How long one kept copy's pull may take before it is given up, to be tried on the next list. */
+const KEPT_PULL_TIMEOUT_MS = 60_000
+
+/**
+ * Whether a server document belongs in a kept copy (#429): devices — their deletions included —
+ * and schema markers, so a newer client's documents still mark the copy read-only to this build
+ * (#373). Everything else stays out: the `project` document is the service's and would bring
+ * `serverDb` back into a database with no server side, and the `key:*` wraps are the copy's own,
+ * copied at the detach — a wrap minted on the server since then is for a device, not this copy.
+ */
+export function followedByKeptCopy(doc: ReplicatedDoc): boolean {
+  return doc._id.startsWith(DOCUMENT_PREFIX.device) || doc._id.startsWith(SCHEMA_MARKER_PREFIX)
+}
+
+/**
+ * Pulls members' changes from a server project into the copy its owner kept on this device
+ * (#429), as `pullKeptChanges` in `local-projects.ts` is handed it.
+ *
+ * Read-only towards the server: a one-shot `pullOnce` with no checkpoint, so nothing is written
+ * there, filtered by {@link followedByKeptCopy}, and bounded in time so a stalled request cannot
+ * hold the next list's pass back.
+ */
+export function pullServerChanges(
+  into: PouchDB.Database,
+  serverDbName: string,
+): Promise<{ pulled: number; failed: number; docIds: readonly string[] }> {
+  return pullOnce(into as unknown as Syncable, serverCopy(serverDbName), {
+    filter: followedByKeptCopy,
+    signal: AbortSignal.timeout(KEPT_PULL_TIMEOUT_MS),
   })
 }
 

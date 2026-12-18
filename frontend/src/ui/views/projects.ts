@@ -68,6 +68,7 @@ import {
   graceText,
   introText,
   keepWritableTagText,
+  keptFollowsText,
   keptLocalText,
   lifecycleTagText,
   lifecycleText,
@@ -1301,6 +1302,8 @@ export class ProjectsView extends LitElement {
   /**
    * The line under a row's name: for a project the grace archived with no copy here, the day the
    * server deletes it (#421), since downloading it before then is the last way to its codes.
+   * For a kept copy still following its server project (#429), until when it picks up members'
+   * changes — a local project that changes without its owner would otherwise be a surprise.
    * Otherwise why a row cannot be opened, when it cannot: the one refusal worth a sentence on the
    * row, because Open is missing and the reader would otherwise not know why. Other refusals are
    * said where they are met — on the disabled pen, beside a disabled menu item, or after an
@@ -1314,6 +1317,12 @@ export class ProjectsView extends LitElement {
       lifecycle.deleteAfter !== undefined
     ) {
       return html`<span class="app-empty" data-delete-after>${deletionText(lifecycle.deleteAfter)}</span>`
+    }
+    // A kept copy still following its server project (#429): the one thing worth saying about it.
+    if (row.follows) {
+      const change = this.input.pendingChange
+      const until = change !== undefined && !planSyncs(change.plan) ? change.at : undefined
+      return html`<span class="app-empty" data-kept-follows>${keptFollowsText(until)}</span>`
     }
     const { open } = row.actions
     if (open.reason === undefined) return nothing

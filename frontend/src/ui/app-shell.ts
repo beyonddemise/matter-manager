@@ -41,7 +41,11 @@ import type { EmailSignIn, StartOutcome, VerifyOutcome } from './email-signin.js
 import { negotiateLocale } from './i18n/locale.js'
 import { activateLocale, getLocale } from './i18n/localization.js'
 import { followedAddress, type LeaveGuard, leaveGuardIn, samePage } from './leave-guard.js'
-import { type LocalProjectDependencies, localProjectDefaults } from './local-projects.js'
+import {
+  type KeptCopyPull,
+  type LocalProjectDependencies,
+  localProjectDefaults,
+} from './local-projects.js'
 import { renderNewerSchemaNotice } from './newer-schema-notice.js'
 import type { PasskeySignIn, PasskeySignInOutcome } from './passkey-signin.js'
 import { type PlanMatrix, type PlansApi, resolvePlanMatrix } from './plans.js'
@@ -323,6 +327,7 @@ export class AppShell extends LitElement implements ViewHost {
     escrow: { attribute: false },
     sessionEndedNotice: { state: true },
     listProjects: { attribute: false },
+    pullKept: { attribute: false },
     makeSync: { attribute: false },
     followLocale: { attribute: false },
     signIn: { attribute: false },
@@ -473,6 +478,8 @@ export class AppShell extends LitElement implements ViewHost {
    */
   declare escrow?: (cache: ReturnType<LocalProjectDependencies['cache']>) => Promise<void>
   declare listProjects?: () => Promise<readonly Project[]>
+  /** A kept copy's read-only pull (#429); injected by tests, `pullServerChanges` otherwise. */
+  declare pullKept?: KeptCopyPull
   declare makeSync?: (
     onState: (id: string, state: SyncState) => void,
     onIncoming: (id: string) => void,

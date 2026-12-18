@@ -659,13 +659,21 @@ export function projectActions(deps: ProjectActionDependencies): ProjectActions 
         // the detach's `update_seq` check, and must not recreate it after the destroy.
         sync.suspend(projectId)
         try {
-          await detachServerCopy(row.dbName, local, {
-            // The open project moves onto the kept copy: same data, and editable now.
-            beforeDestroy: (newDbName) => {
-              if (deps.currentDatabase() !== row.dbName) return
-              deps.switchTo({ dbName: newDbName, id: newDbName, editable: true })
+          await detachServerCopy(
+            row.dbName,
+            local,
+            {
+              // The open project moves onto the kept copy: same data, and editable now.
+              beforeDestroy: (newDbName) => {
+                if (deps.currentDatabase() !== row.dbName) return
+                deps.switchTo({ dbName: newDbName, id: newDbName, editable: true })
+              },
             },
-          })
+            // Kept before the server project turns read-only (#429): members may still edit it,
+            // and their edits are pulled into the copy until it does. One already read-only or
+            // archived takes no more edits, so there is nothing to follow.
+            { follow: row.lifecycle === undefined && !row.archived },
+          )
           // Dropped before the hold is lifted, so lifting it does not start it again.
           sync.set(replicated(model, { drop: projectId }))
         } finally {

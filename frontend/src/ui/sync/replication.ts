@@ -107,6 +107,13 @@ export interface OneShotOptions {
   readonly live: false
   readonly retry: false
   readonly checkpoint: false
+  /**
+   * Which documents to take, judged by PouchDB in this browser: a function filter is applied to
+   * each change client-side even when the source is a remote CouchDB, whose changes feed is then
+   * read with `include_docs` (`pouchdb-browser` 9, `HttpPouch._changes` and the replicator's
+   * `filterChange`). Deletions pass through it too, as `{ _id, _rev, _deleted }`.
+   */
+  readonly filter?: (doc: ReplicatedDoc) => boolean
 }
 
 /** A one-shot replication in flight, narrowed to the events this module reads. */
@@ -319,14 +326,28 @@ export function pushOnce(
  *
  * Rejects when the server is unreachable or refuses the read; `retry: false` makes that an
  * error rather than a wait. The optional signal cancels it.
+ *
+ * Also how a kept copy picks up members' changes (#429), with `filter` narrowing what it takes.
+ * Reads only: no checkpoint at either end, so the server is never written to. The price is that
+ * every such pull walks the server's changes feed from the start; documents already here are
+ * found by `revs_diff` and not fetched or written again.
+ *
+ * @returns how many documents were written here, which ones, and how many could not be
+ *   (`failed`, PouchDB's `doc_write_failures`) — a caller that must know the copy is complete
+ *   asks for zero
  */
 export function pullOnce(
   local: Syncable,
   remote: unknown,
-  options: { signal?: AbortSignal } = {},
-): Promise<{ pulled: number; docIds: readonly string[] }> {
+  options: { signal?: AbortSignal; filter?: (doc: ReplicatedDoc) => boolean } = {},
+): Promise<{ pulled: number; failed: number; docIds: readonly string[] }> {
   return new Promise((resolve, reject) => {
-    const pull = local.replicate.from(remote, { live: false, retry: false, checkpoint: false })
+    const pull = local.replicate.from(remote, {
+      live: false,
+      retry: false,
+      checkpoint: false,
+      ...(options.filter === undefined ? {} : { filter: options.filter }),
+    })
     const onAbort = (): void => {
       pull.cancel()
       reject(new Error('The pull was cancelled'))
@@ -343,7 +364,7 @@ export function pullOnce(
     })
     pull.on('complete', (info) => {
       done()
-      resolve({ pulled: info.docs_written, docIds })
+      resolve({ pulled: info.docs_written, failed: info.doc_write_failures ?? 0, docIds })
     })
     pull.on('error', (error) => {
       done()
