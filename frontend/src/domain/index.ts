@@ -35,6 +35,7 @@ export {
   type FacetCount,
   type FacetCounts,
   facetCounts,
+  MAKER_LOOKUP_FAILED,
   MAKER_NOT_LISTED,
   MAKER_NOT_LOOKED_UP,
   MAKER_UNKNOWN,

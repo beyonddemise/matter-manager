@@ -54,6 +54,7 @@ const EXPECTED: ReadonlyArray<
   ['PAIRING_FACETS', 'object'],
   ['MAKER_NOT_LOOKED_UP', 'string'],
   ['MAKER_NOT_LISTED', 'string'],
+  ['MAKER_LOOKUP_FAILED', 'string'],
   ['MAKER_UNKNOWN', 'string'],
   ['PROJECT_DOCUMENT_ID', 'string'],
   ['isProjectDocument', 'function'],

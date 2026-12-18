@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   browseDevices,
   facetCounts,
+  MAKER_LOOKUP_FAILED,
   MAKER_NOT_LISTED,
   MAKER_NOT_LOOKED_UP,
   MAKER_UNKNOWN,
@@ -569,7 +570,10 @@ describe('facets (#394)', () => {
       expect(makerOf(unknown)).toBe(MAKER_UNKNOWN)
       expect(makerOf(pending)).toBe(MAKER_NOT_LOOKED_UP)
       expect(makerOf(unlisted)).toBe(MAKER_NOT_LISTED)
-      expect(makerOf(device('Odd', KITCHEN, { catalogSource: 'unusable' }))).toBe(MAKER_NOT_LISTED)
+      // A refused lookup says nothing about the ledger (#427): its own value.
+      expect(makerOf(device('Odd', KITCHEN, { catalogSource: 'unusable' }))).toBe(
+        MAKER_LOOKUP_FAILED,
+      )
       expect(makerOf(device('Proto', KITCHEN, { catalogSource: 'test-vendor' }))).toBe(
         'Test vendor',
       )
