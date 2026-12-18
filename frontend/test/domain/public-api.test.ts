@@ -141,6 +141,9 @@ const EXPECTED: ReadonlyArray<
   ['mergeLayoutHead', 'function'],
   // layouts (#143)
   ['readLayoutHead', 'function'],
+  ['layoutDevices', 'function'],
+  ['markerOffset', 'function'],
+  ['planNewLayout', 'function'],
   ['DRAWING_ID_PREFIX', 'string'],
   ['drawingIdOf', 'function'],
   ['PLAN_ATTACHMENT', 'string'],

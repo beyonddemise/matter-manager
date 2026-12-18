@@ -67,6 +67,9 @@ export const ROUTES: readonly Route[] = [
     label: () => msg('Rooms'),
     icon: 'tags',
   },
+  // One layout: a plan and the devices on it (#143). Reached from the Rooms page and from a
+  // device's page, so it has no label: a plan is a room's, not a section of its own.
+  { path: '/layouts/:id', view: 'layout', load: () => import('../views/layout.js') },
   // Listed only while signed in: the shell drops this entry from the navigation otherwise.
   {
     path: '/account',

@@ -127,6 +127,14 @@ export {
   readLayoutHead,
   type ViewBox,
 } from './layouts/head.js'
+export {
+  type LayoutDevices,
+  layoutDevices,
+  type MarkerOffset,
+  markerOffset,
+  type PlacedDevice,
+} from './layouts/markers.js'
+export { type NewLayout, type NewLayoutProblem, planNewLayout } from './layouts/new-layout.js'
 export { type WovenDevice, wovenDeviceOf } from './layouts/woven-device.js'
 export { BASE38_ALPHABET, Base38Error, decodeBase38, encodeBase38 } from './matter/base38.js'
 export { type DeviceCredential, readCredential } from './matter/credential.js'

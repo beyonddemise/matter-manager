@@ -62,7 +62,16 @@ if (!existsSync(join(dist, 'index.html'))) {
  * review): with it the entry is ~311 kB, still well under the 500 kB default this split
  * restored, and the page the product exists for renders with no await at all.
  */
-const VIEWS = ['projects', 'add-device', 'device', 'edit-device', 'rooms', 'account', 'settings']
+const VIEWS = [
+  'projects',
+  'add-device',
+  'device',
+  'edit-device',
+  'rooms',
+  'layout',
+  'account',
+  'settings',
+]
 
 const html = readFileSync(join(dist, 'index.html'), 'utf8')
 

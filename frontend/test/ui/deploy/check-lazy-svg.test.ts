@@ -110,6 +110,34 @@ describe('once the sanitiser is wired in', () => {
     expect(code).toBe(0)
   })
 
+  it('catches a sanitiser bundled into a lazy view chunk', () => {
+    // Out of the entry is not enough: main.ts warms every view chunk after first paint, so a
+    // view carrying DOMPurify would still hand it to every visitor (#143 PR 6).
+    const { code, output } = scan(
+      {
+        'index.html': INDEX,
+        'assets/index-aaa.js': 'const load=()=>import("./layout-ddd.js");export{load}',
+        'assets/layout-ddd.js': SANITISER,
+      },
+      WIRED,
+    )
+    expect(code).toBe(1)
+    expect(output).toContain('layout-ddd.js carries DOMPurify')
+  })
+
+  it('catches a lazy chunk importing the sanitiser statically', () => {
+    const { code, output } = scan(
+      {
+        ...LAZY,
+        'assets/index-aaa.js': 'const load=()=>import("./layout-ddd.js");export{load}',
+        'assets/layout-ddd.js': 'import"./sanitise-bbb.js";export{}',
+      },
+      WIRED,
+    )
+    expect(code).toBe(1)
+    expect(output).toContain('layout-ddd.js imports it statically')
+  })
+
   it('refuses a build with no sanitiser anywhere, rather than calling it lazy', () => {
     const { code, output } = scan({ 'index.html': INDEX, 'assets/index-aaa.js': 'export{}' }, WIRED)
     expect(code).toBe(1)

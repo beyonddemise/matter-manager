@@ -109,6 +109,7 @@ describe('the route registry', () => {
       'edit-device',
       'finish-device',
       'rooms',
+      'layout',
       'account',
       'settings',
     ])

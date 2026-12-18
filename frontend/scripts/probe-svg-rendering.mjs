@@ -5,8 +5,10 @@
  *
  * The control run is the point. The modes are protected by different things: `<img>` by a rule
  * the browser enforces whatever the policy says, inline SVG by the policy alone, inline SVG
- * after `sanitisePlan` by the sanitiser alone, and the plan holder (`PLAN_HOLDER_CSS`, which
- * PR 6's `<mm-plan-canvas>` uses) by containment alone. Running each with and without the
+ * after `sanitisePlan` by the sanitiser alone, and the plan holder (`<mm-plan-canvas>`, which
+ * adopts `PLAN_HOLDER_CSS`) by containment alone. The held modes render through that element
+ * itself, bundled from `src/ui/layouts/plan-canvas.ts`, so what is measured is the holder the
+ * application renders every plan in, not a copy of its stylesheet. Running each with and without the
  * policy, and with and without the holder, tells them apart.
  *
  * **Three proofs, each independent of the others** (spec 2026-11-24 "SVG layouts", *CSP and
@@ -50,7 +52,7 @@ import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, webkit } from 'playwright'
-import { buildSanitiserBundle } from './sanitiser-bundle.mjs'
+import { buildPlanCanvasBundle, buildSanitiserBundle } from './sanitiser-bundle.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const bypass = process.argv.includes('--bypass-sanitiser')
@@ -105,6 +107,7 @@ const policy = (() => {
 })()
 
 const sanitiserBundle = await buildSanitiserBundle()
+const canvasBundle = await buildPlanCanvasBundle()
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -342,14 +345,21 @@ const DEFUSED = { 'the nested marker bomb': markerBombSvg(3) }
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>svg probe</title>
 <style>
   body { margin: 0 }
-  #host, #shadow, #plan { position: absolute; left: 300px; top: 300px; width: 200px; height: 200px }
+  #host, #shadow, #plan, #held { position: absolute; left: 300px; top: 300px; width: 200px; height: 200px }
   .geometry { position: absolute; left: 700px; top: 300px; width: 200px; height: 200px }
 </style></head>
-<body><div id="host"></div><div id="shadow"></div><div id="plan"></div>
-<script src="/sanitiser.js"></script><script src="/probe.js"></script></body></html>`
+<body><div id="host"></div><div id="shadow"></div><div id="plan"></div><mm-plan-canvas id="held"></mm-plan-canvas>
+<script src="/sanitiser.js"></script><script src="/canvas.js"></script><script src="/probe.js"></script></body></html>`
 
 /** Paths the page's own origin is expected to serve. Anything else is a stray request. */
-const PAGE_PATHS = new Set(['/', '/probe.js', '/sanitiser.js', '/does-not-exist', '/favicon.ico'])
+const PAGE_PATHS = new Set([
+  '/',
+  '/probe.js',
+  '/sanitiser.js',
+  '/canvas.js',
+  '/does-not-exist',
+  '/favicon.ico',
+])
 
 const CONTROL = 'imported into shadow root, unsanitised'
 const HOLDER_ONLY = 'imported into the plan holder, unsanitised'
@@ -396,8 +406,23 @@ plainSheet.replaceSync(':host > svg { display: block; width: 100%; height: 100% 
 const holderSheet = new CSSStyleSheet()
 holderSheet.replaceSync(PlanSanitiser.PLAN_HOLDER_CSS)
 
+/** Whether a mode renders in the plan holder: \`<mm-plan-canvas>\` itself. */
+const isHeld = (mode) => mode === HOLDER_ONLY || mode === SANITISED_HELD
+
+/** A fresh holder for one fixture: the application's element for the held modes. */
+const newHolder = (mode) => document.createElement(isHeld(mode) ? 'mm-plan-canvas' : 'div')
+
 /** Puts one document into a holder the way the mode does, returning the root to inspect. */
 const insert = (mode, holder, text, notes) => {
+  if (isHeld(mode)) {
+    // Through the element's own insertion: it imports the tree into the shadow root that has
+    // adopted PLAN_HOLDER_CSS. The control hands it the raw parse, the sanitised mode the
+    // sanitiser's output (or, with --bypass-sanitiser, the raw parse again).
+    const plan = mode === HOLDER_ONLY ? { ok: true, svg: parsed(text) } : planFor(text)
+    if (plan.ok) holder.show(plan.svg, plan.viewBox ?? [0, 0, 1, 1])
+    else notes.push('a plan was refused: ' + plan.problem.kind)
+    return holder.shadowRoot
+  }
   if (mode === 'inline in document') {
     holder.innerHTML = text
     return holder
@@ -407,9 +432,8 @@ const insert = (mode, holder, text, notes) => {
     root.innerHTML = text
     return root
   }
-  const held = mode === HOLDER_ONLY || mode === SANITISED_HELD
-  root.adoptedStyleSheets = [held ? holderSheet : plainSheet]
-  if (mode === CONTROL || mode === HOLDER_ONLY) {
+  root.adoptedStyleSheets = [plainSheet]
+  if (mode === CONTROL) {
     // The sanitised modes' exact method without the sanitiser: parsed as XML, imported as nodes.
     root.append(document.importNode(parsed(text), true))
     return root
@@ -451,7 +475,7 @@ window.__run = async (mode) => {
     img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)))
     document.body.append(img)
   } else {
-    const holder = document.getElementById(mode === 'inline in document' ? 'host' : mode === 'inline in shadow root' ? 'shadow' : 'plan')
+    const holder = document.getElementById(mode === 'inline in document' ? 'host' : mode === 'inline in shadow root' ? 'shadow' : isHeld(mode) ? 'held' : 'plan')
     root = insert(mode, holder, svg, notes)
   }
   if (mode === SANITISED || mode === SANITISED_HELD) {
@@ -469,7 +493,7 @@ window.__run = async (mode) => {
   // Each layout escape on its own, in a holder of its own, beside the main plan.
   if (root) {
     for (const fixture of geometry) {
-      const holder = document.createElement('div')
+      const holder = newHolder(mode)
       holder.className = 'geometry'
       document.body.append(holder)
       const inside = insert(mode, holder, fixture.svg, notes)
@@ -530,9 +554,9 @@ window.__defused = async () => {
 /** Renders one paint fixture alone on the page, so a screenshot shows only what it paints. */
 window.__paint = (mode, index) => {
   // Removed, not hidden: a plan's own styles could make its content visible again.
-  for (const id of ['host', 'shadow', 'plan']) document.getElementById(id)?.remove()
+  for (const id of ['host', 'shadow', 'plan', 'held']) document.getElementById(id)?.remove()
   for (const img of document.querySelectorAll('body > img')) img.remove()
-  const holder = document.createElement('div')
+  const holder = newHolder(mode)
   holder.className = 'geometry'
   holder.id = 'painting'
   document.body.append(holder)
@@ -611,6 +635,7 @@ async function measure(withPolicy) {
     }
     if (url === '/probe.js') return send(script, 'text/javascript')
     if (url === '/sanitiser.js') return send(sanitiserBundle, 'text/javascript')
+    if (url === '/canvas.js') return send(canvasBundle, 'text/javascript')
     if (url !== '/') return res.writeHead(404).end()
     return send(PAGE, 'text/html')
   })

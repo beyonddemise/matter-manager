@@ -183,4 +183,21 @@ if (carrying.length === 0) {
   process.exit(1)
 }
 
-console.log(`lazy sanitiser: ok (in ${carrying.join(', ')}, reached only by dynamic import)`)
+// Not in the entry is not enough: `main.ts` warms every view chunk right after first paint, so a
+// view that imported the sanitiser statically would still hand DOMPurify to every visitor. The
+// sanitiser must be a chunk of its own, and no chunk at all may import it statically.
+const stray = carrying.filter((name) => !/^assets\/sanitise-[\w-]+\.js$/.test(name))
+const importers = [...chunks]
+  .filter(([name, code]) => staticImports(code, name).some((target) => carrying.includes(target)))
+  .map(([name]) => name)
+if (stray.length > 0 || importers.length > 0) {
+  console.error('The plan sanitiser is not in a lazy chunk of its own:\n')
+  for (const name of stray) console.error(`  ${name} carries DOMPurify`)
+  for (const name of importers) console.error(`  ${name} imports it statically`)
+  console.error('\nReach src/ui/layouts/sanitise.ts only with import(), from every module.')
+  process.exit(1)
+}
+
+console.log(
+  `lazy sanitiser: ok (in ${carrying.join(', ')}, its own chunk, reached only by dynamic import)`,
+)
