@@ -637,15 +637,21 @@ export class ProjectsView extends LitElement {
       <project-offers
         .deps=${{ api: this.api ?? projects(), online: () => this.input.online }}
         ?active=${this.input.session === 'signed-in' && this.input.online}
+        .heard=${
+          // The list just fetched keeps its identity until the next fetch; a stale one is
+          // rebuilt on every read of the facts, so it would re-read the offers each time.
+          this.input.serverStale === true ? undefined : this.input.server
+        }
         @offer-accepted=${(event: CustomEvent<string>) => {
           this.accepted = event.detail
-          void this.refresh?.()
+          void this.refresh?.().catch(() => undefined)
         }}
       ></project-offers>
       ${
         this.accepted === undefined
           ? nothing
-          : html`<wa-callout variant="success" data-offer-accepted role="status">
+          : // Announced by the offers' own live region; this is the lasting, visible note.
+            html`<wa-callout variant="success" data-offer-accepted>
               <wa-icon slot="icon" name="circle-check"></wa-icon>
               ${msg(str`“${this.accepted}” is now yours.`)}
             </wa-callout>`

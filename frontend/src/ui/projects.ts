@@ -210,6 +210,11 @@ export type CreateFailure =
   | 'not-a-manager'
   /** The server would not accept the request — a name too long, say. */
   | 'refused'
+  /**
+   * Somebody else changed the same thing at the same time, and the server gave up after its own
+   * retries (`409`): nothing was written, and trying again is right.
+   */
+  | 'conflict'
   /** Something went wrong at the other end. */
   | 'failed'
   /**
@@ -393,6 +398,7 @@ async function reasonFor(response: Response): Promise<UpdateFailure> {
     return FORBIDDEN_REASONS.find((known) => known === body?.reason) ?? 'not-entitled'
   }
   if (status === 404) return 'not-found'
+  if (status === 409) return 'conflict'
   if (status >= 400 && status < 500) return 'refused'
   return 'failed'
 }
@@ -406,7 +412,7 @@ async function creationReasonFor(response: Response): Promise<CreateFailure> {
   // `not-the-owner` answers only a patch's `readOnly`, `plan-no-transfer` only a transfer
   // offer, `member-limit-reached` only an invitation; on a create each is a reason this client
   // does not know there, read as the status.
-  return reason === 'not-found'
+  return reason === 'not-found' || reason === 'conflict'
     ? 'refused'
     : reason === 'not-the-owner' ||
         reason === 'plan-no-transfer' ||

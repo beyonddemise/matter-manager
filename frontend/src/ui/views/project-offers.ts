@@ -16,9 +16,15 @@ import { dateText, reasonText } from './projects-text.js'
  * declined.
  *
  * It reads the offers itself whenever it becomes {@link ProjectOffers.active} (signed in and
- * online), and renders nothing while there are none, which is nearly always. A list that cannot
- * be read is not reported: an offer also waits on the server, and the next visit shows it, so
- * a warning about something the reader did not ask for would only alarm them.
+ * online) and whenever the page has read its project list again ({@link ProjectOffers.heard}),
+ * and renders nothing while there are none, which is nearly always. Going inactive forgets
+ * them, so a sign-out never leaves one account's offers for the next to answer. A list that
+ * cannot be read is not reported: an offer also waits on the server, and the next read shows
+ * it, so a warning about something the reader did not ask for would only alarm them.
+ *
+ * Each answer is said in a live region that is always there (one added with its text is missed
+ * by many screen readers), and focus moves to the next offer, or to the page's heading when
+ * none is left, rather than falling to the body with the button that held it.
  *
  * Accepting ends with an `offer-accepted` event carrying the project's name, for the page to
  * read its project list again (the project is now on it, as the reader's).
@@ -34,7 +40,9 @@ export class ProjectOffers extends LitElement {
   static override properties = {
     deps: { attribute: false },
     active: { type: Boolean },
+    heard: { attribute: false },
     offers: { state: true },
+    said: { state: true },
     answering: { state: true },
     problem: { state: true },
   }
@@ -43,6 +51,13 @@ export class ProjectOffers extends LitElement {
   declare deps: CreateDependencies | undefined
   /** Signed in and online: only then are the offers read. */
   declare active: boolean
+  /**
+   * The page's project list as last heard. Any value will do: a new one means the page has read
+   * the list again, and the offers are read again with it.
+   */
+  declare heard: unknown
+  /** The last answer, in words, for the live region. */
+  declare said: string
   /** The offers awaiting an answer; empty until read. */
   declare offers: readonly TransferOffer[]
   /** The project whose offer is being answered; every answer button waits for it. */
@@ -55,20 +70,36 @@ export class ProjectOffers extends LitElement {
     updateWhenLocaleChanges(this)
     this.deps = undefined
     this.active = false
+    this.heard = undefined
     this.offers = []
+    this.said = ''
     this.answering = undefined
     this.problem = undefined
   }
 
+  /** Counts reads and deactivations, so a read answered after either is dropped. */
+  private reads = 0
+
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has('active') && this.active) void this.load()
+    if (changed.has('active') && !this.active) {
+      this.reads += 1
+      this.offers = []
+      this.problem = undefined
+      this.answering = undefined
+      this.said = ''
+    } else if ((changed.has('active') || changed.has('heard')) && this.active) {
+      void this.load()
+    }
   }
 
   /** Reads the offers. A failure leaves the list as it was: see the module comment. */
   private async load(): Promise<void> {
     if (this.deps === undefined) return
+    this.reads += 1
+    const read = this.reads
     try {
-      this.offers = await listTransfers(this.deps)
+      const offers = await listTransfers(this.deps)
+      if (read === this.reads && this.active) this.offers = offers
     } catch {
       // Deliberately quiet: see the module comment.
     }
@@ -86,7 +117,11 @@ export class ProjectOffers extends LitElement {
     this.problem = undefined
     try {
       await (accept ? acceptTransfer : declineTransfer)(deps, offer.projectId)
-      this.drop(offer)
+      if (!this.active) return
+      this.said = accept
+        ? msg(str`“${offer.projectName}” is now yours.`)
+        : msg(str`You declined “${offer.projectName}”.`)
+      await this.drop(offer)
       if (accept) {
         this.dispatchEvent(
           new CustomEvent('offer-accepted', {
@@ -97,8 +132,9 @@ export class ProjectOffers extends LitElement {
         )
       }
     } catch (error) {
+      if (!this.active) return
       if (!accept && error instanceof ProjectUpdateError && error.reason === 'not-found') {
-        this.drop(offer)
+        await this.drop(offer)
       } else {
         this.problem = { projectId: offer.projectId, text: answerFailureText(error, accept) }
       }
@@ -107,17 +143,35 @@ export class ProjectOffers extends LitElement {
     }
   }
 
-  private drop(offer: TransferOffer): void {
+  /**
+   * Takes an answered offer off the list and moves focus on: to the next offer's Accept, or to
+   * the page's heading when none is left (made focusable for it, not tabbable).
+   */
+  private async drop(offer: TransferOffer): Promise<void> {
+    // Answered: the other offers' buttons take focus again, which a disabled button cannot.
+    this.answering = undefined
     this.offers = this.offers.filter((each) => each.projectId !== offer.projectId)
+    await this.updateComplete
+    const next = this.querySelector<HTMLElement>('[data-accept-offer]')
+    const heading = this.parentElement?.querySelector<HTMLElement>('h1')
+    if (next !== null) next.focus()
+    else if (heading) {
+      heading.tabIndex = -1
+      heading.focus()
+    }
   }
 
-  override render(): TemplateResult | typeof nothing {
-    if (this.offers.length === 0) return nothing
+  override render(): TemplateResult {
     return html`
-      <section class="wa-stack wa-gap-s" data-offers aria-labelledby="offers-heading">
-        <h2 id="offers-heading" class="wa-heading-m">${msg('Offered to you')}</h2>
-        ${this.offers.map((offer) => this.renderOffer(offer))}
-      </section>
+      <div class="wa-visually-hidden" role="status" data-offers-said>${this.said}</div>
+      ${
+        this.offers.length === 0
+          ? nothing
+          : html`<section class="wa-stack wa-gap-s" data-offers aria-labelledby="offers-heading">
+              <h2 id="offers-heading" class="wa-heading-m">${msg('Offered to you')}</h2>
+              ${this.offers.map((offer) => this.renderOffer(offer))}
+            </section>`
+      }
     `
   }
 

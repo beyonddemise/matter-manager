@@ -658,6 +658,12 @@ describe('answering an offer of a project (#419)', () => {
     }
   })
 
+  it('tells a conflict the server gave up on apart (409)', async () => {
+    const { api } = answering(409, { status: 409 })
+    const error = await acceptTransfer({ api, online: () => true }, 'p1').catch((e: unknown) => e)
+    expect((error as ProjectUpdateError).reason).toBe('conflict')
+  })
+
   it('reads a body that is not a list as a failure', async () => {
     const { api } = answering(200, {})
     const error = await listTransfers({ api, online: () => true }).catch((e: unknown) => e)

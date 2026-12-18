@@ -2158,8 +2158,16 @@
   <target><x id="0" equiv-text="${reasonText(error.reason)}"/>. Das Angebot bleibt bestehen: Wechseln Sie den Tarif oder archivieren Sie ein Projekt, und nehmen Sie es dann an.</target>
 </trans-unit>
 <trans-unit id="s6b778d1a688396f8">
-  <source>“<x id="0" equiv-text="${this.accepted}"/>” is now yours.</source>
-  <target>„<x id="0" equiv-text="${this.accepted}"/>“ gehört jetzt Ihnen.</target>
+  <source>“<x id="0" equiv-text="${offer.projectName}"/>” is now yours.</source>
+  <target>„<x id="0" equiv-text="${offer.projectName}"/>“ gehört jetzt Ihnen.</target>
+</trans-unit>
+<trans-unit id="sc8ae2936a599c737">
+  <source>You declined “<x id="0" equiv-text="${offer.projectName}"/>”.</source>
+  <target>Sie haben „<x id="0" equiv-text="${offer.projectName}"/>“ abgelehnt.</target>
+</trans-unit>
+<trans-unit id="s74d3ba0804e1c750">
+  <source>Somebody else changed this at the same time. Please try again in a moment.</source>
+  <target>Jemand anderes hat dies gleichzeitig geändert. Bitte versuchen Sie es gleich noch einmal.</target>
 </trans-unit>
 </body>
 </file>
