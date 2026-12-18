@@ -4,6 +4,7 @@ import { followedByKeptCopy } from '../../../src/ui/composition.js'
 import {
   pullOnce,
   pushOnce,
+  ROUTINE_PULL_SELECTOR,
   replicateProject,
   type SyncHandle,
   type SyncState,
@@ -249,10 +250,10 @@ describe('what it asks PouchDB for', () => {
   // proving it needs a server that fails and then works, which a browser test has no way to
   // arrange. Asserting the request is worth more than leaving the requirement unstated — and
   // this is the only place in these tests that looks at a call rather than at an outcome.
-  it('asks for a live, retrying sync', () => {
-    let asked: { live: boolean; retry: boolean } | undefined
+  it('asks for a live, retrying sync whose pull leaves drawings out', () => {
+    let asked: unknown
     const stub = {
-      sync: (_remote: unknown, options: { live: boolean; retry: boolean }) => {
+      sync: (_remote: unknown, options: unknown) => {
         asked = options
         return { on: () => undefined, cancel: () => undefined }
       },
@@ -260,7 +261,8 @@ describe('what it asks PouchDB for', () => {
 
     replicateProject(stub as never, { info: async () => ({}) })
 
-    expect(asked).toEqual({ live: true, retry: true })
+    // The selector on the pull only: a drawing written here must still reach the server.
+    expect(asked).toEqual({ live: true, retry: true, pull: { selector: ROUTINE_PULL_SELECTOR } })
   })
 })
 
@@ -486,7 +488,7 @@ describe('pulling once', () => {
     expect((await pullOnce(local as never, remote)).pulled).toBe(0)
   })
 
-  it('asks PouchDB for a one-shot pull that writes no checkpoint', async () => {
+  it('asks PouchDB for a one-shot pull that writes no checkpoint and leaves drawings out', async () => {
     // The live sync of the same pair owns the checkpoint; a pull writing it too would let one
     // of them skip documents the other had not seen.
     let asked: unknown
@@ -506,7 +508,12 @@ describe('pulling once', () => {
 
     await pullOnce(local as never, {})
 
-    expect(asked).toEqual({ live: false, retry: false, checkpoint: false })
+    expect(asked).toEqual({
+      live: false,
+      retry: false,
+      checkpoint: false,
+      selector: ROUTINE_PULL_SELECTOR,
+    })
   })
 
   it('rejects against a server that cannot be reached', async () => {
