@@ -70,6 +70,8 @@ export function reasonText(reason: Reason): string {
       return msg('The server could not be reached')
     case 'refused':
       return msg('The server did not accept this')
+    case 'conflict':
+      return msg('Somebody else changed this at the same time. Please try again in a moment.')
     case 'failed':
       return msg('Something went wrong on the server')
     case 'not-found':

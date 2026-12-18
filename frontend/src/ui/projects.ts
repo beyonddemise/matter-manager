@@ -210,6 +210,11 @@ export type CreateFailure =
   | 'not-a-manager'
   /** The server would not accept the request — a name too long, say. */
   | 'refused'
+  /**
+   * Somebody else changed the same thing at the same time, and the server gave up after its own
+   * retries (`409`): nothing was written, and trying again is right.
+   */
+  | 'conflict'
   /** Something went wrong at the other end. */
   | 'failed'
   /**
@@ -286,6 +291,31 @@ function isMember(value: unknown): value is Member {
   )
 }
 
+/**
+ * A project somebody offers the signed-in user (#419, `GET /transfers`). It waits for an answer:
+ * accepting makes them its owner, declining drops it.
+ */
+export interface TransferOffer {
+  readonly projectId: string
+  readonly projectName: string
+  /** What the current owner keeps once it is accepted: read access, or nothing. */
+  readonly retainAccess: 'read' | 'none'
+  /** When the offer lapses, ISO-8601. */
+  readonly expiresAt: string
+}
+
+/** Whether one entry of the offers list has the shape the page reads; others are dropped. */
+function isTransferOffer(value: unknown): value is TransferOffer {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as Record<string, unknown>
+  return (
+    typeof entry.projectId === 'string' &&
+    typeof entry.projectName === 'string' &&
+    (entry.retainAccess === 'read' || entry.retainAccess === 'none') &&
+    typeof entry.expiresAt === 'string'
+  )
+}
+
 /** What offering a project to a new owner sends (`POST /projects/{projectId}/transfer`). */
 export interface OfferTransferRequest {
   /** Whom it is offered to: they accept by signing in with this address. */
@@ -320,6 +350,12 @@ export interface ProjectsApi {
   listMembers?(projectId: string): Promise<readonly Member[]>
   /** Adds somebody to the project, or changes their role (#415). Optional, like `offerTransfer`. */
   setMember?(projectId: string, change: MemberChange): Promise<void>
+  /** Lists the projects offered to the signed-in user (#419). Optional, like `offerTransfer`. */
+  listTransfers?(): Promise<readonly TransferOffer[]>
+  /** Accepts an offer: the project becomes the caller's (#419). Optional, like `offerTransfer`. */
+  acceptTransfer?(projectId: string): Promise<void>
+  /** Declines an offer (#419). Optional, like `offerTransfer`. */
+  declineTransfer?(projectId: string): Promise<void>
 }
 
 /** What `createProject` needs besides the API. */
@@ -362,6 +398,7 @@ async function reasonFor(response: Response): Promise<UpdateFailure> {
     return FORBIDDEN_REASONS.find((known) => known === body?.reason) ?? 'not-entitled'
   }
   if (status === 404) return 'not-found'
+  if (status === 409) return 'conflict'
   if (status >= 400 && status < 500) return 'refused'
   return 'failed'
 }
@@ -375,7 +412,7 @@ async function creationReasonFor(response: Response): Promise<CreateFailure> {
   // `not-the-owner` answers only a patch's `readOnly`, `plan-no-transfer` only a transfer
   // offer, `member-limit-reached` only an invitation; on a create each is a reason this client
   // does not know there, read as the status.
-  return reason === 'not-found'
+  return reason === 'not-found' || reason === 'conflict'
     ? 'refused'
     : reason === 'not-the-owner' ||
         reason === 'plan-no-transfer' ||
@@ -469,6 +506,27 @@ export function projectsApi(
       )
       if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
     },
+    async listTransfers(): Promise<readonly TransferOffer[]> {
+      const response = await fetchImpl(`${base}/transfers`, { headers: headers() })
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+      const body: unknown = await response.json().catch(() => undefined)
+      if (!Array.isArray(body)) throw new ProjectUpdateError('failed')
+      return body.filter(isTransferOffer)
+    },
+    async acceptTransfer(projectId: string): Promise<void> {
+      const response = await fetchImpl(`${base}/transfers/${encodeURIComponent(projectId)}`, {
+        method: 'POST',
+        headers: headers(),
+      })
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+    },
+    async declineTransfer(projectId: string): Promise<void> {
+      const response = await fetchImpl(`${base}/transfers/${encodeURIComponent(projectId)}`, {
+        method: 'DELETE',
+        headers: headers(),
+      })
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+    },
   }
 }
 
@@ -538,6 +596,38 @@ export function setMember(
 ): Promise<void> {
   const set = deps.api.setMember
   return attempt(deps, set && ((api) => set.call(api, projectId, change)))
+}
+
+/**
+ * Lists the projects offered to the signed-in user (#419), in one attempt like
+ * {@link offerTransfer}.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export function listTransfers(deps: CreateDependencies): Promise<readonly TransferOffer[]> {
+  const list = deps.api.listTransfers
+  return attempt(deps, list && ((api) => list.call(api)))
+}
+
+/**
+ * Accepts an offer (#419): the project becomes the caller's. Refused by the caller's own plan
+ * with `plan-no-sync` or `project-limit-reached`, and the offer then stays open to accept later.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export function acceptTransfer(deps: CreateDependencies, projectId: string): Promise<void> {
+  const accept = deps.api.acceptTransfer
+  return attempt(deps, accept && ((api) => accept.call(api, projectId)))
+}
+
+/**
+ * Declines an offer (#419). `not-found` when it was already answered, withdrawn or lapsed.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export function declineTransfer(deps: CreateDependencies, projectId: string): Promise<void> {
+  const decline = deps.api.declineTransfer
+  return attempt(deps, decline && ((api) => decline.call(api, projectId)))
 }
 
 /**
