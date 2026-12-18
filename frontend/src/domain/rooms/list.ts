@@ -17,7 +17,13 @@
 
 import type { StoredDevice, Unsaved } from '../documents/types.js'
 import type { LayoutHead } from '../layouts/head.js'
-import { compareRoomPaths, renameRoomPath, roomPathKey } from './path.js'
+import {
+  compareRoomPaths,
+  isWithinRoom,
+  renameRoomPath,
+  roomPathKey,
+  splitRoomPath,
+} from './path.js'
 
 /** One room, as the Rooms page lists it. */
 export interface Room {
@@ -115,6 +121,23 @@ export function roomsOf(
 }
 
 /**
+ * Where a rename files `path`: {@link renameRoomPath}, except that a rename into the room's own
+ * subtree (`Floor` to `Floor/New`) leaves what is already under the target where it is.
+ *
+ * Why: such a target is itself inside `from`, so a document already moved there, by the first
+ * attempt of a rename that failed part-way, would be matched again and nested once more
+ * (`Floor/New/New`). Leaving it makes the retry safe, and reads as the reader meant it: move
+ * `Floor`'s contents under `Floor/New`. Only a strictly deeper target counts, so renaming onto
+ * another spelling of the same room (a merge) still rewrites every spelling.
+ */
+function renamedPath(path: string, from: string, to: string): string {
+  const intoOwnSubtree =
+    isWithinRoom(to, from) && splitRoomPath(to).length > splitRoomPath(from).length
+  if (intoOwnSubtree && isWithinRoom(path, to)) return path
+  return renameRoomPath(path, from, to)
+}
+
+/**
  * Renames a room and everything inside it, returning only the devices that change.
  *
  * Every spelling of `from`, and of every room inside it, is rewritten (see `renameRoomPath`), so
@@ -123,9 +146,9 @@ export function roomsOf(
  * because a room is nothing but the devices in it.
  *
  * Safe to repeat after a partial failure: a device already renamed is no longer inside `from`,
- * so it is not matched a second time. The exception is a rename into the room's own subtree
- * (`Kitchen` to `Kitchen/Old`), where a repeat nests once more; the caller re-reads the devices
- * before retrying, which is what makes that case safe too.
+ * so it is not matched a second time. A rename into the room's own subtree (`Kitchen` to
+ * `Kitchen/Old`) is safe too, because what is already under the target stays (see
+ * {@link renamedPath}).
  *
  * @param devices every device in the project
  * @param from any spelling of the room to rename
@@ -140,7 +163,7 @@ export function renameRoom(
   return devices.flatMap((device) => {
     const path = device.room ?? ''
     if (path === '') return []
-    const renamed = renameRoomPath(path, from, to)
+    const renamed = renamedPath(path, from, to)
     if (renamed === path) return []
     // `updatedAt` dropped rather than carried: the repository owns the stamp, and it is half of
     // the total order the conflict merge depends on (ADR 0010).
@@ -177,7 +200,7 @@ export function renameRoomLayouts(
   at: string,
 ): readonly Unsaved<LayoutHead>[] {
   return layouts.flatMap((layout) => {
-    const renamed = renameRoomPath(layout.room, from, to)
+    const renamed = renamedPath(layout.room, from, to)
     if (renamed === layout.room) return []
     const { updatedAt: _stamp, ...rest } = layout
     return [{ ...rest, room: renamed, roomAt: at }]

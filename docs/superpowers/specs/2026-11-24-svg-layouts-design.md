@@ -271,14 +271,18 @@ judges the selector whenever the source is a local database (corrected in PR 2; 
   Until then such a drawing stays on the device. Even once it runs, the watch reads the change
   feed `since: 'now'`, so a deletion that arrived while the project was locked, or before the
   watch started, is never seen again. #457 needs a sweep on start (local drawings whose head is
-  gone) as well as starting the watch.
-- **Deleting a layout on a device that never fetched its drawing** fetches the drawing first,
-  by id, and then deletes every revision of it and the head (corrected in PR 4). The routine pull
-  never brings a drawing, so without the fetch there would be no revision here to delete, and the
-  server's drawing would stay live with nothing able to reach it. If the fetch cannot run
-  (offline, server unreachable), the deletion is refused and nothing is written; deleting the
-  head alone would strand the drawing for good. If the server has no drawing either, the head
-  alone is deleted.
+  gone) as well as starting the watch. The watch re-checks the head right before it deletes, so a
+  head that came back meanwhile keeps its drawing.
+- **Deleting a layout fetches its drawing first**, by id, whether or not a copy is here, and
+  then deletes every revision of it and the head (corrected in PR 4). The routine pull never
+  brings a drawing, so a device may have none, or one behind the server's: deleting only the
+  revisions here would leave the server's drawing live with nothing able to reach it. If the
+  fetch cannot run (offline, server unreachable, no answer within 60 s), the deletion is refused
+  and nothing is written; deleting the head alone would strand the drawing for good. So deleting
+  a plan of a synced project needs the network. A local-only project has no server copy and
+  deletes offline. If the server has no drawing either, the head alone is deleted.
+- **A drawing without `plan.svg`** (a direct write) is not counted as here: opening it fetches,
+  and if it is still incomplete the view says it cannot be shown and offers Delete.
 
 ### Who writes what, and how conflicts resolve
 
@@ -290,7 +294,7 @@ judges the selector whenever the source is a local database (corrected in PR 2; 
 | Device moved out of the subtree | Nothing | Stale; the marker disappears from the view at once, the entry is pruned at the next save |
 | Device deleted | Nothing | Stale; the entry is pruned at the next save |
 | Room renamed or merged | `room` rewritten and `roomAt` stamped, as part of the rename | Not touched; the room is not in the woven ids |
-| Layout deleted | Deleted | The drawing is deleted first, fetched first if it is not local |
+| Layout deleted | Deleted | The drawing is fetched, then deleted, first |
 
 **Nobody rewrites a 1 MB attachment because a device changed.** A device edit happens on
 devices that may not have the drawing, and it would fan one rename out into one plan revision
@@ -351,7 +355,9 @@ per layout. Instead:
   win over a later placement save. A separate function, so `renameRoom`'s callers are unchanged
   until PR 4 saves heads. Heads are always local, so a rename works offline and does not touch
   the drawing. The rename stays planned from what was read and safe to retry
-  after a partial failure.
+  after a partial failure, a rename into the room's own subtree (`Floor` to `Floor/New`)
+  included: what is already under the target stays there, devices and heads alike, rather than
+  nesting again (corrected in PR 4; devices had the same fault).
 - **There is still no room delete.** A room with only a plan in it goes away when the plan is
   deleted.
 

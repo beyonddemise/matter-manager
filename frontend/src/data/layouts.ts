@@ -27,6 +27,7 @@
 import {
   DRAWING_ID_PREFIX,
   type DrawingDocument,
+  documentTypeOf,
   drawingIdOf,
   type LayoutHead,
   mergeLayoutHead,
@@ -90,11 +91,14 @@ export type DrawingFetch = (docIds: readonly string[]) => Promise<void>
  *   time this device is online."
  * - `missing`: not here, and the server had none: deleted on another device. "The drawing of
  *   this plan was deleted on another device", with Delete.
+ * - `incomplete`: here, even after a fetch, but without `plan.svg`: written so by some client,
+ *   and nothing can show it. Offered for Delete like `missing`.
  */
 export type DrawingAvailability =
   | { readonly kind: 'local'; readonly drawing: StoredDrawing }
   | { readonly kind: 'unavailable'; readonly error: unknown }
   | { readonly kind: 'missing' }
+  | { readonly kind: 'incomplete' }
 
 /**
  * What a deletion did: `removed`, or `unavailable` when the drawing had to be fetched first and
@@ -130,21 +134,29 @@ export interface LayoutRepository {
   /**
    * Deletes a layout: its drawing (every revision of it), then its head.
    *
-   * A drawing not on this device is fetched first, with `fetch`, because the routine pull never
-   * brings one: without a local revision to delete, the server's drawing would outlive its head
-   * with nothing able to reach it. If the fetch fails, nothing is written and the answer is
+   * The drawing is fetched first, with `fetch`, even when a copy is here, because the routine
+   * pull never brings one: a revision missing here, or newer on the server, would outlive its
+   * head with nothing able to reach it. If the fetch fails, nothing is written and the answer is
    * `unavailable`. If the server has no drawing either, the head alone is deleted.
    */
   remove(layout: UnreadableLayout, fetch: DrawingFetch): Promise<LayoutRemoval>
   /**
    * Deletes the local drawing of a head that was deleted elsewhere, for the conflict watch.
-   * Nothing when there is none.
+   * Nothing when there is none, and nothing when the head is live again by the time of the write
+   * (another device's revision of it came back): that layout still needs its drawing.
    */
   dropDrawing(layoutId: string): Promise<void>
 }
 
 /** The MIME type of both attachments. */
 const SVG = 'image/svg+xml'
+
+/**
+ * How many times a drawing's deletion re-reads and deletes again after a revision arrived on
+ * top. Bounded, as the conflict resolver's retries are, so a persistent writer is an error, not
+ * a spin.
+ */
+const DELETE_ATTEMPTS = 3
 
 /**
  * Bytes as base64, the form PouchDB takes attachment data in on every adapter. `btoa` over a
@@ -250,14 +262,16 @@ export function layoutRepository(
     return data === undefined ? undefined : fromBase64(data)
   }
 
-  /** A drawing as callers see it: the body without attachments, and the two SVGs as bytes. */
-  const asStored = (read: DrawingRead): StoredDrawing => {
+  /**
+   * A drawing as callers see it: the body without attachments, and the two SVGs as bytes. Or
+   * `undefined` when it has no `plan.svg`: a drawing any member's client may have written so, and
+   * one nothing can show or weave from, so it is not counted as here.
+   */
+  const asStored = (read: DrawingRead): StoredDrawing | undefined => {
+    const plan = attachment(read, PLAN_ATTACHMENT)
+    if (plan === undefined) return undefined
     const { _attachments, _conflicts, ...body } = read as Conflicted<DrawingRead>
-    return {
-      ...body,
-      plan: attachment(read, PLAN_ATTACHMENT) ?? new Uint8Array(),
-      woven: attachment(read, WOVEN_ATTACHMENT),
-    }
+    return { ...body, plan, woven: attachment(read, WOVEN_ATTACHMENT) }
   }
 
   /** The attachment map PouchDB writes, from bytes. */
@@ -287,26 +301,53 @@ export function layoutRepository(
     }
   }
 
-  /** Deletes every revision of a drawing, so no losing branch is left to become the winner. */
-  const deleteDrawing = async (layoutId: string): Promise<void> => {
-    const id = drawingIdOf(layoutId)
-    let current: Conflicted<DrawingDocument>
+  /** The live revisions of a document, `[]` when there is none or it is deleted. */
+  const liveRevisions = async (id: string): Promise<string[]> => {
     try {
-      current = (await database.get(id, { conflicts: true })) as Conflicted<DrawingDocument>
+      const current = (await database.get(id, { conflicts: true })) as Conflicted<DrawingDocument>
+      return [current._rev, ...(current._conflicts ?? [])]
     } catch (error) {
-      if (isMissing(error)) return
+      if (isMissing(error)) return []
       throw error
     }
-    const revisions = [current._rev, ...(current._conflicts ?? [])]
-    const results = await database.bulkDocs(
-      revisions.map((rev) => ({ _id: id, _rev: rev, _deleted: true })),
-    )
-    // `conflict` means somebody else deleted that revision first, which is the outcome asked for.
-    const failures = results.filter(
-      (result) => 'error' in result && (result as { name?: string }).name !== 'conflict',
-    )
-    if (failures.length > 0) {
-      throw new AggregateError(failures, `The drawing ${JSON.stringify(id)} was not deleted.`)
+  }
+
+  /**
+   * Deletes every revision of a drawing, so no losing branch is left to become the winner.
+   *
+   * Read, delete, read again, up to {@link DELETE_ATTEMPTS} times. A tombstone answered with
+   * `conflict` means the revision is no longer a leaf: deleted by somebody else, or written on
+   * top of since the read, and only a fresh read tells which. Revisions that keep arriving end
+   * in an error rather than a deletion reported as done with a live drawing left behind.
+   *
+   * The write gate is asked right before each write, after the read's wait, so a lock or a newer
+   * build's marker arriving meanwhile refuses the deletion before anything is written.
+   *
+   * @param keepIfHeadLive for the clean-up after a head's deletion arrived: the head is asked
+   *   again, right before the write, and a head live again (another device's revision of it came
+   *   back) keeps its drawing
+   */
+  const deleteDrawing = async (layoutId: string, keepIfHeadLive = false): Promise<void> => {
+    const id = drawingIdOf(layoutId)
+    for (let attempt = 0; ; attempt += 1) {
+      const revisions = await liveRevisions(id)
+      if (revisions.length === 0) return
+      if (attempt === DELETE_ATTEMPTS) {
+        throw new Error(
+          `The drawing ${JSON.stringify(id)} is still live; it changed while deleted.`,
+        )
+      }
+      await refuseIfBarred('deleting a plan')
+      if (keepIfHeadLive && (await liveRevisions(layoutId)).length > 0) return
+      const results = await database.bulkDocs(
+        revisions.map((rev) => ({ _id: id, _rev: rev, _deleted: true })),
+      )
+      const failures = results.filter(
+        (result) => 'error' in result && (result as { name?: string }).name !== 'conflict',
+      )
+      if (failures.length > 0) {
+        throw new AggregateError(failures, `The drawing ${JSON.stringify(id)} was not deleted.`)
+      }
     }
   }
 
@@ -325,6 +366,9 @@ export function layoutRepository(
     list,
 
     async get(id: string): Promise<LayoutHead | undefined> {
+      // Before the read, not after: the read resolves conflicts with the head merge, which on a
+      // conflicted device would keep its winner and delete every other revision.
+      if (documentTypeOf(id) !== 'layout') return undefined
       const head = await heads.get(id)
       return head === undefined ? undefined : readLayoutHead(head)
     },
@@ -375,23 +419,34 @@ export function layoutRepository(
       } catch (error) {
         return { kind: 'unavailable', error }
       }
+      // Checked again after the fetch: the server's revision may complete one that had no plan.
       const fetched = await drawing(layoutId)
-      return fetched === undefined ? { kind: 'missing' } : { kind: 'local', drawing: fetched }
+      if (fetched !== undefined) return { kind: 'local', drawing: fetched }
+      return (await hasDrawing(drawingIdOf(layoutId)))
+        ? { kind: 'incomplete' }
+        : { kind: 'missing' }
     },
 
     async fetchDrawings(fetch: DrawingFetch): Promise<readonly string[]> {
       const { heads: readable } = await list()
-      /** The layouts whose drawing is not in this database: never fetched, or deleted. */
+      /**
+       * The layouts with no usable drawing here: never fetched, deleted, or without `plan.svg`.
+       * Read with the bodies, whose attachments are stubs, so no SVG is loaded to answer.
+       */
       const absent = async (): Promise<string[]> => {
         if (readable.length === 0) return []
         const { rows } = await database.allDocs({
           keys: readable.map((head) => drawingIdOf(head._id)),
+          include_docs: true,
         })
-        // One row per key, in key order. A key with no document answers `error: 'not_found'`.
+        // One row per key, in key order. A key with no document answers `error: 'not_found'`; a
+        // deleted one has no `doc`.
         return readable.flatMap((head, index) => {
           const row = rows[index]
-          const here = row !== undefined && !('error' in row) && row.value.deleted !== true
-          return here ? [] : [head._id]
+          const doc = row !== undefined && !('error' in row) ? row.doc : undefined
+          const attachments = (doc as { _attachments?: Record<string, unknown> } | undefined)
+            ?._attachments
+          return attachments?.[PLAN_ATTACHMENT] === undefined ? [head._id] : []
         })
       }
       const missing = await absent()
@@ -413,6 +468,8 @@ export function layoutRepository(
       const stored = (await database.get(current._id)) as unknown as {
         _attachments: Record<string, unknown>
       }
+      // Asked again after the read's wait, so a marker or a lock that arrived meanwhile refuses.
+      await refuseIfBarred('saving the plan')
       const { rev } = await database.put({
         ...updated,
         _attachments: {
@@ -425,15 +482,14 @@ export function layoutRepository(
 
     async remove(layout: UnreadableLayout, fetch: DrawingFetch): Promise<LayoutRemoval> {
       await refuseIfBarred('deleting a plan')
-      const id = drawingIdOf(layout._id)
-      // Fetched when absent, so there is a revision here to delete and the deletion replicates to
-      // the server. A local drawing is deleted as it is: the push carries its tombstone.
-      if (!(await hasDrawing(id))) {
-        try {
-          await fetch([id])
-        } catch (error) {
-          return { kind: 'unavailable', error }
-        }
+      // Fetched every time, not only when absent: the routine pull never brings drawings, so a
+      // copy here may be behind the server's, and deleting only the revisions here would leave
+      // the server's newer one live. After the fetch, every revision is here to delete. A
+      // local-only project's fetch has no server to ask and answers at once.
+      try {
+        await fetch([drawingIdOf(layout._id)])
+      } catch (error) {
+        return { kind: 'unavailable', error }
       }
       // The drawing first: if the head went first and the drawing then failed, the drawing would
       // be unreachable here, and on every replica that has it. Still absent after the fetch means
@@ -444,7 +500,7 @@ export function layoutRepository(
       return { kind: 'removed' }
     },
 
-    dropDrawing: deleteDrawing,
+    dropDrawing: (layoutId: string) => deleteDrawing(layoutId, true),
   }
 }
 

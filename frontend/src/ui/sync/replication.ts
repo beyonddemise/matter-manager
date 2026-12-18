@@ -401,8 +401,11 @@ export function pullOnce(
       ...pullNarrowing(options),
     })
     const onAbort = (): void => {
-      pull.cancel()
+      // Rejected before cancelling, never after: PouchDB answers a cancel with `complete`, and
+      // the first settlement wins, so the other order reported a pull given up as a success
+      // that fetched nothing.
       reject(new Error('The pull was cancelled'))
+      pull.cancel()
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     const done = (): void => options.signal?.removeEventListener('abort', onAbort)
