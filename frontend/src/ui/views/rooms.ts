@@ -156,6 +156,8 @@ export class RoomsView extends LitElement {
     this.editing = undefined
     this.importing = undefined
     this.downloaded = undefined
+    this.downloading = false
+    this.download += 1
     this.deleting = undefined
     void this.load()
   }
@@ -285,8 +287,13 @@ export class RoomsView extends LitElement {
    * precache, and a plan downloaded for the basement must also be drawable there.
    */
   private async onDownload(): Promise<void> {
+    // A pull can take up to a minute. If the project changes meanwhile, its answer is about the
+    // project left behind, so it lands only while this download is still the current one.
+    const download = ++this.download
+    const current = () => download === this.download
     this.downloading = true
     this.downloaded = undefined
+    let outcome: 'all' | 'some' | 'failed'
     try {
       const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
       const [missing] = await Promise.all([
@@ -296,13 +303,17 @@ export class RoomsView extends LitElement {
       // Still missing after a fetch that worked: deleted on another device, or written without
       // its plan. No connection would help, so `some` does not ask for one; each plan says
       // which when it is opened.
-      this.downloaded = missing.length === 0 ? 'all' : 'some'
+      outcome = missing.length === 0 ? 'all' : 'some'
     } catch {
-      this.downloaded = 'failed'
-    } finally {
-      this.downloading = false
+      outcome = 'failed'
     }
+    if (!current()) return
+    this.downloaded = outcome
+    this.downloading = false
   }
+
+  /** Counts downloads and project changes, so only the current download reports. */
+  private download = 0
 
   /** Deletes a plan that cannot be shown: its drawing, then its head. */
   private async onDeleteUnreadable(layout: UnreadableLayout): Promise<void> {

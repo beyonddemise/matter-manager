@@ -4,8 +4,13 @@ import '@awesome.me/webawesome-pro/dist/components/dialog/dialog.js'
 import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
+import PouchDB from 'pouchdb-browser'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { DrawingFetch, ProjectRepositories } from '../../../src/data/index.js'
+import {
+  type DrawingFetch,
+  type ProjectRepositories,
+  projectRepositories,
+} from '../../../src/data/index.js'
 import {
   type DeviceDocument,
   documentId,
@@ -13,6 +18,7 @@ import {
   roomPathKey,
   type Unsaved,
 } from '../../../src/domain/index.js'
+import { PROJECT_CHANGED } from '../../../src/ui/current-project.js'
 import { useProjectDatabase } from '../../../src/ui/db/project-database.js'
 import type { RoomsView } from '../../../src/ui/views/rooms.js'
 import '../../../src/ui/views/rooms.js'
@@ -299,6 +305,86 @@ describe('downloading plans for offline use', () => {
       'Every plan of this project is on this device.',
     )
     expect(element.querySelector('[data-download-status]')?.getAttribute('role')).toBe('status')
+  })
+
+  it('fetches the drawings that are not here, and says all are here once they are', async () => {
+    // A server with the whole plan, and this device with its head alone, as the routine pull
+    // leaves it. The fetch is the real one's shape: a pull of exactly the ids asked for.
+    const server = new PouchDB(`rooms-download-server-${Date.now()}`)
+    const here = new PouchDB(`rooms-download-local-${Date.now()}`)
+    try {
+      const head = await projectRepositories(server).layouts.create(
+        {
+          _id: documentId('layout', 'cellar'),
+          type: 'layout',
+          room: 'Cellar',
+          title: 'Cellar plan',
+          viewBox: [0, 0, 100, 100],
+          plan: { bytes: 6, digest: `sha256-${'A'.repeat(43)}=` },
+          placements: {},
+          roomAt: AT,
+          titleAt: AT,
+          createdAt: AT,
+        },
+        {
+          plan: new TextEncoder().encode('<svg/>'),
+          woven: new TextEncoder().encode('<svg/>'),
+          wovenFrom: '',
+        },
+      )
+      await PouchDB.replicate(server, here, { doc_ids: [head._id] })
+      const repositories = projectRepositories(here)
+      expect(await repositories.layouts.drawing(head._id)).toBeUndefined()
+      const asked: string[] = []
+      const element = await view(repositories, async (ids) => {
+        asked.push(...ids)
+        await PouchDB.replicate(server, here, { doc_ids: [...ids] })
+      })
+      ;(element.querySelector('[data-download-plans]') as HTMLElement).click()
+      await waitUntil(
+        () => text(element.querySelector('[data-download-status]')) !== '',
+        'no answer',
+      )
+      expect(asked).toEqual(['drawing:cellar'])
+      expect(text(element.querySelector('[data-download-status]'))).toBe(
+        'Every plan of this project is on this device.',
+      )
+      expect(await repositories.layouts.drawing(head._id)).toBeDefined()
+    } finally {
+      await server.destroy()
+      await here.destroy()
+    }
+  })
+
+  it('drops a download that ends after the project changed, and leaves the button idle', async () => {
+    await headWithoutDrawing('a')
+    let finish: () => void = () => {}
+    const element = await view(
+      database.repositories,
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const button = () =>
+      element.querySelector('[data-download-plans]') as HTMLElement & {
+        loading: boolean
+      }
+    button().click()
+    await waitUntil(() => button().loading, 'never started')
+
+    // The same repositories stand in for project B: what matters is the page's own state.
+    window.dispatchEvent(new CustomEvent(PROJECT_CHANGED))
+    await element.updateComplete
+    await waitUntil(() => element.querySelector('[data-download-plans]') !== null, 'never reloaded')
+    await element.updateComplete
+    expect(button().loading).toBe(false)
+
+    finish()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await element.updateComplete
+    expect(text(element.querySelector('[data-download-status]'))).toBe('')
+    expect(button().loading).toBe(false)
   })
 
   it('says when it could not download them', async () => {
