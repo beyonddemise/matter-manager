@@ -210,6 +210,11 @@ export type CreateFailure =
   | 'not-a-manager'
   /** The server would not accept the request — a name too long, say. */
   | 'refused'
+  /**
+   * Somebody else changed the same thing at the same time, and the server gave up after its own
+   * retries (`409`): nothing was written, and trying again is right.
+   */
+  | 'conflict'
   /** Something went wrong at the other end. */
   | 'failed'
   /**
@@ -247,6 +252,69 @@ export type UpdateFailure =
    * from the backend; backend PR #107 declared it.
    */
   | 'plan-no-transfer'
+  /**
+   * An invitation to a project already holding as many people besides its owner as the owner's
+   * plan allows (`403`, `member-limit-reached`, #415). Role changes are never refused for it.
+   */
+  | 'member-limit-reached'
+
+/** A role somebody besides the owner can be given (`PUT /projects/{id}/members`). */
+export type MemberRole = 'manage' | 'write' | 'read'
+
+/** One person on a project, as `GET /projects/{projectId}/members` lists them. */
+export interface Member {
+  readonly sub: string
+  /** Empty when the server could not look the address up. */
+  readonly email: string
+  readonly displayName?: string
+  readonly role: MemberRole | 'owner'
+}
+
+/** What inviting somebody, or changing their role, sends. */
+export interface MemberChange {
+  /** They must already have an account: this deployment sends no invitation mail. */
+  readonly email: string
+  readonly role: MemberRole
+}
+
+const MEMBER_ROLES: readonly Member['role'][] = ['owner', 'manage', 'write', 'read']
+
+/** Whether one entry of the members list has the shape the page reads; others are dropped. */
+function isMember(value: unknown): value is Member {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as Record<string, unknown>
+  return (
+    typeof entry.sub === 'string' &&
+    typeof entry.email === 'string' &&
+    (entry.displayName === undefined || typeof entry.displayName === 'string') &&
+    MEMBER_ROLES.includes(entry.role as Member['role'])
+  )
+}
+
+/**
+ * A project somebody offers the signed-in user (#419, `GET /transfers`). It waits for an answer:
+ * accepting makes them its owner, declining drops it.
+ */
+export interface TransferOffer {
+  readonly projectId: string
+  readonly projectName: string
+  /** What the current owner keeps once it is accepted: read access, or nothing. */
+  readonly retainAccess: 'read' | 'none'
+  /** When the offer lapses, ISO-8601. */
+  readonly expiresAt: string
+}
+
+/** Whether one entry of the offers list has the shape the page reads; others are dropped. */
+function isTransferOffer(value: unknown): value is TransferOffer {
+  if (typeof value !== 'object' || value === null) return false
+  const entry = value as Record<string, unknown>
+  return (
+    typeof entry.projectId === 'string' &&
+    typeof entry.projectName === 'string' &&
+    (entry.retainAccess === 'read' || entry.retainAccess === 'none') &&
+    typeof entry.expiresAt === 'string'
+  )
+}
 
 /** What offering a project to a new owner sends (`POST /projects/{projectId}/transfer`). */
 export interface OfferTransferRequest {
@@ -278,6 +346,16 @@ export interface ProjectsApi {
    * Optional, so a fake that never hands anything over needs no stub.
    */
   offerTransfer?(projectId: string, offer: OfferTransferRequest): Promise<void>
+  /** Lists who is on the project, the owner included (#415). Optional, like `offerTransfer`. */
+  listMembers?(projectId: string): Promise<readonly Member[]>
+  /** Adds somebody to the project, or changes their role (#415). Optional, like `offerTransfer`. */
+  setMember?(projectId: string, change: MemberChange): Promise<void>
+  /** Lists the projects offered to the signed-in user (#419). Optional, like `offerTransfer`. */
+  listTransfers?(): Promise<readonly TransferOffer[]>
+  /** Accepts an offer: the project becomes the caller's (#419). Optional, like `offerTransfer`. */
+  acceptTransfer?(projectId: string): Promise<void>
+  /** Declines an offer (#419). Optional, like `offerTransfer`. */
+  declineTransfer?(projectId: string): Promise<void>
 }
 
 /** What `createProject` needs besides the API. */
@@ -301,6 +379,7 @@ const FORBIDDEN_REASONS: readonly UpdateFailure[] = [
   'not-a-manager',
   'not-the-owner',
   'plan-no-transfer',
+  'member-limit-reached',
 ]
 
 /**
@@ -319,6 +398,7 @@ async function reasonFor(response: Response): Promise<UpdateFailure> {
     return FORBIDDEN_REASONS.find((known) => known === body?.reason) ?? 'not-entitled'
   }
   if (status === 404) return 'not-found'
+  if (status === 409) return 'conflict'
   if (status >= 400 && status < 500) return 'refused'
   return 'failed'
 }
@@ -330,10 +410,13 @@ async function reasonFor(response: Response): Promise<UpdateFailure> {
 async function creationReasonFor(response: Response): Promise<CreateFailure> {
   const reason = await reasonFor(response)
   // `not-the-owner` answers only a patch's `readOnly`, `plan-no-transfer` only a transfer
-  // offer; on a create each is a reason this client does not know there, read as the status.
-  return reason === 'not-found'
+  // offer, `member-limit-reached` only an invitation; on a create each is a reason this client
+  // does not know there, read as the status.
+  return reason === 'not-found' || reason === 'conflict'
     ? 'refused'
-    : reason === 'not-the-owner' || reason === 'plan-no-transfer'
+    : reason === 'not-the-owner' ||
+        reason === 'plan-no-transfer' ||
+        reason === 'member-limit-reached'
       ? 'not-entitled'
       : reason
 }
@@ -402,6 +485,70 @@ export function projectsApi(
       )
       if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
     },
+    async listMembers(projectId: string): Promise<readonly Member[]> {
+      const response = await fetchImpl(
+        `${base}/projects/${encodeURIComponent(projectId)}/members`,
+        { headers: headers() },
+      )
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+      const body: unknown = await response.json().catch(() => undefined)
+      if (!Array.isArray(body)) throw new ProjectUpdateError('failed')
+      return body.filter(isMember)
+    },
+    async setMember(projectId: string, change: MemberChange): Promise<void> {
+      const response = await fetchImpl(
+        `${base}/projects/${encodeURIComponent(projectId)}/members`,
+        {
+          method: 'PUT',
+          headers: { ...headers(), 'content-type': 'application/json' },
+          body: JSON.stringify(change),
+        },
+      )
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+    },
+    async listTransfers(): Promise<readonly TransferOffer[]> {
+      const response = await fetchImpl(`${base}/transfers`, { headers: headers() })
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+      const body: unknown = await response.json().catch(() => undefined)
+      if (!Array.isArray(body)) throw new ProjectUpdateError('failed')
+      return body.filter(isTransferOffer)
+    },
+    async acceptTransfer(projectId: string): Promise<void> {
+      const response = await fetchImpl(`${base}/transfers/${encodeURIComponent(projectId)}`, {
+        method: 'POST',
+        headers: headers(),
+      })
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+    },
+    async declineTransfer(projectId: string): Promise<void> {
+      const response = await fetchImpl(`${base}/transfers/${encodeURIComponent(projectId)}`, {
+        method: 'DELETE',
+        headers: headers(),
+      })
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+    },
+  }
+}
+
+/**
+ * Runs one optional API call once: offline sends nothing, an API without the call is `failed`,
+ * and a failed `fetch` is `unreachable`. What the server refused keeps its reason.
+ *
+ * @param call the call, or `undefined` when the API does not have it
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+async function attempt<T>(
+  deps: CreateDependencies,
+  call: ((api: ProjectsApi) => Promise<T>) | undefined,
+): Promise<T> {
+  if (!deps.online()) throw new ProjectUpdateError('offline')
+  if (call === undefined) throw new ProjectUpdateError('failed')
+  try {
+    return await call(deps.api)
+  } catch (error) {
+    if (error instanceof ProjectUpdateError) throw error
+    // A `TypeError` from `fetch`: see `createProject` on why this is not `offline`.
+    throw new ProjectUpdateError('unreachable')
   }
 }
 
@@ -411,21 +558,76 @@ export function projectsApi(
  *
  * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
  */
-export async function offerTransfer(
+export function offerTransfer(
   deps: CreateDependencies,
   projectId: string,
   offer: OfferTransferRequest,
 ): Promise<void> {
-  if (!deps.online()) throw new ProjectUpdateError('offline')
   const send = deps.api.offerTransfer
-  if (send === undefined) throw new ProjectUpdateError('failed')
-  try {
-    await send.call(deps.api, projectId, offer)
-  } catch (error) {
-    if (error instanceof ProjectUpdateError) throw error
-    // A `TypeError` from `fetch`: see `createProject` on why this is not `offline`.
-    throw new ProjectUpdateError('unreachable')
-  }
+  return attempt(deps, send && ((api) => send.call(api, projectId, offer)))
+}
+
+/**
+ * Lists who is on a project (#415), the owner included, in one attempt like
+ * {@link offerTransfer}.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export function listMembers(
+  deps: CreateDependencies,
+  projectId: string,
+): Promise<readonly Member[]> {
+  const list = deps.api.listMembers
+  return attempt(deps, list && ((api) => list.call(api, projectId)))
+}
+
+/**
+ * Invites somebody to a project, or changes their role (#415), in one attempt like
+ * {@link offerTransfer}. Refused with `member-limit-reached` when the owner's plan has no room
+ * for another person, and with `not-found` when no account uses the address (this deployment
+ * sends no invitation mail) or the project is gone.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export function setMember(
+  deps: CreateDependencies,
+  projectId: string,
+  change: MemberChange,
+): Promise<void> {
+  const set = deps.api.setMember
+  return attempt(deps, set && ((api) => set.call(api, projectId, change)))
+}
+
+/**
+ * Lists the projects offered to the signed-in user (#419), in one attempt like
+ * {@link offerTransfer}.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export function listTransfers(deps: CreateDependencies): Promise<readonly TransferOffer[]> {
+  const list = deps.api.listTransfers
+  return attempt(deps, list && ((api) => list.call(api)))
+}
+
+/**
+ * Accepts an offer (#419): the project becomes the caller's. Refused by the caller's own plan
+ * with `plan-no-sync` or `project-limit-reached`, and the offer then stays open to accept later.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export function acceptTransfer(deps: CreateDependencies, projectId: string): Promise<void> {
+  const accept = deps.api.acceptTransfer
+  return attempt(deps, accept && ((api) => accept.call(api, projectId)))
+}
+
+/**
+ * Declines an offer (#419). `not-found` when it was already answered, withdrawn or lapsed.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export function declineTransfer(deps: CreateDependencies, projectId: string): Promise<void> {
+  const decline = deps.api.declineTransfer
+  return attempt(deps, decline && ((api) => decline.call(api, projectId)))
 }
 
 /**

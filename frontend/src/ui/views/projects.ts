@@ -58,6 +58,8 @@ import {
 } from './project-action-menu.js'
 import type { ExportConfirmDetail } from './project-export-dialog.js'
 import './project-export-dialog.js'
+import './project-offers.js'
+import './project-share-dialog.js'
 import './project-transfer-dialog.js'
 import { clearFields, fieldValue, type Sort, sortRows } from './projects-helpers.js'
 import {
@@ -266,7 +268,9 @@ export class ProjectsView extends LitElement {
     exportProject: { attribute: false },
     exporting: { state: true },
     transferring: { state: true },
+    sharing: { state: true },
     offered: { state: true },
+    accepted: { state: true },
     busy: { state: true },
     confirming: { state: true },
     typed: { state: true },
@@ -312,8 +316,12 @@ export class ProjectsView extends LitElement {
   declare exporting: Row | undefined
   /** The project being handed over (#399), while its dialog is open. */
   declare transferring: Row | undefined
+  /** The project whose share dialog is open (#415), if any. */
+  declare sharing: Row | undefined
   /** The last offer sent, said until the next action, so the reader knows it went out. */
   declare offered: { readonly name: string; readonly toEmail: string } | undefined
+  /** The project last accepted from an offer (#419), said until the next action. */
+  declare accepted: string | undefined
 
   /** Whether an action is running. Every control that starts one is disabled meanwhile. */
   declare busy: boolean
@@ -342,7 +350,9 @@ export class ProjectsView extends LitElement {
     this.typed = ''
     this.exporting = undefined
     this.transferring = undefined
+    this.sharing = undefined
     this.offered = undefined
+    this.accepted = undefined
   }
 
   /**
@@ -555,6 +565,7 @@ export class ProjectsView extends LitElement {
     if (this.busy || !row.actions[action].allowed) return
     this.error = undefined
     this.offered = undefined
+    this.accepted = undefined
     if (needsConfirmation(action)) {
       this.typed = ''
       this.confirming = { action, row }
@@ -568,6 +579,11 @@ export class ProjectsView extends LitElement {
     if (action === 'transfer') {
       // Asks first, but not as a confirmation: to whom, and whether to keep read access.
       this.transferring = row
+      return
+    }
+    if (action === 'share') {
+      // The dialog reads the members and sends invitations itself (#415).
+      this.sharing = row
       return
     }
     // Neither loses anything: a lock can be lifted the same way, and keeping one active only
@@ -610,6 +626,59 @@ export class ProjectsView extends LitElement {
       )
       this.offered = { name, toEmail: offer.toEmail }
     })
+  }
+
+  /**
+   * The projects offered to the reader (#419), read only while signed in and online. Accepting
+   * one reads the project list again, where it now appears as the reader's own.
+   */
+  private renderOffers(): TemplateResult {
+    return html`
+      <project-offers
+        .deps=${{ api: this.api ?? projects(), online: () => this.input.online }}
+        ?active=${this.input.session === 'signed-in' && this.input.online}
+        .heard=${
+          // The list just fetched keeps its identity until the next fetch; a stale one is
+          // rebuilt on every read of the facts, so it would re-read the offers each time.
+          this.input.serverStale === true ? undefined : this.input.server
+        }
+        @offer-accepted=${(event: CustomEvent<string>) => {
+          this.accepted = event.detail
+          void this.refresh?.().catch(() => undefined)
+        }}
+      ></project-offers>
+      ${
+        this.accepted === undefined
+          ? nothing
+          : // Announced by the offers' own live region; this is the lasting, visible note.
+            html`<wa-callout variant="success" data-offer-accepted>
+              <wa-icon slot="icon" name="circle-check"></wa-icon>
+              ${msg(str`“${this.accepted}” is now yours.`)}
+            </wa-callout>`
+      }
+    `
+  }
+
+  /**
+   * The share dialog (#415). The member limit is shown only for a project the reader owns: the
+   * profile reports the reader's own plan's, and another owner's may differ. The upgrade dialog
+   * opens on top of it (both are modal, in the top layer), so focus returns to its Upgrade button.
+   */
+  private renderShareDialog(): TemplateResult {
+    const row = this.sharing
+    const owned = row !== undefined && (row.role === undefined || row.role === 'owner')
+    return html`<project-share-dialog
+      ?open=${row !== undefined}
+      .projectId=${row?.projectId}
+      .projectName=${row?.name ?? ''}
+      .deps=${{ api: this.api ?? projects(), online: () => this.input.online }}
+      .limit=${owned ? this.input.memberLimit : undefined}
+      .canUpgrade=${this.upgrade !== undefined && showsUpgrade(this.input.plan)}
+      @share-close=${() => {
+        this.sharing = undefined
+      }}
+      @share-upgrade=${(event: Event) => this.upgrade?.(event.target as HTMLElement)}
+    ></project-share-dialog>`
   }
 
   /**
@@ -703,7 +772,7 @@ export class ProjectsView extends LitElement {
         <p data-projects-intro class="app-empty">
           ${introText(model.limit, planSyncs(this.input.plan), model.legacyPlanLimit)}
         </p>
-        ${this.renderHints(model)}
+        ${this.renderHints(model)} ${this.renderOffers()}
         ${
           this.offered === undefined
             ? nothing
@@ -766,6 +835,7 @@ export class ProjectsView extends LitElement {
             this.transferring = undefined
           }}
         ></project-transfer-dialog>
+        ${this.renderShareDialog()}
       </section>
     `
   }

@@ -2045,6 +2045,134 @@
   <source>Your plan is complimentary, so there is nothing to pay. To change it, please contact us.</source>
   <target>Ihr Tarif ist kostenfrei, es gibt also nichts zu bezahlen. Wenn Sie ihn ändern möchten, kontaktieren Sie uns bitte.</target>
 </trans-unit>
+<trans-unit id="sb971debc37bf0b54">
+  <source>Owner</source>
+  <target>Eigentümer</target>
+</trans-unit>
+<trans-unit id="s3ac25e004d6b8e6c">
+  <source>Manager</source>
+  <target>Verwaltet</target>
+</trans-unit>
+<trans-unit id="sba333b1cc511be13">
+  <source>Can edit</source>
+  <target>Kann bearbeiten</target>
+</trans-unit>
+<trans-unit id="sc413888db84af94a">
+  <source>Can view</source>
+  <target>Kann ansehen</target>
+</trans-unit>
+<trans-unit id="sd08ff7978b740e5d">
+  <source>Nobody has a Matter Manager account with this address. Ask them to sign in once, then invite them again.</source>
+  <target>Niemand hat ein Matter-Manager-Konto mit dieser Adresse. Bitten Sie die Person, sich einmal anzumelden, und laden Sie sie dann erneut ein.</target>
+</trans-unit>
+<trans-unit id="s736157452e7fc7af">
+  <source>Something went wrong. Please try again.</source>
+  <target>Etwas ist schiefgegangen. Bitte versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="s8f80709597e4b1a1">
+  <source>Share “<x id="0" equiv-text="${this.projectName}"/>”</source>
+  <target>„<x id="0" equiv-text="${this.projectName}"/>“ teilen</target>
+</trans-unit>
+<trans-unit id="s0379fc73608ab971">
+  <source>Done</source>
+  <target>Fertig</target>
+</trans-unit>
+<trans-unit id="s8d1d01ed42d40bef">
+  <source><x id="0" equiv-text="${this.invited}"/> can now open the project.</source>
+  <target><x id="0" equiv-text="${this.invited}"/> kann das Projekt jetzt öffnen.</target>
+</trans-unit>
+<trans-unit id="sa2de1ddd74040c9f">
+  <source>Reading who has access…</source>
+  <target>Zugriffe werden gelesen…</target>
+</trans-unit>
+<trans-unit id="sd4c0805987a20c44">
+  <source>People with access</source>
+  <target>Personen mit Zugriff</target>
+</trans-unit>
+<trans-unit id="s3d3ae865ff7b1979">
+  <source>Unknown address</source>
+  <target>Unbekannte Adresse</target>
+</trans-unit>
+<trans-unit id="s110e2e9e4b1e3d92">
+  <source>This project has as many people as your plan allows. Nobody loses access; to invite somebody new, upgrade your plan.</source>
+  <target>Dieses Projekt hat so viele Personen, wie Ihr Tarif erlaubt. Niemand verliert den Zugriff; um jemand Neues einzuladen, wechseln Sie auf einen höheren Tarif.</target>
+</trans-unit>
+<trans-unit id="s0bb3051313c3ec34">
+  <source>Invite somebody</source>
+  <target>Jemanden einladen</target>
+</trans-unit>
+<trans-unit id="s3a93c92879e3a1d0">
+  <source>They need a Matter Manager account with this address. No email is sent: tell them the project is waiting.</source>
+  <target>Die Person braucht ein Matter-Manager-Konto mit dieser Adresse. Es wird keine E-Mail verschickt: Sagen Sie ihr, dass das Projekt wartet.</target>
+</trans-unit>
+<trans-unit id="s13c123f97668a70b">
+  <source>Access</source>
+  <target>Zugriff</target>
+</trans-unit>
+<trans-unit id="s2afc9a717c161490">
+  <source>Invite</source>
+  <target>Einladen</target>
+</trans-unit>
+<trans-unit id="sfde04e6a7749ec88">
+  <source>This project has as many people as its owner’s plan allows</source>
+  <target>Dieses Projekt hat so viele Personen, wie der Tarif des Eigentümers erlaubt</target>
+</trans-unit>
+<trans-unit id="sf0929782c249da7a">
+  <source>Share…</source>
+  <target>Teilen…</target>
+</trans-unit>
+<trans-unit id="sb22dc4077ca6c23d">
+  <source>People: <x id="0" equiv-text="${counted}"/> of <x id="1" equiv-text="${limit}"/></source>
+  <target>Personen: <x id="0" equiv-text="${counted}"/> von <x id="1" equiv-text="${limit}"/></target>
+</trans-unit>
+<trans-unit id="s91be9515de7064fa">
+  <source><x id="0" equiv-text="${change.email}"/> already has access (<x id="1" equiv-text="${roleText(present.role)}"/>).</source>
+  <target><x id="0" equiv-text="${change.email}"/> hat bereits Zugriff (<x id="1" equiv-text="${roleText(present.role)}"/>).</target>
+</trans-unit>
+<trans-unit id="s5a951c3e8c87c6b6">
+  <source>Offered to you</source>
+  <target>Ihnen angeboten</target>
+</trans-unit>
+<trans-unit id="se056eb73e1696c06">
+  <source>Its owner offers you this project. Accept, and it becomes yours: on your plan, among your projects. The offer is open until <x id="0" equiv-text="${expiryText(offer.expiresAt)}"/>.</source>
+  <target>Der Eigentümer bietet Ihnen dieses Projekt an. Wenn Sie annehmen, gehört es Ihnen: in Ihrem Tarif, unter Ihren Projekten. Das Angebot gilt bis <x id="0" equiv-text="${expiryText(offer.expiresAt)}"/>.</target>
+</trans-unit>
+<trans-unit id="s04a97d86697ff848">
+  <source>They keep read access.</source>
+  <target>Der bisherige Eigentümer behält Lesezugriff.</target>
+</trans-unit>
+<trans-unit id="s9dc4ea43915c6e24">
+  <source>They leave the project.</source>
+  <target>Der bisherige Eigentümer verlässt das Projekt.</target>
+</trans-unit>
+<trans-unit id="s13be1af9766661e9">
+  <source>Accept</source>
+  <target>Annehmen</target>
+</trans-unit>
+<trans-unit id="s32322dc45e502559">
+  <source>Decline</source>
+  <target>Ablehnen</target>
+</trans-unit>
+<trans-unit id="s465d8a44961ebdd9">
+  <source>This offer is no longer open. It may have expired or been withdrawn.</source>
+  <target>Dieses Angebot gilt nicht mehr. Es ist vielleicht abgelaufen oder wurde zurückgezogen.</target>
+</trans-unit>
+<trans-unit id="s8d1cd1fb0d890ca7">
+  <source><x id="0" equiv-text="${reasonText(error.reason)}"/>. The offer stays open: upgrade, or archive a project, then accept it.</source>
+  <target><x id="0" equiv-text="${reasonText(error.reason)}"/>. Das Angebot bleibt bestehen: Wechseln Sie den Tarif oder archivieren Sie ein Projekt, und nehmen Sie es dann an.</target>
+</trans-unit>
+<trans-unit id="s6b778d1a688396f8">
+  <source>“<x id="0" equiv-text="${offer.projectName}"/>” is now yours.</source>
+  <target>„<x id="0" equiv-text="${offer.projectName}"/>“ gehört jetzt Ihnen.</target>
+</trans-unit>
+<trans-unit id="sc8ae2936a599c737">
+  <source>You declined “<x id="0" equiv-text="${offer.projectName}"/>”.</source>
+  <target>Sie haben „<x id="0" equiv-text="${offer.projectName}"/>“ abgelehnt.</target>
+</trans-unit>
+<trans-unit id="s74d3ba0804e1c750">
+  <source>Somebody else changed this at the same time. Please try again in a moment.</source>
+  <target>Jemand anderes hat dies gleichzeitig geändert. Bitte versuchen Sie es gleich noch einmal.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

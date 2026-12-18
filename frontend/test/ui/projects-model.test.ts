@@ -147,6 +147,7 @@ describe('the page for every plan × session × connection × server list × loc
               chooseWritable: na,
               unchooseWritable: na,
               transfer: na,
+              share: na,
             })
           })
 
@@ -177,6 +178,7 @@ describe('the page for every plan × session × connection × server list × loc
               unchooseWritable: na,
               // Shown on every plan, locked below the one that includes it (#399).
               transfer: server() ?? (PLAN_FEATURES[plan].transfer ? ok : no('plan')),
+              share: server() ?? ok,
             })
           })
 
@@ -239,6 +241,7 @@ describe('the page for every plan × session × connection × server list × loc
                 unchooseWritable: na,
                 // Shown on every plan, locked below the one that includes it (#399).
                 transfer: server() ?? (PLAN_FEATURES[plan].transfer ? ok : no('plan')),
+                share: server() ?? ok,
               })
             })
 
@@ -264,6 +267,7 @@ describe('the page for every plan × session × connection × server list × loc
                 chooseWritable: na,
                 unchooseWritable: na,
                 transfer: na,
+                share: na,
               })
             })
 
@@ -287,6 +291,7 @@ describe('the page for every plan × session × connection × server list × loc
                 chooseWritable: na,
                 unchooseWritable: na,
                 transfer: na,
+                share: na,
               })
             })
 
@@ -692,6 +697,7 @@ describe('a promotion that stopped half way', () => {
       chooseWritable: na,
       unchooseWritable: na,
       transfer: na,
+      share: na,
     })
   })
 
@@ -1363,5 +1369,32 @@ describe('the slots a plan shows, and the ones an upgrade would unlock (#388)', 
       input({ plan: 'home', reportedLimit: -1, server: [], local: [] }),
     )
     expect(unlimited.emptySlots).toBe(1)
+  })
+})
+
+describe('sharing a project (#415)', () => {
+  const model = (over: Partial<ProjectsInput> = {}) =>
+    projectsModel(
+      input({
+        plan: 'home',
+        reportedLimit: 5,
+        local: [],
+        server: [
+          server('p1', { name: 'One' }),
+          server('mgr', { role: 'manage', owner: { ownerType: 'user', ownerId: 'them' } }),
+          server('rd', { role: 'read', owner: { ownerType: 'user', ownerId: 'them' } }),
+        ],
+        ...over,
+      }),
+    )
+
+  it('is the owner’s and a manager’s, and not offered to a reader', () => {
+    expect(byKey(model(), 'project_p1').actions.share).toEqual(ok)
+    expect(byKey(model(), 'project_mgr').actions.share).toEqual(ok)
+    expect(byKey(model(), 'project_rd').actions.share).toEqual(na)
+  })
+
+  it('needs the server', () => {
+    expect(byKey(model({ online: false }), 'project_p1').actions.share).toEqual(no('offline'))
   })
 })
