@@ -16,14 +16,9 @@
 
 import { DOCUMENT_PREFIX, documentTypeOf } from '../documents/ids.js'
 import type { Revision } from '../sync/merge.js'
+import { DRAWING_ID_PREFIX } from './drawing-id.js'
 
-/**
- * The id prefix of a layout's drawing, separator included.
- *
- * The one place it is spelled: the routine pull's selector (`ui/sync/replication.ts`) names it
- * to leave drawings on the server, and the data layer derives each drawing's id from it.
- */
-export const DRAWING_ID_PREFIX = 'drawing:'
+export { DRAWING_ID_PREFIX }
 
 /** The attachment names a drawing holds. */
 export const PLAN_ATTACHMENT = 'plan.svg'

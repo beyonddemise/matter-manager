@@ -24,7 +24,7 @@
  * `127.0.0.1` and `[::1]`: a development or CI container, never a deployment. The credentials
  * come from the environment rather than the arguments, which `ps` shows to every local user.
  */
-import { ROUTINE_PULL_SELECTOR } from '../frontend/src/ui/sync/replication.ts'
+import { ROUTINE_PULL_SELECTOR } from '../frontend/src/domain/layouts/drawing-id.ts'
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
 
