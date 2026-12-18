@@ -2181,6 +2181,10 @@
   <source>Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Account, Manage billing.</source>
   <target>Ihre letzte Zahlung ist nicht eingegangen. Bleibt sie aus, endet Ihr Tarif und Ihre Projekte auf dem Server sind nur noch lesbar. Aktualisieren Sie Ihre Zahlungsmethode unter „Konto“, „Abrechnung verwalten“.</target>
 </trans-unit>
+<trans-unit id="s0d66125baa6ff52a">
+  <source>Couldn’t look this code up</source>
+  <target>Dieser Code konnte nicht nachgeschlagen werden</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

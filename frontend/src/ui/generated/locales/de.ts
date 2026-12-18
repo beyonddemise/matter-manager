@@ -34,6 +34,7 @@
 's0921904a26cb7e76': `Nur der Eigentümer oder ein Verwalter kann das ändern`,
 's0bb3051313c3ec34': `Jemanden einladen`,
 's0c076d6d66e17327': `Dieser Export ist mit einem Passwort geschützt. Es wurde nichts importiert.`,
+'s0d66125baa6ff52a': `Dieser Code konnte nicht nachgeschlagen werden`,
 's0d7644c23c3661d1': `PDF exportieren`,
 's0e0a962e81f739c7': `Zusammenführen`,
 's0e916eb4727d306c': str`Ihr Abonnement endet am ${0}.`,

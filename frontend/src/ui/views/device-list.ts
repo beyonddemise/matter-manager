@@ -22,6 +22,7 @@ import {
   isWithinRoom,
   LABEL_STOCKS,
   type LabelStock,
+  MAKER_LOOKUP_FAILED,
   MAKER_NOT_LISTED,
   MAKER_NOT_LOOKED_UP,
   MAKER_UNKNOWN,
@@ -578,8 +579,10 @@ export class DeviceListView extends LitElement {
           ? html`<small class="app-empty" data-catalog="unknown">${msg('Manufacturer unknown')}</small>`
           : html`<small class="app-empty" data-catalog="not-looked-up">${msg('Not looked up yet')}</small>`
       case 'missing':
-      case 'unusable':
         return html`<small class="app-empty" data-catalog="not-listed">${msg('Not in the CSA ledger')}</small>`
+      case 'unusable':
+        // The catalogue refused the code (400/422): nothing is known about the ledger (#427).
+        return html`<small class="app-empty" data-catalog="unusable">${msg('Couldn’t look this code up')}</small>`
       case 'test-vendor':
         return html`<small class="app-empty" data-catalog="test-vendor">${msg('Test vendor')}</small>`
       default:
@@ -670,6 +673,7 @@ export class DeviceListView extends LitElement {
   private makerLabel(value: string): string {
     if (value === MAKER_NOT_LOOKED_UP) return msg('Not looked up yet')
     if (value === MAKER_NOT_LISTED) return msg('Not in the CSA ledger')
+    if (value === MAKER_LOOKUP_FAILED) return msg('Couldn’t look this code up')
     if (value === MAKER_UNKNOWN) return msg('Manufacturer unknown')
     if (value === TEST_VENDOR_NAME) return msg('Test vendor')
     return value
