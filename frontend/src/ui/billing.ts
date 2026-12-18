@@ -109,6 +109,15 @@ export function isBilling(value: unknown): value is Billing {
 }
 
 /**
+ * Whether the subscription's last payment failed while Stripe still retries it (`past_due`,
+ * #429). The plan still holds, but an unpaid end comes with no scheduled change to announce it,
+ * so the projects page warns on this instead. `unpaid` is not it: by then the plan has lapsed.
+ */
+export function paymentDueOf(billing: Billing | undefined): boolean {
+  return billing?.status === 'past_due'
+}
+
+/**
  * The scheduled plan change, when the subscription reports a readable one: a plan this build
  * knows and an instant that parses. Anything else reads as nothing scheduled, since announcing a
  * change on a guess would be worse than announcing none.

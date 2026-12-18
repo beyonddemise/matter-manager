@@ -160,7 +160,15 @@ function paymentProblem(billing: Billing): TemplateResult | typeof nothing {
   if (billing.status !== 'past_due' && billing.status !== 'unpaid') return nothing
   return html`<wa-callout variant="warning" data-billing-payment>
     <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
-    ${msg('Your last payment did not go through. Update your payment method under Manage billing.')}
+    ${
+      billing.status === 'past_due'
+        ? msg(
+            'Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Manage billing.',
+          )
+        : msg(
+            'Your last payment did not go through. Update your payment method under Manage billing.',
+          )
+    }
   </wa-callout>`
 }
 

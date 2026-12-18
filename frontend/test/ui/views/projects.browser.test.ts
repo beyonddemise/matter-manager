@@ -2232,6 +2232,28 @@ describe('a project offered to the reader (#419)', () => {
   })
 })
 
+describe('a payment that did not go through (#429)', () => {
+  it('warns that the plan ends and projects turn read-only if it stays unpaid', async () => {
+    const view = await page({ plan: 'home', reportedLimit: 5, paymentDue: true })
+    const warning = find(view, 'wa-callout[data-payment-due]')
+    expect(warning.getAttribute('variant')).toBe('warning')
+    expect(text(warning)).toContain(
+      'If it stays unpaid, your plan ends and your projects on the server become read-only.',
+    )
+  })
+
+  it('says nothing while payments go through', async () => {
+    const view = await page({ plan: 'home', reportedLimit: 5 })
+    expect(view.querySelector('[data-payment-due]')).toBeNull()
+  })
+
+  it('says it in German, formally', async () => {
+    await activateLocale('de')
+    const view = await page({ plan: 'home', reportedLimit: 5, paymentDue: true })
+    expect(text(find(view, '[data-payment-due]'))).toContain('Bleibt sie aus, endet Ihr Tarif')
+  })
+})
+
 describe('handing a project over (#399)', () => {
   const named = project({ projectId: 'p1', dbName: 'project_p1', name: 'Villa' })
   const item = (view: ProjectsView, key: string, action: string) =>

@@ -121,6 +121,16 @@ export function transferUpgradeText(): string {
   return msg(str`Upgrade to ${planName(lowestPlanWith('transfer'))} to hand a project over`)
 }
 
+/**
+ * The warning a failed payment gets on the projects page (#429), and its consequence there: if
+ * it is never paid, the plan ends at once and the projects on the server become read-only.
+ */
+export function paymentDueText(): string {
+  return msg(
+    'Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Account, Manage billing.',
+  )
+}
+
 /** The actions the menu offers: every row action except opening and renaming, in menu order. */
 export type MenuAction = Exclude<keyof RowActions, 'open' | 'rename'>
 
