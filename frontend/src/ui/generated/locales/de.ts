@@ -297,6 +297,7 @@
 's947a8c4ce97bc054': `Dieser manuelle Kopplungscode ist fehlerhaft; eine seiner Gruppen enthält einen unmöglichen Wert.`,
 's953bc55ab48a4a73': `Neuen Code senden`,
 's9552eed7676996ac': `Passkey gelöscht.`,
+'s965e45c3e7912c5b': `Ihr Tarif ist kostenfrei, es gibt also nichts zu bezahlen. Wenn Sie ihn ändern möchten, kontaktieren Sie uns bitte.`,
 's96e557d8c59f7621': `Über Kopplungscode erfasst`,
 's974564539ea1cafa': `Seriennummer`,
 's977785dbf766b2c4': `Alles bleibt nutzbar, aber neue Projekte können nicht angelegt werden.`,

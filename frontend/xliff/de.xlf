@@ -2005,6 +2005,10 @@
   <source>The project on the server stays as it is until your plan changes. Then it becomes read-only, is archived later, and stays readable by its members until the server deletes it.</source>
   <target>Das Projekt auf dem Server bleibt, wie es ist, bis Ihr Tarif wechselt. Dann wird es schreibgeschützt, später archiviert und bleibt für seine Mitglieder lesbar, bis der Server es löscht.</target>
 </trans-unit>
+<trans-unit id="s965e45c3e7912c5b">
+  <source>Your plan is complimentary, so there is nothing to pay. To change it, please contact us.</source>
+  <target>Ihr Tarif ist kostenfrei, es gibt also nichts zu bezahlen. Wenn Sie ihn ändern möchten, kontaktieren Sie uns bitte.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

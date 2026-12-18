@@ -34,7 +34,12 @@ import { afterReadOnlyText } from './projects-text.js'
 
 /** Why the last Checkout or portal request did not send the browser to Stripe. */
 export type BillingProblem =
-  'signed-out' | 'already-subscribed' | 'no-billing-account' | 'rate-limited' | 'unavailable'
+  | 'signed-out'
+  | 'already-subscribed'
+  | 'complimentary'
+  | 'no-billing-account'
+  | 'rate-limited'
+  | 'unavailable'
 
 /**
  * The problem an outcome is, or `undefined` for a redirect. `not-offered` reads as unavailable:
@@ -51,6 +56,8 @@ const PROBLEMS: Readonly<Record<BillingProblem, () => string>> = {
   'signed-out': () => msg('Your session has ended. Please sign in again.'),
   'already-subscribed': () =>
     msg('You already have a subscription. Change it under Manage billing.'),
+  complimentary: () =>
+    msg('Your plan is complimentary, so there is nothing to pay. To change it, please contact us.'),
   'no-billing-account': () => msg('There is no subscription to manage yet.'),
   'rate-limited': () => msg('Too many attempts. Please wait a minute and try again.'),
   unavailable: () => msg('Billing could not be reached. Please try again.'),

@@ -758,8 +758,8 @@ export class AppShell extends LitElement implements ViewHost {
 
   /**
    * The account page's Checkout and portal calls, with what the shell does about their answers:
-   * an offer that went stale is read again, and an account Stripe already bills has its profile
-   * reread so Manage billing appears where Subscribe was.
+   * an offer that went stale is read again, and an account Stripe already bills, or one with a
+   * complimentary plan, has its profile reread so the page shows the plan it is on.
    */
   private billingActions: BillingActions = {
     checkout: (plan) => this.startBillingSession((api) => api.checkout(plan)),
@@ -771,7 +771,10 @@ export class AppShell extends LitElement implements ViewHost {
   ): Promise<SessionOutcome> {
     const outcome = await start(this.billing ?? billingClient())
     if (outcome.kind === 'not-offered') void this.loadBillingOffer()
-    if (outcome.kind === 'already-subscribed') void this.rereadProfile()
+    // Either answer means the cached profile is behind the server: a subscription, or a
+    // complimentary grant (#431), that the page does not show yet.
+    if (outcome.kind === 'already-subscribed' || outcome.kind === 'complimentary')
+      void this.rereadProfile()
     return outcome
   }
 

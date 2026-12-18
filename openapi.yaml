@@ -659,6 +659,9 @@ paths:
 
         A `plan` change is a plan switch for the caller's own projects, exactly as `PUT /customer`
         is for the named account's (#57).
+
+        **Not on a complimentary account (#116).** Its plan changes only with its complimentary
+        grant, so a `plan` here is refused with 409 `complimentary` — even the plan it already has.
       requestBody:
         # Not `required`, because the handler does not require one: every field is optional, so
         # an empty body is a PATCH that changes nothing and is answered 200 with the profile as
@@ -709,6 +712,13 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '409':
+          description: |
+            `complimentary` — the caller's account is complimentary (#116), so `plan` is not
+            accepted. As with the 403, **nothing in the request was applied**.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/AccountIsComplimentary' }
 
   /profile/devicekeys:
     put:
@@ -754,8 +764,8 @@ paths:
       tags: [admin]
       summary: List every account with its plan, a page at a time
       description: |
-        What an operator sees per user: the plan, and the plan waited for when the account is on
-        the waitlist. Ordered by plan (`free`, `home`, `pro` — the `by_plan` view's key, which is
+        What an operator sees per user: the plan, the plan waited for when the account is on
+        the waitlist, and the complimentary grant when the account has one (#116). Ordered by plan (`free`, `home`, `pro` — the `by_plan` view's key, which is
         the plan the record *reads as*, so a mis-cased or unknown stored value sorts where it is
         listed), then by record id within a plan.
 
@@ -843,6 +853,9 @@ paths:
         brings back projects the grace archived, most recently changed first while there is room;
         never one the owner archived. Sending the plan the account already has repeats the
         adjustment and changes nothing that is already in line.
+
+        **Not on a complimentary account (#116).** Its plan changes only with its complimentary
+        grant, so this operation refuses it with 409 `complimentary`, whatever the plan sent.
       requestBody:
         required: true
         content:
@@ -892,6 +905,13 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '409':
+          description: |
+            `complimentary` — the named account is complimentary (#116); nothing was written.
+            Decided after the role and the body, so a non-operator still gets the 403.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/AccountIsComplimentary' }
 
   /admin/users/diverged:
     get:
@@ -1180,6 +1200,9 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409':
           description: |
+            `complimentary` — the account is complimentary (#116): it pays nothing, and an operator
+            changes its plan. Decided before Stripe is asked about a subscription.
+
             `already-subscribed` — Stripe lists a subscription for this account that can still
             charge: live (active, trialing or past-due), first payment pending (incomplete), an
             open invoice (unpaid) or resumable (paused). Change it in the portal
@@ -2619,6 +2642,41 @@ components:
           type: string
           format: date-time
           description: Present exactly when `planRequested` is.
+        complimentary:
+          $ref: '#/components/schemas/Complimentary'
+
+    Complimentary:
+      type: object
+      description: |
+        A paid plan an operator granted free of charge (#116). Present only while the account is
+        complimentary; while it is, the account's `plan` is this `plan`: Stripe events never
+        change it, and the plain plan paths (`PUT /customer`, an operator's `PATCH /profile`,
+        `POST /billing/checkout`) answer 409 `complimentary`. Optional fields are absent when
+        they were never stored.
+      required: [plan]
+      properties:
+        plan:
+          type: string
+          enum: [home, pro]
+        grantedBy:
+          type: string
+          description: |
+            The operator who granted it, or `migration` for a paid plan set by hand before
+            complimentary plans existed and converted when #116 was deployed.
+        grantedAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+          description: Why it was granted; `migrated` for the converted ones.
+        endsAt:
+          type: string
+          format: date-time
+          description: When a scheduled end or lowering takes effect. Absent while none is scheduled.
+        endsTo:
+          type: string
+          enum: [free, home]
+          description: The plan from `endsAt` on. Present exactly when `endsAt` is.
 
     ProjectSummary:
       type: object
@@ -2800,6 +2858,24 @@ components:
         reason:
           type: string
           const: already-on-plan
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
+    AccountIsComplimentary:
+      type: object
+      description: |
+        A plan change or a Checkout was refused: the account is complimentary (#116), so its plan
+        changes only with its complimentary grant.
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: complimentary
           description: >-
             Pinned, so a handler that renamed it or stopped sending it fails the contract check
             rather than silently becoming a refusal no client recognises.
