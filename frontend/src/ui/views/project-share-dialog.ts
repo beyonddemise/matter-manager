@@ -54,6 +54,14 @@ export function roleText(role: Member['role']): string {
   }
 }
 
+/**
+ * Whether two addresses name the same person, as the server folds them: case and surrounding
+ * space do not count.
+ */
+function sameAddress(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
 /** The people a project holds against its owner's member limit: everybody but the owner. */
 export function countedMembers(members: readonly Member[]): number {
   return members.filter((member) => member.role !== 'owner').length
@@ -209,6 +217,14 @@ export class ProjectShareDialog extends LitElement {
     if (deps === undefined || projectId === undefined || this.busy) return
     const opening = this.opening
     const change: MemberChange = { email: this.email.trim(), role: this.role }
+    // The same route changes an existing member's role, which this dialog does not offer: an
+    // address already on the project is told so and nothing is sent.
+    const present = this.members?.find((member) => sameAddress(member.email, change.email))
+    if (present !== undefined) {
+      this.invited = undefined
+      this.problem = msg(str`${change.email} already has access (${roleText(present.role)}).`)
+      return
+    }
     this.busy = true
     this.problem = undefined
     this.invited = undefined

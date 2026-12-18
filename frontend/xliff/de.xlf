@@ -2125,6 +2125,10 @@
   <source>People: <x id="0" equiv-text="${counted}"/> of <x id="1" equiv-text="${limit}"/></source>
   <target>Personen: <x id="0" equiv-text="${counted}"/> von <x id="1" equiv-text="${limit}"/></target>
 </trans-unit>
+<trans-unit id="s91be9515de7064fa">
+  <source><x id="0" equiv-text="${change.email}"/> already has access (<x id="1" equiv-text="${roleText(present.role)}"/>).</source>
+  <target><x id="0" equiv-text="${change.email}"/> hat bereits Zugriff (<x id="1" equiv-text="${roleText(present.role)}"/>).</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

@@ -251,6 +251,16 @@ describe('sharing a project (#415)', () => {
     expect(field.value).toBe('')
   })
 
+  it('never changes an existing member’s access through Invite', async () => {
+    const element = await dialog(5)
+    await fill(element, 'P1@Example.org', 'manage')
+    ;(element.querySelector('[data-send-invite]') as HTMLElement).click()
+    await element.updateComplete
+
+    expect(invited).toEqual([])
+    expect(problem(element)).toBe('P1@Example.org already has access (Can edit).')
+  })
+
   it('says it in German, formally', async () => {
     await activateLocale('de')
     members = people(2)

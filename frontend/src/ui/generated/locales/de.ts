@@ -306,6 +306,7 @@
 's91138a060df28f80': `Verknüpft`,
 's91951c396ca2a7f9': str`Kopplung: ${0}`,
 's91a4365d1be7c4d3': str` (${0} angezeigt)`,
+'s91be9515de7064fa': str`${0} hat bereits Zugriff (${1}).`,
 's91dc3ada29474cd0': `Diesen Raum mit allen Unterräumen exportieren`,
 's91ef076d6e6d98f0': `Das Projekt konnte auf diesem Gerät nicht gespeichert werden. Es wurde nichts importiert.`,
 's9216e1c994355813': `Anmeldung ausstehend`,
