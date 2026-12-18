@@ -110,14 +110,3 @@ export async function preparePlan(file: Blob): Promise<PlanChoice> {
     },
   }
 }
-
-/**
- * The `wovenFrom` an import stores: no hash at all, so it differs from every hash a weave
- * computes and the first writer to open the layout regenerates `woven.svg` (#143 PR 7).
- *
- * Why not weave at import: the weave (`weave.ts`) is PR 7's. Until then the woven copy an import
- * stores is the sanitised plan itself, which is what "the plan plus an empty device group" shows
- * anyway, and which the sanitiser would reduce to the plan in any case. A stale woven copy is
- * regenerated, never treated as data (spec, *Who writes what*).
- */
-export const NOT_WOVEN = ''

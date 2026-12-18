@@ -28,6 +28,7 @@ const EXPECTED: ReadonlyArray<
   ['ID_SEPARATOR', 'string'],
   ['idRange', 'function'],
   ['uuidOf', 'function'],
+  ['isSafeUuid', 'function'],
   ['newestSchemaOf', 'function'],
   ['SCHEMA_MARKER_PREFIX', 'string'],
   ['SCHEMA_VERSION', 'number'],
@@ -150,6 +151,13 @@ const EXPECTED: ReadonlyArray<
   ['PLAN_ATTACHMENT', 'string'],
   ['WOVEN_ATTACHMENT', 'string'],
   ['wovenDeviceOf', 'function'],
+  ['wovenPlacements', 'function'],
+  // placing (#143, PR 7)
+  ['pointOnPlan', 'function'],
+  ['planCentre', 'function'],
+  ['nudged', 'function'],
+  ['planPercent', 'function'],
+  ['placementsAfter', 'function'],
   // room paths
   ['ROOM_PATH_SEPARATOR', 'string'],
   ['RoomPathError', 'function'],

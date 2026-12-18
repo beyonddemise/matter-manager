@@ -41,6 +41,7 @@ export class LeaveDialog extends LitElement {
     open: { state: true },
     draft: { state: true },
     discardLabel: { attribute: false },
+    message: { attribute: false },
   }
 
   /** Whether the question is on screen. */
@@ -52,6 +53,11 @@ export class LeaveDialog extends LitElement {
    * reopened draft discards only the changes, and the draft stays (#358).
    */
   declare discardLabel: string | undefined
+  /**
+   * What would be lost, when it is not a form's input: the layout view's unplaced positions
+   * (#143) are not "what you entered on this form".
+   */
+  declare message: string | undefined
 
   /** Answers the question on screen; set while it is. */
   private settle: ((choice: LeaveChoice) => void) | undefined
@@ -64,6 +70,7 @@ export class LeaveDialog extends LitElement {
     this.open = false
     this.draft = 'none'
     this.discardLabel = undefined
+    this.message = undefined
   }
 
   /**
@@ -111,7 +118,7 @@ export class LeaveDialog extends LitElement {
         }}
       >
         <div class="wa-stack wa-gap-m">
-          <p>${msg('What you entered on this form has not been saved. If you leave, it is lost.')}</p>
+          <p>${this.message ?? msg('What you entered on this form has not been saved. If you leave, it is lost.')}</p>
           ${draft === 'offer' ? html`<p>${msg('Save it as a draft to finish it later.')}</p>` : ''}
           ${
             typeof draft === 'object'

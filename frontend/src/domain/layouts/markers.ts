@@ -13,6 +13,7 @@ import { uuidOf } from '../documents/ids.js'
 import type { StoredDevice } from '../documents/types.js'
 import { isWithinRoom } from '../rooms/path.js'
 import type { LayoutHead, ViewBox } from './head.js'
+import { type WovenDevice, wovenDeviceOf } from './woven-device.js'
 
 /** Where a marker sits in its box, in percent from the box's left and top edges. */
 export interface MarkerOffset {
@@ -116,4 +117,37 @@ export function layoutsPlacing(
   return heads
     .filter((head) => inRoomOf(head, device) && positionOn(head, device) !== undefined)
     .sort((a, b) => compare(a.title, b.title))
+}
+
+/** One device as the woven copy carries it: its woven fields and its position in user units. */
+export interface WovenPlacement {
+  readonly device: WovenDevice
+  readonly x: number
+  readonly y: number
+}
+
+/**
+ * The placements the woven copy carries (spec, *The woven copy*): exactly the markers the view
+ * shows, by the same rule as {@link layoutDevices}, projected onto {@link WovenDevice}.
+ *
+ * Sorted by device id in code-point order, not by name: the order is an input of `wovenFrom` and
+ * of the woven bytes, and it must not depend on the reader's locale, or two writers in different
+ * languages would never agree that the copy is current. A device whose id cannot be linked to is
+ * left out (`wovenDeviceOf`).
+ */
+export function wovenPlacements(
+  head: LayoutHead,
+  devices: readonly StoredDevice[],
+): readonly WovenPlacement[] {
+  const woven: WovenPlacement[] = []
+  for (const device of devices) {
+    if (!inRoomOf(head, device)) continue
+    const position = positionOn(head, device)
+    const projected = position === undefined ? undefined : wovenDeviceOf(device)
+    if (position === undefined || projected === undefined) continue
+    woven.push({ device: projected, x: position.x, y: position.y })
+  }
+  return woven.sort((a, b) =>
+    a.device.uuid < b.device.uuid ? -1 : a.device.uuid > b.device.uuid ? 1 : 0,
+  )
 }

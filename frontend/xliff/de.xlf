@@ -2544,6 +2544,49 @@
   <source>The plans could not be downloaded. Try again when this device is online.</source>
   <target>Die Pläne konnten nicht heruntergeladen werden. Versuchen Sie es erneut, wenn dieses Gerät online ist.</target>
 </trans-unit>
+<trans-unit id="s756a78f474c18879">
+  <source>The devices you moved on this plan have not been saved. If you leave, the moves are lost.</source>
+  <target>Die Geräte, die Sie auf diesem Plan verschoben haben, sind noch nicht gespeichert. Wenn Sie die Seite verlassen, gehen die Änderungen verloren.</target>
+</trans-unit>
+<trans-unit id="s58114ab226be2ebd">
+  <source>The positions are saved.</source>
+  <target>Die Positionen sind gespeichert.</target>
+</trans-unit>
+<trans-unit id="s1446d5d3d78ab9f7">
+  <source>Place devices</source>
+  <target>Geräte platzieren</target>
+</trans-unit>
+<trans-unit id="sc6e7b9bbc5a7f89a">
+  <source>Choose a device, then click the plan or move it with the arrow keys. Shift moves it further, Enter keeps it there, Escape puts it back and Delete takes it off the plan.</source>
+  <target>Wählen Sie ein Gerät und klicken Sie dann auf den Plan oder verschieben Sie es mit den Pfeiltasten. Mit Umschalt bewegen Sie es weiter, Eingabe behält die Position, Escape setzt es zurück und Entf nimmt es vom Plan.</target>
+</trans-unit>
+<trans-unit id="s9f4903bbe6ea0b34">
+  <source>The positions were not saved. Try again.</source>
+  <target>Die Positionen wurden nicht gespeichert. Versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="sb82632bebb50c308">
+  <source>Save positions</source>
+  <target>Positionen speichern</target>
+</trans-unit>
+<trans-unit id="s379c18aec5654894">
+  <source>Move</source>
+  <target>Verschieben</target>
+</trans-unit>
+<trans-unit id="s60f6eb5fe638dd00">
+  <source><x id="0" equiv-text="${name}"/>, <x id="1" equiv-text="${percent.format(across / 100)}"/> across, <x id="2" equiv-text="${percent.format(down / 100)}"/> down</source>
+  <target><x id="0" equiv-text="${name}"/>, <x id="1" equiv-text="${percent.format(across / 100)}"/> von links, <x id="2" equiv-text="${percent.format(down / 100)}"/> von oben</target>
+  <note from="lit-localize">Announced after each move while placing: how far across and down the plan.</note>
+</trans-unit>
+<trans-unit id="s2cdfee1b90b09291">
+  <source><x id="0" equiv-text="${name}"/>, removed from the plan</source>
+  <target><x id="0" equiv-text="${name}"/>, vom Plan genommen</target>
+  <note from="lit-localize">Announced when a device is taken off a plan while placing.</note>
+</trans-unit>
+<trans-unit id="s35a89c37efdb14d9">
+  <source><x id="0" equiv-text="${where}"/>, at the edge of the plan</source>
+  <target><x id="0" equiv-text="${where}"/>, am Rand des Plans</target>
+  <note from="lit-localize">Appended when an arrow key cannot move a marker further.</note>
+</trans-unit>
 </body>
 </file>
 </xliff>

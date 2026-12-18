@@ -1,15 +1,23 @@
 import '../layouts/plan-canvas.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit'
+import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from 'lit/directives/style-map.js'
-import type { DrawingFetch, ProjectRepositories } from '../../data/index.js'
+import type { DrawingFetch, ProjectRepositories, StoredDrawing } from '../../data/index.js'
 import {
   documentId,
+  drawingIdOf,
+  isSafeUuid,
   type LayoutHead,
   layoutDevices,
   type PlacedDevice,
+  type PlanPosition,
+  placementsAfter,
+  planPercent,
+  pointOnPlan,
   type StoredDevice,
   uuidOf,
+  wovenPlacements,
 } from '../../domain/index.js'
 import { drawingFetch } from '../composition.js'
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
@@ -20,9 +28,14 @@ import {
 } from '../db/project-database.js'
 import { displayOrder, getLocale } from '../i18n/localization.js'
 import { refusedChangeMessage, type WriteRefusal, writeRefusalOf } from '../i18n/problems.js'
+import { PlacingSession } from '../layouts/placing-session.js'
 import type { PlanCanvas } from '../layouts/plan-canvas.js'
 import { deleteNeedsConnectionText } from '../layouts/plan-messages.js'
+import { wovenCopy, wovenFromOf } from '../layouts/weave.js'
+import { LEAVE_GUARD, type LeaveGuard } from '../leave-guard.js'
 import { draftTag, shownName } from './draft-marker.js'
+import type { LeaveDialog } from './leave-dialog.js'
+import './leave-dialog.js'
 import { projectLine } from './project-line.js'
 import { roomBreadcrumb } from './room-breadcrumb.js'
 
@@ -52,6 +65,9 @@ type PlanState =
   | 'unshowable'
   | 'viewer-unavailable'
 
+/** The pointer events after which a drag is over, wherever they are sent. */
+const DRAG_ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'] as const
+
 /**
  * One layout, `#/layouts/:id` (#143, spec *Viewing*): the plan with a marker per placed device,
  * and beside it, or below it on a phone, the same devices as ordinary links.
@@ -64,11 +80,21 @@ type PlanState =
  * reach them. The canvas has the `viewBox`'s aspect ratio and the plan is drawn `xMidYMid meet`,
  * so a position in user units is a plain percentage of the box (`markerOffset`).
  *
- * Placing (PR 7) and export (PR 8) are not here yet: this is the view mode.
+ * **Placing** (spec, *Placing*) switches the same page into an editing mode for writers: the
+ * markers become buttons, every device in the room gets a Place or Move button, and a marker
+ * moves by pointer (a drag, or select and then click the plan) or by keyboard (arrows, Shift for
+ * ten times the step, Enter, Escape, Delete), each move announced in a polite live region. The
+ * working set is in memory (`PlacingSession`) until Save, which writes the drawing with
+ * `woven.svg` regenerated, then the head. Leaving with unsaved changes asks first (`LeaveGuard`).
+ *
+ * **A stale woven copy is regenerated when a writer opens the layout** (spec, *Who writes
+ * what*), never per move: a plan can be 1 MB and every revision stores it again.
+ *
+ * Export (PR 8) is not here yet.
  *
  * @module
  */
-export class LayoutView extends LitElement {
+export class LayoutView extends LitElement implements LeaveGuard {
   /** Light DOM, so Web Awesome's global utility classes reach this markup. */
   protected override createRenderRoot(): HTMLElement {
     return this
@@ -87,6 +113,10 @@ export class LayoutView extends LitElement {
     confirmingDelete: { state: true },
     busy: { state: true },
     refused: { state: true },
+    session: { state: true },
+    announcement: { state: true },
+    saving: { state: true },
+    saveFailure: { state: true },
   }
 
   /** The layout's uuid from the route: `#/layouts/<uuid>`, without the `layout:` prefix. */
@@ -111,6 +141,13 @@ export class LayoutView extends LitElement {
    * drawing had to be fetched first and could not be.
    */
   declare refused: WriteRefusal | 'storage' | 'offline' | undefined
+  /** The placing session, while the page is in placing mode; `undefined` in view mode. */
+  declare session: PlacingSession | undefined
+  /** What the placing live region says: the last move, in words. */
+  declare announcement: string
+  declare saving: boolean
+  /** Why the last Save wrote nothing: refused by the project, or by storage. */
+  declare saveFailure: WriteRefusal | 'storage' | undefined
 
   constructor() {
     super()
@@ -125,6 +162,10 @@ export class LayoutView extends LitElement {
     this.confirmingDelete = false
     this.busy = false
     this.refused = undefined
+    this.session = undefined
+    this.announcement = ''
+    this.saving = false
+    this.saveFailure = undefined
   }
 
   private resolved: ProjectRepositories | undefined
@@ -161,6 +202,9 @@ export class LayoutView extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback()
+    this.setAttribute(LEAVE_GUARD, '')
+    window.addEventListener('beforeunload', this.onBeforeUnload)
+    for (const type of DRAG_ENDS) document.addEventListener(type, this.onPointerGone)
     window.addEventListener(PROJECT_CHANGED, this.onProjectChanged)
     window.addEventListener(PROJECT_DATA_CHANGED, this.onDataChanged)
     window.addEventListener('online', this.onOnline)
@@ -170,6 +214,8 @@ export class LayoutView extends LitElement {
     window.removeEventListener(PROJECT_CHANGED, this.onProjectChanged)
     window.removeEventListener(PROJECT_DATA_CHANGED, this.onDataChanged)
     window.removeEventListener('online', this.onOnline)
+    window.removeEventListener('beforeunload', this.onBeforeUnload)
+    for (const type of DRAG_ENDS) document.removeEventListener(type, this.onPointerGone)
     super.disconnectedCallback()
   }
 
@@ -187,7 +233,9 @@ export class LayoutView extends LitElement {
     const generation = this.generation
     canvas.showPlan(bytes).then(
       (result) => {
-        if (generation === this.generation) this.plan = result.ok ? 'shown' : 'unshowable'
+        if (generation !== this.generation) return
+        this.plan = result.ok ? 'shown' : 'unshowable'
+        if (result.ok) this.placeIfAsked()
       },
       () => {
         // Only the sanitiser's `import()` can reject here; the plan is on this device, so this
@@ -207,6 +255,7 @@ export class LayoutView extends LitElement {
     this.planBytes = undefined
     this.confirmingDelete = false
     this.refused = undefined
+    this.endPlacing()
     void this.readHead(generation).then((found) => {
       if (found && generation === this.generation) void this.openPicture(generation)
     })
@@ -253,12 +302,12 @@ export class LayoutView extends LitElement {
     try {
       const here = await layouts.drawing(id)
       if (generation !== this.generation) return
-      if (here !== undefined) return this.showPicture(here.plan)
+      if (here !== undefined) return this.showPicture(here, generation)
       this.plan = 'downloading'
       const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
       const opened = await layouts.openDrawing(id, fetch)
       if (generation !== this.generation) return
-      if (opened.kind === 'local') this.showPicture(opened.drawing.plan)
+      if (opened.kind === 'local') this.showPicture(opened.drawing, generation)
       // Spelled out per kind: only `unavailable` may wait for the network; the others never show.
       else if (opened.kind === 'unavailable') this.plan = 'offline'
       else this.plan = opened.kind
@@ -269,11 +318,41 @@ export class LayoutView extends LitElement {
     }
   }
 
-  /** Puts the canvas on the page; {@link updated} gives it the bytes. */
-  private showPicture(bytes: Uint8Array): void {
-    this.planBytes = bytes
+  /**
+   * Puts the canvas on the page; {@link updated} gives it the bytes. A writer also brings a stale
+   * woven copy up to date meanwhile.
+   */
+  private showPicture(drawing: StoredDrawing, generation: number): void {
+    this.planBytes = drawing.plan
     this.plan = 'rendering'
     this.requestUpdate()
+    if (projectIsEditable()) void this.regenerateIfStale(drawing, generation)
+  }
+
+  /**
+   * Rewrites `woven.svg` when the stored `wovenFrom` differs from what this device computes (spec,
+   * *Who writes what*): a device renamed, completed or moved since the last save, or a copy no
+   * weave wrote.
+   *
+   * The hash is compared first, so a current copy costs one SHA-256 of a few hundred bytes and
+   * no sanitising. Best effort and silent: a locked project, a newer schema or a revision that
+   * arrived meanwhile refuses the write, and the copy is simply regenerated next time; the page
+   * never renders `woven.svg`, so nothing on screen depends on it. Never logged, since the error
+   * may carry the plan's title.
+   */
+  private async regenerateIfStale(drawing: StoredDrawing, generation: number): Promise<void> {
+    const head = this.head
+    if (head === undefined) return
+    try {
+      const devices = this.devices
+      const wovenFrom = await wovenFromOf(head.plan.digest, wovenPlacements(head, devices))
+      if (wovenFrom === drawing.wovenFrom) return
+      const copy = await wovenCopy(drawing.plan, head, devices)
+      if (copy === undefined || generation !== this.generation) return
+      await this.repos().layouts.saveWoven(drawing, copy.woven, copy.wovenFrom)
+    } catch {
+      // See above: regenerated the next time a writer opens this layout.
+    }
   }
 
   /** Deletes a layout whose drawing is gone or unshowable: its drawing first, then its head. */
@@ -296,6 +375,293 @@ export class LayoutView extends LitElement {
     }
   }
 
+  // ---- Placing ------------------------------------------------------------------------------
+
+  /** Asks the browser to confirm a reload or a closed tab while placing holds unsaved moves. */
+  private readonly onBeforeUnload = (event: BeforeUnloadEvent): void => {
+    if (this.holdsInput()) event.preventDefault()
+  }
+
+  /**
+   * Ends a drag wherever its pointer was let go. A marker removed mid-drag (its device deleted or
+   * moved out by replication) takes the pointer capture with it, and the browser then sends the
+   * release, or `lostpointercapture`, to the document rather than to the marker; without this the
+   * session would keep that pointer as dragging and refuse every later drag.
+   */
+  private readonly onPointerGone = (event: Event): void => {
+    this.session?.endDrag((event as PointerEvent).pointerId)
+  }
+
+  /** Whether leaving now would lose a move that Save has not written. */
+  holdsInput(): boolean {
+    return this.session?.changed === true
+  }
+
+  /** Asks whether to leave with unsaved moves: Stay has the focus, so nothing goes by reflex. */
+  async confirmLeave(): Promise<boolean> {
+    const dialog = this.querySelector<LeaveDialog>('leave-dialog')
+    if (dialog === null) return true
+    dialog.message = msg(
+      'The devices you moved on this plan have not been saved. If you leave, the moves are lost.',
+    )
+    return (await dialog.ask()) === 'discard'
+  }
+
+  /** Lets the moves go, as the shell leaves the page. */
+  release(): void {
+    this.endPlacing()
+  }
+
+  /** Nothing to restore: the page has no history entries of its own. */
+  restoreAddress(): void {}
+
+  /**
+   * Starts placing when the address ends in `?place`, as the import dialog leaves it (spec,
+   * *Import*: "the app opens the new layout in placing mode"). The query is taken off without a
+   * navigation, so a reload or Back later opens the plan in view mode.
+   */
+  private placeIfAsked(): void {
+    const [path, query] = window.location.hash.split('?')
+    if (query !== 'place') return
+    window.history.replaceState(window.history.state, '', path)
+    if (this.head !== undefined && projectIsEditable()) this.startPlacing(this.head)
+  }
+
+  private startPlacing(head: LayoutHead): void {
+    this.session = new PlacingSession(head.viewBox)
+    this.announcement = ''
+    this.saveFailure = undefined
+  }
+
+  /**
+   * Back to view mode, every unsaved move dropped. A leave question still open is withdrawn (as
+   * `AddDeviceView.releaseAndLeave` does): after a save it would warn about moves already stored,
+   * and after Cancel about moves already gone, while holding every other navigation.
+   */
+  private endPlacing(): void {
+    this.querySelector<LeaveDialog>('leave-dialog')?.withdraw()
+    this.session = undefined
+    this.announcement = ''
+    this.saveFailure = undefined
+  }
+
+  /** The device with this uuid, among those read. */
+  private deviceOf(uuid: string): StoredDevice | undefined {
+    return this.devices.find((device) => uuidOf(device._id) === uuid)
+  }
+
+  /**
+   * Says where a device now is, in the polite live region (WCAG 4.1.3): "Kitchen light, 40%
+   * across, 25% down". Whole percent, in the interface's locale, because a screen-reader user
+   * places by proportion of the plan, not by the drawing's user units.
+   */
+  private announce(
+    head: LayoutHead,
+    uuid: string,
+    at: PlanPosition | undefined,
+    atEdge = false,
+  ): void {
+    const device = this.deviceOf(uuid)
+    const name = device === undefined ? uuid : shownName(device)
+    if (at === undefined) {
+      this.announcement = msg(str`${name}, removed from the plan`, {
+        desc: 'Announced when a device is taken off a plan while placing.',
+      })
+      return
+    }
+    const { across, down } = planPercent(head.viewBox, at)
+    const percent = new Intl.NumberFormat(getLocale(), { style: 'percent' })
+    const where = msg(
+      str`${name}, ${percent.format(across / 100)} across, ${percent.format(down / 100)} down`,
+      { desc: 'Announced after each move while placing: how far across and down the plan.' },
+    )
+    // An arrow that cannot move the marker would otherwise leave the text unchanged, and a live
+    // region says nothing when its text does not change: the key would seem to do nothing.
+    this.announcement = atEdge
+      ? msg(str`${where}, at the edge of the plan`, {
+          desc: 'Appended when an arrow key cannot move a marker further.',
+        })
+      : where
+  }
+
+  /** Moves focus to a device's marker once it is rendered, or to its list button without one. */
+  private async focusDevice(uuid: string): Promise<void> {
+    await this.updateComplete
+    // Escaped although only safe ids get here: a selector built from stored data must not be
+    // able to throw, or focus would be lost mid-placing.
+    const id = CSS.escape(uuid)
+    const target =
+      this.querySelector<HTMLElement>(`button[data-marker][data-device="${id}"]`) ??
+      this.querySelector<HTMLElement>(`[data-place="${id}"]`)
+    target?.focus()
+  }
+
+  /**
+   * The session, while it may take a move: not during a save. The save writes a snapshot of the
+   * session and then ends it, so a move accepted meanwhile would be dropped, under "saved".
+   */
+  private openSession(): PlacingSession | undefined {
+    return this.saving ? undefined : this.session
+  }
+
+  /** Selects a device from the list or a marker: it appears at the centre if it had no place. */
+  private selectDevice(head: LayoutHead, uuid: string): void {
+    const session = this.openSession()
+    // The rule `wovenDeviceOf` and `readLayoutHead` apply: an id a placement key cannot hold is
+    // never placed, so Save never writes a key every reader would drop.
+    if (session === undefined || !isSafeUuid(uuid)) return
+    const at = session.select(head, uuid)
+    this.announce(head, uuid, at)
+    this.requestUpdate()
+    void this.focusDevice(uuid)
+  }
+
+  /** The keys of a selected marker (spec, *Placing*, Keyboard). */
+  private onMarkerKey(head: LayoutHead, uuid: string, event: KeyboardEvent): void {
+    const session = this.openSession()
+    if (session === undefined || session.selected !== uuid) return
+    const arrows: Readonly<Record<string, readonly [-1 | 0 | 1, -1 | 0 | 1]>> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, -1],
+      ArrowDown: [0, 1],
+    }
+    const arrow = arrows[event.key]
+    if (arrow !== undefined) {
+      const from = session.positionOf(head, uuid)
+      const to = session.nudge(head, arrow[0], arrow[1], event.shiftKey)
+      this.announce(head, uuid, to, to !== undefined && to.x === from?.x && to.y === from?.y)
+    } else if (event.key === 'Enter') {
+      session.confirm()
+      this.announce(head, uuid, session.positionOf(head, uuid))
+    } else if (event.key === 'Escape') {
+      session.revert(head)
+      this.announce(head, uuid, session.positionOf(head, uuid))
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      session.remove(head)
+      this.announce(head, uuid, undefined)
+    } else {
+      return
+    }
+    // Handled: an arrow must not scroll the page, Enter must not click the marker again (which
+    // would select it anew), Escape must not close anything around the view.
+    event.preventDefault()
+    event.stopPropagation()
+    this.requestUpdate()
+    void this.focusDevice(uuid)
+  }
+
+  /** The position under a pointer, from the box the plan and its markers share. */
+  private pointerPosition(head: LayoutHead, event: MouseEvent): PlanPosition | undefined {
+    const box = this.querySelector('.app-plan')?.getBoundingClientRect()
+    if (box === undefined || box.width === 0 || box.height === 0) return undefined
+    return pointOnPlan(
+      head.viewBox,
+      (event.clientX - box.left) / box.width,
+      (event.clientY - box.top) / box.height,
+    )
+  }
+
+  /**
+   * A click or tap on the plan moves the selected device there: the single-pointer alternative
+   * to dragging (WCAG 2.5.7), so placing never requires a drag.
+   */
+  private onPlanClick(head: LayoutHead, event: MouseEvent): void {
+    const session = this.openSession()
+    const uuid = session?.selected
+    if (session === undefined || uuid === undefined) return
+    if ((event.target as Element).closest('[data-marker]') !== null) return
+    const at = this.pointerPosition(head, event)
+    if (at === undefined) return
+    session.moveTo(head, uuid, at)
+    this.announce(head, uuid, at)
+    this.requestUpdate()
+    void this.focusDevice(uuid)
+  }
+
+  /** A pointer pressed on a marker selects it and starts a drag, unless one is under way. */
+  private onMarkerPointerDown(head: LayoutHead, uuid: string, event: PointerEvent): void {
+    const session = this.openSession()
+    if (session === undefined || event.button !== 0 || !session.beginDrag(event.pointerId)) return
+    if (session.selected !== uuid) this.selectDevice(head, uuid)
+    // Captured, so the drag follows the pointer past the marker's edge and past the plan's.
+    // Synthetic events in tests have no active pointer to capture; nothing else depends on it.
+    try {
+      ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
+    } catch {}
+  }
+
+  private onMarkerPointerMove(head: LayoutHead, uuid: string, event: PointerEvent): void {
+    const session = this.openSession()
+    if (session === undefined || !session.drags(event.pointerId)) return
+    const at = this.pointerPosition(head, event)
+    if (at === undefined) return
+    session.moveTo(head, uuid, at)
+    this.requestUpdate()
+  }
+
+  /** The drag ends: announced once, where it landed, rather than at every pixel on the way. */
+  private onMarkerPointerUp(head: LayoutHead, uuid: string, event: PointerEvent): void {
+    const session = this.session
+    if (session === undefined || !session.drags(event.pointerId)) return
+    session.endDrag(event.pointerId)
+    this.announce(head, uuid, session.positionOf(head, uuid))
+  }
+
+  /**
+   * Saves the moves: the drawing, with `woven.svg` regenerated, then the head (spec, *Placing*).
+   *
+   * Drawing first, so a head is never newer than the copy woven from it: if the head's write then
+   * fails, the copy is merely ahead, and the next open regenerates it. Both are written on top of
+   * a fresh read: the head and the devices may have changed by replication while placing, and a
+   * write with the revision read when placing began would be refused as a conflict.
+   *
+   * The drawing is fetched first when online, best effort, so the regenerated copy is written on
+   * top of the server's latest revision rather than beside it (spec, *Fetching a drawing on
+   * demand*).
+   */
+  private async savePlacing(): Promise<void> {
+    const session = this.session
+    const id = this.layoutId()
+    if (session === undefined || id === undefined || this.saving) return
+    const generation = this.generation
+    const layouts = this.repos().layouts
+    this.saving = true
+    this.saveFailure = undefined
+    try {
+      if (navigator.onLine) {
+        const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
+        await fetch([drawingIdOf(id)]).catch(() => undefined)
+      }
+      const [fresh, devices, drawing] = await Promise.all([
+        layouts.get(id),
+        this.repos().devices.list(),
+        layouts.drawing(id),
+      ])
+      if (generation !== this.generation) return
+      // Deleted on another device meanwhile: there is no head left to save the moves into.
+      if (fresh === undefined) throw new Error('The layout is gone.')
+      const next: LayoutHead = {
+        ...fresh,
+        placements: placementsAfter(fresh, session.changes, new Date().toISOString(), devices),
+      }
+      const copy = drawing === undefined ? undefined : await wovenCopy(drawing.plan, next, devices)
+      if (drawing !== undefined && copy !== undefined && copy.wovenFrom !== drawing.wovenFrom) {
+        await layouts.saveWoven(drawing, copy.woven, copy.wovenFrom)
+      }
+      const saved = await layouts.save(next)
+      if (generation !== this.generation) return
+      this.head = saved
+      this.devices = devices
+      this.endPlacing()
+      this.announcement = msg('The positions are saved.')
+    } catch (error) {
+      if (generation === this.generation) this.saveFailure = writeRefusalOf(error) ?? 'storage'
+    } finally {
+      this.saving = false
+    }
+  }
+
   override render(): TemplateResult {
     if (!this.loaded) return html``
     const head = this.head
@@ -314,7 +680,10 @@ export class LayoutView extends LitElement {
         </div>
       `
     }
-    const { placed, unplaced } = layoutDevices(head, this.devices, displayOrder())
+    // While placing, the markers and the lists show the working set, not the stored head.
+    const shown =
+      this.session === undefined ? head : { ...head, placements: this.session.placements(head) }
+    const { placed, unplaced } = layoutDevices(shown, this.devices, displayOrder())
 
     return html`
       <div class="wa-stack wa-gap-l">
@@ -324,11 +693,73 @@ export class LayoutView extends LitElement {
           <span class="app-empty" data-layout-room>${roomBreadcrumb(head.room)}</span>
           ${projectLine(this.projectName)}
         </div>
+        ${this.renderPlacingBar(head)}
         <div class="wa-flank:end wa-align-items-start wa-gap-l app-layout">
           ${this.renderPicture(head, placed)}
-          ${this.renderList(placed, unplaced)}
+          ${this.renderList(head, placed, unplaced)}
+        </div>
+        <!-- Always present, so every move is announced (WCAG 4.1.3); read, not shown. -->
+        <div class="wa-visually-hidden" role="status" aria-live="polite" data-placing-status>
+          ${this.announcement}
         </div>
         ${this.renderDeleteDialog(head)}
+        <leave-dialog></leave-dialog>
+      </div>
+    `
+  }
+
+  /**
+   * Place devices, in view mode, for a writer once the plan is on screen; Save and Cancel, with
+   * how to place, in placing mode.
+   */
+  private renderPlacingBar(head: LayoutHead): TemplateResult | typeof nothing {
+    if (this.session === undefined) {
+      return this.plan === 'shown' && projectIsEditable()
+        ? html`<div class="wa-cluster">
+            <wa-button data-place-devices appearance="outlined" @click=${() => this.startPlacing(head)}>
+              <wa-icon slot="start" name="map"></wa-icon>
+              ${msg('Place devices')}
+            </wa-button>
+          </div>`
+        : nothing
+    }
+    return html`
+      <div class="wa-stack wa-gap-s" data-placing-bar>
+        <p class="app-empty">
+          ${msg('Choose a device, then click the plan or move it with the arrow keys. Shift moves it further, Enter keeps it there, Escape puts it back and Delete takes it off the plan.')}
+        </p>
+        ${
+          this.saveFailure === undefined
+            ? nothing
+            : html`<wa-callout variant="danger" data-placing-failure>
+                <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                ${
+                  this.saveFailure === 'storage'
+                    ? msg('The positions were not saved. Try again.')
+                    : refusedChangeMessage(this.saveFailure)
+                }
+              </wa-callout>`
+        }
+        <div class="wa-cluster wa-gap-s">
+          <wa-button
+            data-save-placing
+            variant="brand"
+            ?loading=${this.saving}
+            @click=${() => void this.savePlacing()}
+          >
+            <wa-icon slot="start" name="check"></wa-icon>
+            ${msg('Save positions')}
+          </wa-button>
+          <wa-button
+            data-cancel-placing
+            appearance="outlined"
+            ?disabled=${this.saving}
+            @click=${() => this.endPlacing()}
+          >
+            <wa-icon slot="start" name="xmark"></wa-icon>
+            ${msg('Cancel')}
+          </wa-button>
+        </div>
       </div>
     `
   }
@@ -342,10 +773,24 @@ export class LayoutView extends LitElement {
         <div role="status" data-plan-status>${this.statusText(head)}</div>
         ${
           drawn
-            ? html`<div class="app-plan">
+            ? html`<div
+                class="app-plan"
+                ?data-placing=${this.session !== undefined}
+                @click=${(event: MouseEvent) => this.onPlanClick(head, event)}
+              >
                 <mm-plan-canvas .label=${head.title}></mm-plan-canvas>
                 <div class="app-plan-markers" ?hidden=${this.plan !== 'shown'}>
-                  ${placed.map((entry) => this.renderMarker(entry))}
+                  ${repeat(
+                    placed,
+                    // Keyed by device: a rename or deletion arriving mid-drag reorders the
+                    // markers, and an unkeyed list would hand the captured button to another
+                    // device (security review of #461).
+                    (entry) => entry.device._id,
+                    (entry) =>
+                      this.session === undefined
+                        ? this.renderMarker(entry)
+                        : this.renderPlacingMarker(head, entry),
+                  )}
                 </div>
               </div>`
             : nothing
@@ -416,17 +861,81 @@ export class LayoutView extends LitElement {
     ></a>`
   }
 
-  /** The same devices as ordinary links, so anyone who cannot use the picture loses nothing. */
+  /**
+   * A marker in placing mode: a button, so Tab, Enter and Space behave as people expect, with the
+   * same 24 px minimum target as a link. The selected one carries a ring the plan cannot cover,
+   * since the markers live outside the canvas's shadow root.
+   *
+   * A native `<button>`, not `<wa-button>`, deliberately, as the spec says: the marker is a dot
+   * positioned and sized on the plan's overlay, the same box as the view mode's `<a>` marker, and
+   * a `<wa-button>` draws its own surface inside a shadow root (control height, padding, label)
+   * that would have to be undone through `::part(base)`. Its name is an `aria-label`, which on a
+   * `<wa-button>` host does not reach the inner button (found in PR 7's e2e run), and the drag
+   * captures the pointer on the element the events arrive at.
+   */
+  private renderPlacingMarker(
+    head: LayoutHead,
+    { device, left, top }: PlacedDevice,
+  ): TemplateResult {
+    const uuid = uuidOf(device._id) ?? ''
+    const draft = device.status === 'draft'
+    const name = shownName(device)
+    return html`<button
+      type="button"
+      class="app-plan-marker"
+      data-marker
+      data-device=${uuid}
+      ?data-draft=${draft}
+      ?data-selected=${this.session?.selected === uuid}
+      aria-label=${draft ? msg(str`${name}, draft`, { desc: 'A draft device on a plan.' }) : name}
+      title=${name}
+      style=${styleMap({ left: `${left}%`, top: `${top}%` })}
+      @click=${() => {
+        if (this.session?.selected !== uuid) this.selectDevice(head, uuid)
+      }}
+      @keydown=${(event: KeyboardEvent) => this.onMarkerKey(head, uuid, event)}
+      @pointerdown=${(event: PointerEvent) => this.onMarkerPointerDown(head, uuid, event)}
+      @pointermove=${(event: PointerEvent) => this.onMarkerPointerMove(head, uuid, event)}
+      @pointerup=${(event: PointerEvent) => this.onMarkerPointerUp(head, uuid, event)}
+      @pointercancel=${(event: PointerEvent) => this.onMarkerPointerUp(head, uuid, event)}
+    ></button>`
+  }
+
+  /**
+   * The same devices as ordinary links, so anyone who cannot use the picture loses nothing. While
+   * placing, each is a Place or Move button instead: the keyboard's way onto the plan.
+   */
   private renderList(
+    head: LayoutHead,
     placed: readonly PlacedDevice[],
     unplaced: readonly StoredDevice[],
   ): TemplateResult {
-    const entry = (device: StoredDevice) => html`
-      <li class="wa-cluster wa-gap-xs" data-device=${uuidOf(device._id) ?? ''}>
-        <a href=${`#/devices/${uuidOf(device._id) ?? ''}`}>${shownName(device)}</a>
-        ${draftTag(device)}
-      </li>
-    `
+    const entry = (device: StoredDevice, onPlan: boolean) => {
+      const uuid = uuidOf(device._id) ?? ''
+      const name = shownName(device)
+      return html`
+        <li class="wa-cluster wa-gap-xs" data-device=${uuid}>
+          ${
+            this.session === undefined
+              ? html`<a href=${`#/devices/${uuid}`}>${name}</a>`
+              : !isSafeUuid(uuid)
+                ? html`<span>${name}</span>`
+                : html`<span>${name}</span>
+                  <wa-button
+                    size="s"
+                    appearance="outlined"
+                    data-place=${uuid}
+                    @click=${() => this.selectDevice(head, uuid)}
+                  >
+                    <!-- The device in the name, as Finish does it: in text, because an aria-label
+                         on the host does not reach the button inside it. -->
+                    ${onPlan ? msg('Move') : msg('Place')}<span class="wa-visually-hidden">: ${name}</span>
+                  </wa-button>`
+          }
+          ${draftTag(device)}
+        </li>
+      `
+    }
     return html`
       <aside class="wa-stack wa-gap-m app-layout-devices">
         <section class="wa-stack wa-gap-xs" data-placed>
@@ -434,7 +943,7 @@ export class LayoutView extends LitElement {
           ${
             placed.length === 0
               ? html`<p class="app-empty">${msg('No device is on this plan yet.')}</p>`
-              : html`<ul class="app-plain-list wa-stack wa-gap-2xs">${placed.map(({ device }) => entry(device))}</ul>`
+              : html`<ul class="app-plain-list wa-stack wa-gap-2xs">${placed.map(({ device }) => entry(device, true))}</ul>`
           }
         </section>
         ${
@@ -442,7 +951,7 @@ export class LayoutView extends LitElement {
             ? nothing
             : html`<section class="wa-stack wa-gap-xs" data-unplaced>
                 <h2 class="app-layout-heading">${msg('Not on the plan')}</h2>
-                <ul class="app-plain-list wa-stack wa-gap-2xs">${unplaced.map(entry)}</ul>
+                <ul class="app-plain-list wa-stack wa-gap-2xs">${unplaced.map((device) => entry(device, false))}</ul>
               </section>`
         }
       </aside>

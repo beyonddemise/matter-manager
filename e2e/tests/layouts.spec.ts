@@ -1,11 +1,12 @@
-import { expect, goOffline, openSignedIn, test } from './fixtures'
+import { expect, goOffline, openSignedIn, recordDevice, test } from './fixtures'
 
 /**
- * Plans (#143, spec *Test plan*, E2E): importing one and opening it again offline.
+ * Plans (#143, spec *Test plan*, E2E): importing one, placing a device on it by keyboard, and
+ * opening it again offline.
  *
- * Placing and export are the journey's later steps (PRs 7 and 8). What this proves already is
- * the part no unit test can: the shipped bundle imports a plan, and an installed application
- * draws it again with the network gone. That needs the drawing in IndexedDB **and** the
+ * Export is the journey's last step (PR 8). What this proves already is the part no unit test
+ * can: the shipped bundle imports a plan and saves a placement, and an installed application
+ * draws both again with the network gone. That needs the drawing in IndexedDB **and** the
  * sanitiser's lazy chunk in the service worker's cache, since every render sanitises.
  */
 
@@ -71,4 +72,53 @@ test('a plan can be imported and drawn offline on a first visit, from the precac
   await page.locator('[data-import-room] input').fill('Cellar')
   await page.locator('[data-save-plan]').click()
   await expect(page.locator('[data-plan-state="shown"]')).toBeVisible()
+})
+
+test('a device placed by keyboard is still on the plan after a reload offline', async ({
+  page,
+  context,
+}) => {
+  await openSignedIn(page, '/#/devices')
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+  await recordDevice(page, 'Kitchen light', 'Ground Floor/Kitchen')
+
+  await page.goto('/#/rooms')
+  await page.locator('[data-add-plan-page]').click()
+  await page.locator('[data-plan-file]').setInputFiles({
+    name: 'ground-floor.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from(PLAN),
+  })
+  await page.locator('[data-import-room] input').fill('Ground Floor')
+  await page.locator('[data-import-title] input').fill('Ground floor plan')
+  await page.locator('[data-save-plan]').click()
+
+  // The import opens the plan in placing mode.
+  await expect(page.locator('[data-placing-bar]')).toBeVisible()
+  const place = page.getByRole('button', { name: /^Place ?: Kitchen light$/ })
+  await place.focus()
+  await page.keyboard.press('Enter')
+  const marker = page.getByRole('button', { name: 'Kitchen light', exact: true })
+  await expect(marker).toBeFocused()
+  await expect(page.locator('[data-placing-status]')).toHaveText(
+    'Kitchen light, 50% across, 50% down',
+  )
+  await page.keyboard.press('Shift+ArrowLeft')
+  await page.keyboard.press('Shift+ArrowUp')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-placing-status]')).toHaveText(
+    'Kitchen light, 40% across, 40% down',
+  )
+  await page.locator('[data-save-placing]').click()
+  await expect(page.locator('[data-place-devices]')).toBeVisible()
+
+  await goOffline(context)
+  await page.reload()
+
+  await expect(page.locator('[data-plan-state="shown"]')).toBeVisible()
+  const placed = page
+    .getByRole('link', { name: 'Kitchen light' })
+    .and(page.locator('[data-marker]'))
+  await expect(placed).toBeVisible()
+  await expect(placed).toHaveAttribute('style', /left: ?40%; ?top: ?40%/)
 })
