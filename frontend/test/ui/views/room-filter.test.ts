@@ -77,6 +77,7 @@ describe('the device filters in the address (#394)', () => {
         products: ['TRADFRI bulb'],
         pairing: ['ble', 'custom'],
       },
+      disabled: false,
     })
     expect(matchRoute(href, ROUTES)?.route.path).toBe('/devices')
   })
@@ -85,13 +86,24 @@ describe('the device filters in the address (#394)', () => {
     expect(devicesHref({ facets: {} })).toBe('#/devices')
     expect(filtersFromHash('#/devices')).toEqual({
       facets: { makers: [], products: [], pairing: [] },
+      disabled: false,
     })
   })
 
   it('ignores pairing values it does not know, blanks and repeats, rather than failing', () => {
     expect(
       filtersFromHash('#/devices?pairing=ble&pairing=telepathy&pairing=ble&maker=&maker=%20IKEA'),
-    ).toEqual({ facets: { makers: ['IKEA'], products: [], pairing: ['ble'] } })
+    ).toEqual({ facets: { makers: ['IKEA'], products: [], pairing: ['ble'] }, disabled: false })
+  })
+
+  it('round-trips "show disabled", and ignores any value but 1 (#428)', () => {
+    const href = devicesHref({ room: 'Attic', facets: { makers: ['IKEA'] }, disabled: true })
+    expect(href).toBe('#/devices?room=Attic&maker=IKEA&disabled=1')
+    expect(filtersFromHash(href).disabled).toBe(true)
+    expect(devicesHref({ facets: {}, disabled: false })).toBe('#/devices')
+    for (const value of ['0', 'true', 'yes', '']) {
+      expect(filtersFromHash(`#/devices?disabled=${value}`).disabled).toBe(false)
+    }
   })
 
   it('agrees with the room filter the Rooms page links to', () => {
