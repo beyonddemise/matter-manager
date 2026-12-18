@@ -29,6 +29,7 @@
     "check:lazy-views": "node scripts/check-lazy-views.mjs",
     "check:lazy-svg": "node scripts/check-lazy-svg.mjs",
     "check:offline": "node scripts/check-offline-assets.mjs",
+    "check:live-csp": "node scripts/check-live-csp.mjs",
     "i18n:extract": "lit-localize extract",
     "i18n:build": "lit-localize build",
     "i18n": "npm run i18n:extract && npm run i18n:build",

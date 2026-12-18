@@ -82,13 +82,21 @@ Decided with the plan on 2026-12-16: Free and Home get a default project "My Sma
 account has none anywhere, Pro starts empty (#389); local-only projects stay visible after
 sign-out, as today.
 
+Decided on 2026-12-18 (#391): sign-in stays required before the first capture. Setup codes are
+never stored unencrypted: field encryption needs this device's key, and that key is registered
+at sign-in. On a shared browser a local project is listed only for the account that put it on
+this device. One made while nobody was signed in is claimed by the first account that signs in
+(`claimUnstampedProjects`), and another account's `project_local` is never opened as the
+fallback. Signed out, only unstamped local projects are listed or opened; a stamped one shows
+again once its account signs back in. Nothing is deleted at sign-out.
+
 ## Consequences
 
 - PRODUCT.md's sign-in line and its offline constraints change with this record.
 - Every end-to-end flow that ran signed out now needs a seeded session (#390).
 - A shared browser shows the previous account's local-only projects to the next one. Accepted
   for now and listed for revisiting (#391), together with offline capture before the first
-  sign-in, which a fresh browser offline cannot do any more.
+  sign-in, which a fresh browser offline cannot do any more. Both settled on 2026-12-18 (above).
 - The status bar gains a state, "Offline · sign-in pending", distinct from plain offline: it is
   the one case where coming back online will ask the person for something.
 

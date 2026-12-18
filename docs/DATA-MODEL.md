@@ -427,13 +427,21 @@ range and one database has exactly one entry (`LocalProjectEntry`, `frontend/src
   entry with no owner (`resolveAccount`). Indexing a server copy never refuses — the server
   already holds the project — so when it learns no account (signed out, or not resolvable) it
   keeps the entry's existing stamp, and a new entry stays unstamped.
+- **An unstamped local-only entry is claimed by the first account signed in here (#391).** Each
+  read of the projects, signed in with the profile cached, stamps every local-only entry that has
+  no `account` with that profile's `sub` (`claimUnstampedProjects`). The stamp is written only if
+  the entry, as stored at the write, is still unstamped (`claimLocalProject`, compare-and-swap on
+  its `_rev`), so a stamp is never overwritten. Downloaded server copies are never claimed.
 - **The projects page hides — and does not count — another account's entries.** Signed in, it
   shows unstamped entries and those stamped with the cached profile's `sub`; with no profile
   cached yet, unstamped entries only — and the stored current project is opened from a fallback
   but not overwritten (`accountPending`), since it may be this account's, hidden only until the
-  profile arrives. Signed out, it hides nothing. Hiding is listing only: the data stays on the
-  device, and removal remains a sign-out's decision. Not a security boundary — anyone with the
-  browser profile can read IndexedDB.
+  profile arrives. When nothing this account may see is on the device and `project_local` is
+  another account's, the views open an empty read-only `mm-no-project` rather than that
+  catalogue (`catalogueHidden`). Signed out, it hides every stamped entry and shows unstamped
+  ones only; a stamped entry shows again once its account signs back in. Hiding is listing
+  only: the data stays on the device, and removal remains a sign-out's decision. Not a security
+  boundary — anyone with the browser profile can read IndexedDB.
 - Rewritten by the same revision-retry loop as the rest of `mm-local`. On sign-out the index is
   destroyed with `mm-local`, and the entries of the local-only projects that were kept are
   written again into the fresh one — their `account` stamps included, so a later different

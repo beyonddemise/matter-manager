@@ -5,6 +5,7 @@ import {
   forgetTokens,
   isTokenResponse,
   pouchRefreshTokenStore,
+  readStoredRefreshToken,
   rememberAccessToken,
 } from '../../src/ui/tokens.js'
 
@@ -218,6 +219,19 @@ describe('the refresh token store', () => {
       throw Object.assign(new Error('storage refused'), { status: 500 })
     }
     await expect(store.clear()).rejects.toThrow(/storage refused/)
+  })
+
+  it('reads the stored token strictly: a store that fails is not "no token" (#391)', async () => {
+    // Read as "no token", a passing IndexedDB failure would read as signed out, and signed out
+    // hides every stamped project: the open project would be replaced by a fallback for good.
+    const { db } = fakeDb()
+    expect(await readStoredRefreshToken(db)).toBeUndefined()
+    await pouchRefreshTokenStore(db).write('r1')
+    expect(await readStoredRefreshToken(db)).toBe('r1')
+    db.get = async () => {
+      throw Object.assign(new Error('storage refused'), { status: 500 })
+    }
+    await expect(readStoredRefreshToken(db)).rejects.toThrow(/storage refused/)
   })
 
   it('clears the token, and clearing nothing is not an error', async () => {

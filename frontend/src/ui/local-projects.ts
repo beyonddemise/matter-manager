@@ -46,7 +46,8 @@ import {
 import { cachedProfileOf, type Profile } from './profile.js'
 import { beginProjectAction } from './project-busy.js'
 import { type Project, ProjectCreationError } from './projects.js'
-import { pouchRefreshTokenStore } from './tokens.js'
+import { decodeRefreshClaims } from './startup.js'
+import { readStoredRefreshToken } from './tokens.js'
 
 /** The prefix of a local-only project's database name. */
 const LOCAL_PROJECT_PREFIX = 'project_local_'
@@ -79,6 +80,14 @@ export interface LocalProjectDependencies {
    * so the existing test stores need not know about keys; absent, the real keyring is used.
    */
   readonly projectKeys?: (database: PouchDB.Database) => Promise<KeyState>
+  /**
+   * The stored refresh token's `sub` claim, decoded unverified (`decodeRefreshClaims`), or
+   * `undefined` when no token is stored or it names nobody. What ties the cached profile to this
+   * session before {@link claimUnstampedProjects} stamps with it (#391): the server mints the
+   * refresh token's `sub` and the profile's from the same account id. Optional so the existing
+   * test stores need not know about tokens; absent, the real stored token is read.
+   */
+  readonly sessionAccount?: () => Promise<string | undefined>
 }
 
 /** Where {@link resolveAccount} learns who is signed in: injectable, like the rest. */
@@ -127,10 +136,21 @@ export async function resolveAccount(sources: AccountSources): Promise<string | 
   return fresh.sub
 }
 
+/**
+ * The stored refresh token's `sub`, for {@link LocalProjectDependencies.sessionAccount}. Rejects
+ * when the token cannot be read, so a claim is skipped rather than made on a guess.
+ */
+async function storedSessionAccount(): Promise<string | undefined> {
+  const token = await readStoredRefreshToken(localDatabase())
+  return token === undefined ? undefined : decodeRefreshClaims(token)?.sub
+}
+
 /** The real sources: the `mm-local` profile cache, the stored refresh token, and the API. */
 const accountSources: AccountSources = {
   cachedSub: async () => (await localProfileCache().readProfile())?.sub,
-  signedIn: async () => (await pouchRefreshTokenStore(localDatabase()).read()) !== undefined,
+  // Strict (#391): a token that cannot be read rejects rather than reading as signed out, which
+  // would hide every stamped project; the projects read treats the rejection as unknown.
+  signedIn: async () => (await readStoredRefreshToken(localDatabase())) !== undefined,
   fetchProfile: () => profile().read(),
   remember: (fresh) =>
     localProfileCache().writeProfile(cachedProfileOf(fresh, new Date().toISOString())),
@@ -146,6 +166,51 @@ export const localProjectDefaults: LocalProjectDependencies = {
   account: () => resolveAccount(accountSources),
   signedIn: accountSources.signedIn,
   projectKeys: mintProjectKeys,
+  sessionAccount: storedSessionAccount,
+}
+
+/**
+ * Claims every local-only project nobody's account put in the index for the signed-in account
+ * (#391), so a local project is listed only for the account that put it on this device.
+ *
+ * Unstamped entries were made while nobody was signed in, before stamps existed, or by an
+ * adoption that could not learn the account (`adoptLegacyCatalogue`). ADR 0024 attributes such
+ * legacy data to the account at first sign-in; until this stamp, the listing showed it to every
+ * account that signed in here, the next person on a shared browser included.
+ *
+ * Only on the word of the cached profile, never a fetch: the claim runs on every read, offline
+ * too. A profile can outlive its token, though, so it is trusted only while it names the account
+ * the stored refresh token names ({@link LocalProjectDependencies.sessionAccount}), checked
+ * before each stamp, and again by `claimLocalProject` just before its write.
+ * Signed out there is nobody to claim for, and a profile a half-failed sign-out left behind
+ * names somebody who is no longer here.
+ *
+ * Only local-only databases, judged by name (`isLocalOnlyDatabase`): a downloaded server copy is
+ * the server project's, whoever's session fetched it, and claiming it would hide a shared
+ * project from its other members on this device. Each stamp is written by
+ * `LocalCache.claimLocalProject`, which never overwrites a stamp another tab wrote first.
+ *
+ * @param deps the index and the session, injectable like the rest of this module
+ */
+export async function claimUnstampedProjects(
+  deps: LocalProjectDependencies = localProjectDefaults,
+): Promise<void> {
+  if (!(await deps.signedIn())) return
+  const cache = deps.cache()
+  const sessionAccount = deps.sessionAccount ?? storedSessionAccount
+  const account = (await cache.readProfile())?.sub
+  if (account === undefined) return
+  const unclaimed = (await cache.readLocalProjects()).filter(
+    (entry) => entry.account === undefined && isLocalOnlyDatabase(entry.dbName),
+  )
+  for (const entry of unclaimed) {
+    // Before each stamp, the profile must still be the stored token's account: a profile that
+    // outlived its token (its forgetting failed, or a stale tab cached it again after another
+    // tab's sign-in) names the last account, not this session's. `claimLocalProject` then asks
+    // the profile once more, just before its write.
+    if ((await sessionAccount()) !== account) return
+    await cache.claimLocalProject(entry.dbName, account)
+  }
 }
 
 /** An optional account stamp, absent rather than empty, like {@link clientField}. */
