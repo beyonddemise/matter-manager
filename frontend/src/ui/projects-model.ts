@@ -423,6 +423,12 @@ export interface ProjectsInput {
    */
   readonly paymentDue?: true
   /**
+   * The account's plan is an operator's grant (#432): complimentary, or its end scheduled. It is
+   * changed by the operator, not bought — Checkout answers 409 — so the page offers no upgrade
+   * anywhere: not in the Share dialog at the member limit, not on locked slots.
+   */
+  readonly complimentary?: true
+  /**
    * Each plan's project limit as GET /plans `limits` publishes it (ADR 0020, backend #109), for
    * the plans it states; `-1` is unlimited. Read for the locked slots (#388) and for the counts
    * of a {@link pendingChange} (#397): never an entitlement, never the matrix's display copy.

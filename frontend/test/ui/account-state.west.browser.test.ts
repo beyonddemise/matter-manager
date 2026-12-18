@@ -1,5 +1,7 @@
+import { render } from 'lit'
 import { describe, expect, it } from 'vitest'
 import { planChangeOf, utcDayText } from '../../src/ui/account-state.js'
+import { renderAccountState } from '../../src/ui/views/account-billing.js'
 import { dateText } from '../../src/ui/views/projects-text.js'
 
 /**
@@ -47,5 +49,26 @@ describe('an operator’s day, west of UTC', () => {
     )
 
     expect(change).not.toHaveProperty('utcDay')
+  })
+
+  it('names one day for a cancellation during a free extension, in the headline and the warning', () => {
+    const host = document.createElement('div')
+    render(
+      renderAccountState({
+        state: 'changing',
+        plan: 'pro',
+        freeUntil: '2027-04-30',
+        change: { plan: 'free', at: '2027-04-30T00:00:00Z', kind: 'cancel' },
+      }),
+      host,
+    )
+    const headline = host.querySelector('[data-account-headline]')?.textContent ?? ''
+    const warning = host.querySelector('[data-plan-change]')?.textContent ?? ''
+    const day = dateText(Date.parse('2027-04-30T00:00:00Z') / 1000)
+
+    // The guard: here, that moment is the evening before the operator's day.
+    expect(day).toBe('Apr 29, 2027')
+    expect(headline).toContain(day)
+    expect(warning).toContain(day)
   })
 })

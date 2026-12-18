@@ -20,7 +20,7 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit'
 import { isLocalOnlyDatabase } from '../data/index.js'
 import { DEFAULT_PLAN, type Plan } from '../domain/plan.js'
-import { planChangeOf } from './account-state.js'
+import { isComplimentary, planChangeOf } from './account-state.js'
 import { paymentDueOf } from './billing.js'
 import { projectSync, projects, provisioningEscrowKey, pullServerChanges } from './composition.js'
 import {
@@ -484,6 +484,7 @@ export class ProjectsController implements ReactiveController {
       ...(facts.memberLimit === undefined ? {} : { memberLimit: facts.memberLimit }),
       ...(change === undefined ? {} : { pendingChange: change }),
       ...(paymentDueOf(facts.billing) ? { paymentDue: true as const } : {}),
+      ...(isComplimentary(facts.accountState) ? { complimentary: true as const } : {}),
       session,
       online: this.host.online,
       ...(this.host.planLimits === undefined ? {} : { planLimits: this.host.planLimits }),

@@ -361,6 +361,17 @@ describe('the free plan', () => {
     },
   )
 
+  it('shows no locked slot and no upgrade hint to a complimentary plan, which is not bought (#432)', async () => {
+    const view = await page({
+      local: [entry()],
+      planLimits: { free: 1, home: 3, pro: -1 },
+      complimentary: true,
+    })
+
+    expect(view.querySelector('[data-slot-locked]')).toBeNull()
+    expect(view.querySelector('[data-upgrade-hint]')).toBeNull()
+  })
+
   it('shows no locked slot when the matrix is unknown: nothing is guessed', async () => {
     const view = await page({ local: [entry()] })
 
@@ -2174,6 +2185,27 @@ describe('sharing a project (#415)', () => {
     })
     await open(view, 'project_p1')
     expect(share(view)).toMatchObject({ open: true, limit: 3, projectName: 'Villa' })
+  })
+
+  it('offers an upgrade at the limit to a bought plan, and none to a complimentary one (#432)', async () => {
+    const bought = await page({
+      plan: 'home',
+      reportedLimit: 5,
+      memberLimit: 3,
+      server: [project()],
+    })
+    await open(bought, 'project_p1')
+    expect((share(bought) as unknown as { canUpgrade: boolean }).canUpgrade).toBe(true)
+
+    const granted = await page({
+      plan: 'home',
+      reportedLimit: 5,
+      memberLimit: 3,
+      server: [project()],
+      complimentary: true,
+    })
+    await open(granted, 'project_p1')
+    expect((share(granted) as unknown as { canUpgrade: boolean }).canUpgrade).toBe(false)
   })
 
   it('shows no limit for a project somebody else owns', async () => {

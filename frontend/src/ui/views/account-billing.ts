@@ -199,7 +199,9 @@ function headlineText(account: Account): string {
     return msg(str`${plan}, complimentary until ${until}, then ${next}`)
   }
   if (account.freeUntil !== undefined) {
-    const until = utcDayText(account.freeUntil)
+    // The change's own moment, as the warning below says it: one event, one day. `freeUntil`
+    // only says why nothing is paid until then (review of #449).
+    const until = day(change.at)
     return msg(str`${plan}, free until ${until}, then ${next}`)
   }
   const until = day(change.at)
