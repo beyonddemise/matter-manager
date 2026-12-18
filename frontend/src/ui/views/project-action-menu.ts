@@ -26,7 +26,7 @@ import { msg, str } from '@lit/localize'
 import { html, nothing, type TemplateResult } from 'lit'
 import { isLocalOnlyDatabase } from '../../data/index.js'
 import type { Row } from '../projects-model.js'
-import { actionText, type MenuAction, menuReasonText } from './projects-text.js'
+import { actionText, deletionText, type MenuAction, menuReasonText } from './projects-text.js'
 
 /** The menu's actions, in the order offered. */
 const MENU_ACTIONS: readonly MenuAction[] = [
@@ -196,14 +196,26 @@ function wording({ action, row }: Confirmation): {
           <p>${msg('A copy becomes your project on this device: editable, offline too. It no longer synchronizes.')}</p>
           <p data-server-stays>
             ${
-              // Before a scheduled change to Free (#397) the server project is still writable.
-              row.lifecycle?.state === 'read-only'
-                ? msg(
-                    'The project on the server stays as it is: read-only, readable by its members until it is archived, and deleted later.',
-                  )
-                : msg(
-                    'The project on the server stays as it is until your plan changes. Then it becomes read-only, readable by its members until it is archived, and deleted later.',
-                  )
+              // Before a scheduled change to Free (#397) the server project is still writable;
+              // after the grace archived it (#421) it waits only for the server's deletion.
+              row.lifecycle?.state === 'auto-archived'
+                ? [
+                    msg(
+                      'The archived project on the server stays as it is, readable by you until the server deletes it.',
+                    ),
+                    row.lifecycle.deleteAfter === undefined
+                      ? ''
+                      : deletionText(row.lifecycle.deleteAfter),
+                  ]
+                    .filter((part) => part !== '')
+                    .join(' ')
+                : row.lifecycle?.state === 'read-only'
+                  ? msg(
+                      'The project on the server stays as it is: read-only, then archived, and readable by its members until the server deletes it.',
+                    )
+                  : msg(
+                      'The project on the server stays as it is until your plan changes. Then it becomes read-only, is archived later, and stays readable by its members until the server deletes it.',
+                    )
             }
           </p>
           ${

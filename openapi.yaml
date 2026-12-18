@@ -113,6 +113,13 @@ paths:
         whole number from 0 (a JSON number or digits) or `Unlimited` (any case, an optional
         footnote `*`). A cell that is neither leaves that plan's limit unknown, and nothing is
         guessed in its place. The `key` itself is bookkeeping and is not served.
+
+        A second row is enforced the same way: `"key": "memberLimit"` is how many people
+        besides the owner a project of that plan may hold, members and open invitations
+        together (#101). Unlike `projectLimit`, a missing row, or a cell that is not a limit,
+        means unlimited.
+
+        Both enforced limits are also served as integers under `limits`, beside the plans.
       responses:
         '200':
           description: One entry per plan, each mapping active property labels to their values
@@ -652,6 +659,9 @@ paths:
 
         A `plan` change is a plan switch for the caller's own projects, exactly as `PUT /customer`
         is for the named account's (#57).
+
+        **Not on a complimentary account (#116).** Its plan changes only with its complimentary
+        grant, so a `plan` here is refused with 409 `complimentary` — even the plan it already has.
       requestBody:
         # Not `required`, because the handler does not require one: every field is optional, so
         # an empty body is a PATCH that changes nothing and is answered 200 with the profile as
@@ -702,6 +712,13 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '409':
+          description: |
+            `complimentary` — the caller's account is complimentary (#116), so `plan` is not
+            accepted. As with the 403, **nothing in the request was applied**.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/AccountIsComplimentary' }
 
   /profile/devicekeys:
     put:
@@ -747,8 +764,8 @@ paths:
       tags: [admin]
       summary: List every account with its plan, a page at a time
       description: |
-        What an operator sees per user: the plan, and the plan waited for when the account is on
-        the waitlist. Ordered by plan (`free`, `home`, `pro` — the `by_plan` view's key, which is
+        What an operator sees per user: the plan, the plan waited for when the account is on
+        the waitlist, and the complimentary grant when the account has one (#116). Ordered by plan (`free`, `home`, `pro` — the `by_plan` view's key, which is
         the plan the record *reads as*, so a mis-cased or unknown stored value sorts where it is
         listed), then by record id within a plan.
 
@@ -836,6 +853,9 @@ paths:
         brings back projects the grace archived, most recently changed first while there is room;
         never one the owner archived. Sending the plan the account already has repeats the
         adjustment and changes nothing that is already in line.
+
+        **Not on a complimentary account (#116).** Its plan changes only with its complimentary
+        grant, so this operation refuses it with 409 `complimentary`, whatever the plan sent.
       requestBody:
         required: true
         content:
@@ -885,6 +905,13 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '409':
+          description: |
+            `complimentary` — the named account is complimentary (#116); nothing was written.
+            Decided after the role and the body, so a non-operator still gets the 403.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/AccountIsComplimentary' }
 
   /admin/users/diverged:
     get:
@@ -972,11 +999,12 @@ paths:
         - **Plan, entitlement and billing move together, from one side.** When exactly one copy
           is linked to a Stripe customer, that copy's: Stripe is the source of truth for a billed
           account's plan. Otherwise the side whose plan changed since the move; equal plans keep
-          the current copy's, with the higher project limit recorded for that plan. Plans that
-          differ with no base to say which changed, or that both changed, are refused
-          (`plan-conflict`): set both copies to the intended plan with `PUT /customer`, each by
-          its address, then merge. Two different Stripe customers are refused
-          (`billing-conflict`); settle that in Stripe, then reconcile by hand.
+          the current copy's, with the project limit of the copy whose limit alone changed since
+          the move (a pro→free→pro round trip records a lower one), else the higher one recorded
+          for that plan. Plans that differ with no base to say which changed, or that both
+          changed, are refused (`plan-conflict`): set both copies to the intended plan with
+          `PUT /customer`, each by its address, then merge. Two different Stripe customers are
+          refused (`billing-conflict`); settle that in Stripe, then reconcile by hand.
         - **No caps:** per-record limits on passkeys, device keys and refresh tokens apply at
           the next write that enforces them, not here.
 
@@ -985,7 +1013,10 @@ paths:
         If a sign-in, webhook or another operator changes either copy in between, both are
         re-read and the merge recomputed; after five attempts the answer is 409
         `concurrent-change`. The old copy is never deleted at a revision the merge has not
-        absorbed, so no write is lost.
+        absorbed, so no write is lost. When the first write lands but the delete does not, the
+        current copy records which revision of the old copy it absorbed, and the next attempt,
+        or a later merge, merges against that revision. So an item the first write copied
+        over and that either copy has removed since stays removed.
 
         **Not a no-op when repeated:** once merged, the subject no longer has two records and a
         repeat answers 404 `not-diverged`.
@@ -1018,18 +1049,26 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '409':
           description: |
-            Nothing was merged. `reason` says why:
+            The merge did not complete: the old copy was not deleted and still holds everything
+            it held. `reason` says why:
 
             - `unexplained-copies`: there are not exactly two copies with exactly one of them
               stamped by a move of the other, so nothing says which copy is current. Reconcile
-              by hand. Nothing was written.
-            - `billing-conflict`: the copies are linked to different Stripe customers. Nothing
-              was written.
+              by hand.
+            - `billing-conflict`: the copies are linked to different Stripe customers.
             - `plan-conflict`: the copies hold different plans and either both changed it or no
-              base says which did. Nothing was written.
-            - `concurrent-change`: the copies kept changing through every attempt. Safe to
-              retry. The current copy may already hold part of the merge, but the old copy still
-              holds everything it held.
+              base says which did.
+            - `concurrent-change`: the copies kept changing through every attempt.
+
+            With `unexplained-copies`, `billing-conflict` or `plan-conflict`, nothing was
+            written, unless a copy changed during this merge after its first attempt had already
+            written the current copy; the merge then stops with that write in place.
+            With `concurrent-change`, the current copy may already hold part of the merge.
+            Retrying is safe either way. A retry merges against the old copy's revision that the
+            partial write absorbed, so it brings back nothing that either copy removed since and
+            deletes the old copy only at a revision it has absorbed. As in any merge, what it
+            cannot place (in `conservative` mode, what it cannot prove was added) is left out and
+            counted in `dropped`. Once the refusal is settled, the retry completes the merge.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/MergeRefused' }
@@ -1161,6 +1200,9 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409':
           description: |
+            `complimentary` — the account is complimentary (#116): it pays nothing, and an operator
+            changes its plan. Decided before Stripe is asked about a subscription.
+
             `already-subscribed` — Stripe lists a subscription for this account that can still
             charge: live (active, trialing or past-due), first payment pending (incomplete), an
             open invoice (unpaid) or resumable (paused). Change it in the portal
@@ -1436,6 +1478,17 @@ paths:
         archive the owner's own: an upgrade will not bring it back. Once archiving leaves the
         owner within the plan's limit, their other read-only projects become writable.
 
+        `keepOnDowngrade` is the owner's choice, made in advance and at any time, of which
+        projects should stay writable when a downgrade leaves fewer writable slots (backend
+        #99), and only the owner may send it. It changes nothing by itself: the next plan
+        switch keeps the chosen projects writable first, up to the new plan's limit - a chosen
+        project that is read-only wins a slot over an unchosen writable one. Within the chosen
+        and within the unchosen, projects that are writable come before read-only ones, then
+        the most recently changed. A `readOnly` swap updates the choice too (`false` sets it, `true`
+        clears it), so the later intent is the one the next switch follows; the two cannot be
+        sent in one request. On a plan without synchronized projects it has no server effect
+        but is still stored and returned, for the client's own use.
+
         Answers 404 rather than 403 to a caller who is not a participant, for the reason the
         member operations do: a 403 would confirm that a project with this id exists, which is
         a fact about somebody else's home.
@@ -1469,6 +1522,13 @@ paths:
                     The owner's choice during the read-only grace (#57): `false` keeps this
                     project writable (taking one of the plan's writable slots), `true` gives its
                     slot up so another project can take it. Owner only.
+                keepOnDowngrade:
+                  type: boolean
+                  description: |
+                    The owner's choice to keep this project writable on a downgrade (backend
+                    #99): `true` ranks it ahead of unchosen projects when a plan switch decides
+                    which stay writable. Allowed on any project and plan; owner only. Not
+                    together with `readOnly`, which sets it as well.
       responses:
         '200':
           description: The project as it now stands
@@ -1488,7 +1548,8 @@ paths:
           description: |
             Refused, for one of four reasons a client branches on. `not-a-manager`: the caller
             is a participant without the role to change settings. `not-the-owner`: the caller
-            sent `readOnly` and is not the owner. `plan-no-sync` and `project-limit-reached`:
+            sent `readOnly` or `keepOnDowngrade` and is not the owner. `plan-no-sync` and
+            `project-limit-reached`:
             the caller may change settings, but **unarchiving** a project makes it active again,
             and the OWNER's plan (not the caller's: the owner pays, a manager may unarchive) has
             no synchronized projects or no room left among its projects that are not archived.
@@ -1581,7 +1642,21 @@ paths:
         # refuses because ownership moves through /projects/{projectId}/transfer.
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403':
+          description: |
+            Refused, for one of two reasons a client branches on. `not-a-manager`: the caller is
+            a participant without the role to share the project. `member-limit-reached`: the
+            change adds somebody, and the project already holds as many people besides the owner
+            (members and open invitations) as the OWNER's plan allows (not the caller's: the
+            owner pays, a manager may invite). Changing or revoking an existing member's role is
+            never refused for this, and nobody is removed when a limit is lowered. Nothing is
+            written.
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/NotAManager'
+                  - $ref: '#/components/schemas/MemberLimitReached'
         # Three separate 404s: no project with this id, a caller who is not a participant of it,
         # and an address that belongs to nobody (when this deployment cannot send invitations).
         # The first two are 404 rather than 403 for the reason `NotFound` gives.
@@ -1634,7 +1709,14 @@ paths:
         '204': { description: Offered; the recipient must accept before ownership moves }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403':
+          description: |
+            Refused by the OWNER's plan (ADR 0009, #100): handing a project over is a Pro feature.
+            Asked only of the project's owner (anybody else is told 404) and only when offering:
+            an offer made before the owner changed plan can still be accepted. Nothing is written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/PlanHasNoTransfer' }
         # No project with this id, and "you are not its owner" - which is answered 404 rather
         # than 403 because whether a project exists is a fact about somebody else's house, and
         # the caller may not be a participant at all. Undeclared until the handlers were read
@@ -2228,12 +2310,50 @@ components:
         display string, exactly as stored. Labels and values are source copy for the client to
         localize. The `projectLimit` row's values are display copy here too: the limits a client
         acts on are a profile's `projectLimit` and `planProjectLimit`.
+
+        One key is not a plan: `limits` carries the enforced limits as numbers.
+      required: [limits]
+      properties:
+        limits:
+          type: object
+          description: |
+            Per plan (`free`, `home`, `pro`, always all three), the limits the server enforces,
+            read from the same matrix rows the entitlement checks read (`projectLimit`,
+            `memberLimit`), so a page can show locked slots without parsing display copy.
+            **`null` means unlimited.** An account may hold a higher project limit than its
+            plan states here (a legacy plan): what applies to an account is its profile.
+          required: [free, home, pro]
+          additionalProperties: false
+          properties:
+            free: { $ref: '#/components/schemas/PlanLimits' }
+            home: { $ref: '#/components/schemas/PlanLimits' }
+            pro: { $ref: '#/components/schemas/PlanLimits' }
       additionalProperties:
         type: object
         # Pinned to what the client guard accepts (strings and finite numbers); anything else in
         # the stored document is an operator error the contract should refuse, not pass through.
         additionalProperties:
           type: [string, number]
+
+    PlanLimits:
+      type: object
+      required: [members]
+      additionalProperties: false
+      properties:
+        projects:
+          type: [integer, 'null']
+          minimum: 0
+          description: >-
+            Active projects the plan includes; `null` for unlimited. Absent when the matrix
+            cannot say (no readable `projectLimit` cell for this plan), as `planProjectLimit` is
+            on a profile.
+        members:
+          type: [integer, 'null']
+          minimum: 0
+          description: >-
+            People besides the owner one project may hold, members and open invitations
+            together; `null` for unlimited, which is also the answer when the matrix has no
+            `memberLimit` row.
 
     Profile:
       type: object
@@ -2242,7 +2362,7 @@ components:
       # it could pick, "free" and "unlimited", are the most and the least permissive readings
       # available. Every profile has a plan; a document that has never been given one reads as
       # `free`, which is a value rather than a gap.
-      required: [sub, email, displayName, locale, plan, projectLimit]
+      required: [sub, email, displayName, locale, plan, projectLimit, memberLimit]
       properties:
         sub: { type: string, description: Internal user id; also the CouchDB username }
         email: { type: string, format: email }
@@ -2288,6 +2408,18 @@ components:
             it. Absent only when the matrix cannot say (no `plans` document, or no readable
             limit for this plan); `projectLimit` then still answers from the account's
             record.
+        memberLimit:
+          type: integer
+          minimum: -1
+          description: >-
+            How many people besides the owner each project this account owns may hold: members
+            and open invitations together (#101). **`-1` means unlimited**, tested as for
+            `projectLimit`; it is also the answer when the matrix has no `memberLimit` row.
+
+            Read from the published matrix on every request and not recorded on the account:
+            a lower limit never removes anybody, it only refuses adding more, so a project
+            already over it keeps its members. Reported so a page can say "5 of 5 people"
+            before an invite fails with `member-limit-reached`.
         planRequested:
           type: string
           enum: [home, pro]
@@ -2326,6 +2458,23 @@ components:
         cancelAtPeriodEnd:
           type: boolean
           description: True when the subscription ends at `currentPeriodEnd` instead of renewing.
+        pendingChange:
+          type: object
+          description: >-
+            A downgrade Stripe has scheduled (backend #98), announced before it happens: a
+            cancellation at the period end (`plan` is `free`, `at` is `currentPeriodEnd`), or a
+            switch to a lower plan at the next billing period. The profile's `plan` stays the
+            current one until then. Absent when nothing is scheduled.
+          required: [plan, at]
+          properties:
+            plan:
+              type: string
+              enum: [free, home, pro]
+              description: The plan the account will be on.
+            at:
+              type: string
+              format: date-time
+              description: When the change takes effect.
 
     BillingOffer:
       type: object
@@ -2443,11 +2592,20 @@ components:
             move, and in `conservative` mode items nothing proves were added after it. Tell the
             person: dropped passkeys and device keys are registered again, devices whose refresh
             token was dropped sign in again.
-          required: [passkeys, deviceKeys, refreshTokens]
+          required: [passkeys, deviceKeys, refreshTokens, identities]
           properties:
             passkeys: { type: integer, minimum: 0 }
             deviceKeys: { type: integer, minimum: 0 }
             refreshTokens: { type: integer, minimum: 0, description: Live entries only. }
+            identities:
+              type: integer
+              minimum: 0
+              description: |
+                Linked providers (GitHub, OIDC, ...) either copy held that the merged record no
+                longer links: rebound differently on each copy, held by one copy only in
+                `conservative` mode, or unlinked on one copy. A provider still linked, if to a
+                rebound subject, is not counted. The next sign-in with such a provider re-links it
+                by verified address, or, where the address differs, starts a separate account.
 
     # Spelled out like `NotAnOperator`, for the same reason: it pins the reasons it can carry.
     MergeRefused:
@@ -2484,10 +2642,45 @@ components:
           type: string
           format: date-time
           description: Present exactly when `planRequested` is.
+        complimentary:
+          $ref: '#/components/schemas/Complimentary'
+
+    Complimentary:
+      type: object
+      description: |
+        A paid plan an operator granted free of charge (#116). Present only while the account is
+        complimentary; while it is, the account's `plan` is this `plan`: Stripe events never
+        change it, and the plain plan paths (`PUT /customer`, an operator's `PATCH /profile`,
+        `POST /billing/checkout`) answer 409 `complimentary`. Optional fields are absent when
+        they were never stored.
+      required: [plan]
+      properties:
+        plan:
+          type: string
+          enum: [home, pro]
+        grantedBy:
+          type: string
+          description: |
+            The operator who granted it, or `migration` for a paid plan set by hand before
+            complimentary plans existed and converted when #116 was deployed.
+        grantedAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+          description: Why it was granted; `migrated` for the converted ones.
+        endsAt:
+          type: string
+          format: date-time
+          description: When a scheduled end or lowering takes effect. Absent while none is scheduled.
+        endsTo:
+          type: string
+          enum: [free, home]
+          description: The plan from `endsAt` on. Present exactly when `endsAt` is.
 
     ProjectSummary:
       type: object
-      required: [projectId, dbName, name, role, owner, archived, readOnly, autoArchived]
+      required: [projectId, dbName, name, role, owner, archived, readOnly, autoArchived, keepOnDowngrade]
       properties:
         projectId: { type: string, format: uuid }
         dbName: { type: string, description: 'CouchDB database to replicate, e.g. project_<uuid>' }
@@ -2558,6 +2751,15 @@ components:
             Archived because its read-only grace ended, rather than by a person (#57): a plan
             switch that makes room brings it back, which it never does for an archive somebody
             chose. Always present; only ever `true` on an archived project.
+        keepOnDowngrade:
+          type: boolean
+          description: |
+            The owner chose this project to stay writable on a downgrade (backend #99,
+            `PATCH /projects/{projectId}`): a plan switch that leaves fewer writable slots keeps
+            chosen projects first; within the chosen and within the unchosen, writable projects
+            before read-only ones, then the most recently changed. Always present, on every
+            plan and in every state; on a plan without synchronized projects only the client
+            acts on it.
 
     Member:
       type: object
@@ -2660,6 +2862,24 @@ components:
             Pinned, so a handler that renamed it or stopped sending it fails the contract check
             rather than silently becoming a refusal no client recognises.
 
+    AccountIsComplimentary:
+      type: object
+      description: |
+        A plan change or a Checkout was refused: the account is complimentary (#116), so its plan
+        changes only with its complimentary grant.
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: complimentary
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
     NotAManager:
       type: object
       description: |
@@ -2734,6 +2954,45 @@ components:
         reason:
           type: string
           const: project-limit-reached
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
+    PlanHasNoTransfer:
+      type: object
+      description: |
+        Offering a project to somebody else was refused: this plan does not include handing a
+        project over (ADR 0009, #100). Only offering is asked about; accepting answers to the
+        recipient's plan instead. Upgrading is the fix.
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: plan-no-transfer
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
+    MemberLimitReached:
+      type: object
+      description: |
+        Adding somebody to a project was refused: the project already holds as many people
+        besides the owner as the owner's plan allows, members and open invitations together:
+        its `memberLimit` (#101). Existing members are kept; removing one, or upgrading the
+        owner's plan, makes room.
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: member-limit-reached
           description: >-
             Pinned, so a handler that renamed it or stopped sending it fails the contract check
             rather than silently becoming a refusal no client recognises.

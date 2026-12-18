@@ -68,7 +68,9 @@
  *   keep it active, or give up a writable project's slot for it while over the limit; both are
  *   the server's to allow ({@link RowActions.keepActive}). Once the grace archives it
  *   (`autoArchived`), a copy here is a remnant like any other, and with no copy the owner still
- *   sees it listed, inert, until an upgrade restores it or the server deletes it.
+ *   sees it listed until an upgrade restores it or the server deletes it. Until then it can still
+ *   be downloaded, exported or kept (#421). The server keeps an archived database readable to its
+ *   participants and still recovers its key, so this is the owner's last way to their codes.
  *
  * - **A plan that does not sync** (Free, and an owner downgraded to it, #398) has every one of its
  *   server projects read-only, so its limit counts only the projects on this device. Each owned
@@ -412,8 +414,9 @@ export interface ProjectsInput {
  * `local`, but neither is a local-only project. `promoting` (a local-only database whose
  * promotion stopped half way) is shown as `local` too, and its data is local-only.
  * `grace-archived` is an owned server project the read-only grace archived (#211, #284) with no
- * copy here: shown as `server`, offering nothing, and listed only so that the owner's project
- * does not vanish from the page unexplained before the server deletes it.
+ * copy here: shown as `server`, listed so that the owner's project does not vanish from the page
+ * unexplained before the server deletes it. It cannot be opened or changed, but it can be
+ * downloaded, exported or kept, which reads it (#421).
  */
 type Kind =
   'local-only' | 'promoting' | 'remnant' | 'orphan' | 'synced' | 'server' | 'grace-archived'
@@ -551,8 +554,11 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
     const lifecycle = kind === 'promoting' ? undefined : lifecycleOf(project)
     const readOnly = lifecycle?.state === 'read-only'
     const onServer = kind === 'server' || kind === 'synced'
-    // Nothing on this device and nothing to do but wait for an upgrade: see `Kind`.
+    // Nothing on this device, and nothing on the server that takes a write: see `Kind`.
     const inert = kind === 'grace-archived'
+    // What a read of the server's copy can still do: a live project's, or a grace-archived one's
+    // until the server deletes it (#421).
+    const readable = kind === 'server' || inert
     const archived = project?.archived ?? false
     const chosen = project?.keepOnDowngrade === true
     // Only a backend that reports the choice can save it (backend PR #111): an older one omits
@@ -605,7 +611,7 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
         ),
         // Any plan (#398): on one that does not sync the copy opens read-only, and that is the
         // point — the codes are then on this device, whatever happens to the server project.
-        download: gate<Refusal>([kind === 'server', 'not-applicable'], ...needsServer),
+        download: gate<Refusal>([readable, 'not-applicable'], ...needsServer),
         // Online only: the push that proves nothing is pending needs the server (`pushNow`).
         removeLocal: gate<Refusal>([kind === 'synced', 'not-applicable'], ...needsServer),
         // A remnant warns too: archiving pushes first, but only as best it can, and once the
@@ -631,11 +637,8 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           [syncs, 'plan'],
           [canOwnAnother(ownedCount, input.reportedLimit), 'limit'],
         ),
-        // A server-only row is downloaded first (#398), which needs the server.
-        export:
-          kind === 'server'
-            ? gate<Refusal>(...needsServer)
-            : gate<Refusal>([!inert, 'not-applicable']),
+        // A server-only row is downloaded first (#398, #421), which needs the server.
+        export: readable ? gate<Refusal>(...needsServer) : ALLOWED,
         // Owner only, though the service answers a manager too (403 `not-the-owner`): which
         // projects keep the plan's writable slots is the owner's to decide. `not-applicable`
         // rather than `role`, as for putting a project back: a manager has nothing to ask for.
@@ -649,7 +652,10 @@ export function projectsModel(input: ProjectsInput): ProjectsModel {
           ...needsServer,
         ),
         keep: keep(
-          gate<Refusal>([onServer && owner && keepsLocally, 'not-applicable'], ...needsServer),
+          gate<Refusal>(
+            [(onServer || inert) && owner && keepsLocally, 'not-applicable'],
+            ...needsServer,
+          ),
         ),
         chooseWritable: gate<Refusal>(
           [choosable && listedActive && owner && !chosen, 'not-applicable'],

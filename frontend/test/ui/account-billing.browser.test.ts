@@ -12,6 +12,7 @@ import type { SessionState } from '../../src/ui/session.js'
 import type { MethodsOutcome, SignInMethodsApi } from '../../src/ui/sign-in-methods.js'
 import type { AccountView } from '../../src/ui/views/account.js'
 import '../../src/ui/views/account.js'
+import { shownDay } from './support/dates.js'
 
 /**
  * The account page's billing (#263, phase 2): Subscribe and Manage billing, the next billing
@@ -161,7 +162,9 @@ describe('an account with a subscription', () => {
 
   it('says the next billing date and offers Manage billing, not a second Checkout', async () => {
     const { el } = await account({ plan: 'home', offer: ['home', 'pro'], billing: ACTIVE })
-    expect(text(el.querySelector('[data-billing-next]'))).toBe('Next billing date: Dec 24, 2026')
+    expect(text(el.querySelector('[data-billing-next]'))).toBe(
+      `Next billing date: ${shownDay('2026-12-24T12:00:00Z')}`,
+    )
     expect(el.querySelector('[data-subscribe]')).toBeNull()
     const manage = el.querySelector('[data-manage-billing]') as HTMLElement
     expect(text(manage)).toBe('Manage billing')
@@ -176,7 +179,7 @@ describe('an account with a subscription', () => {
       billing: { ...ACTIVE, cancelAtPeriodEnd: true },
     })
     expect(text(el.querySelector('[data-billing-ends]'))).toBe(
-      'Your subscription ends on Dec 24, 2026.',
+      `Your subscription ends on ${shownDay('2026-12-24T12:00:00Z')}.`,
     )
     expect(el.querySelector('[data-billing-next]')).toBeNull()
   })
@@ -256,6 +259,10 @@ describe('what Stripe’s answers say', () => {
     [
       { kind: 'already-subscribed' },
       'You already have a subscription. Change it under Manage billing.',
+    ],
+    [
+      { kind: 'complimentary' },
+      'Your plan is complimentary, so there is nothing to pay. To change it, please contact us.',
     ],
     [{ kind: 'rate-limited' }, 'Too many attempts. Please wait a minute and try again.'],
     [{ kind: 'unavailable' }, 'Billing could not be reached. Please try again.'],
@@ -413,7 +420,7 @@ describe('in German', () => {
     })
     expect(text(el.querySelector('[data-manage-billing]'))).toBe('Abrechnung verwalten')
     expect(text(el.querySelector('[data-billing-ends]'))).toBe(
-      'Ihr Abonnement endet am 24.12.2026.',
+      `Ihr Abonnement endet am ${shownDay('2026-12-24T12:00:00Z', 'de')}.`,
     )
   })
 
@@ -438,7 +445,7 @@ describe('a plan change ahead (#397)', () => {
     const notice = el.querySelector('wa-callout[data-plan-change]')
     expect(notice?.getAttribute('variant')).toBe('warning')
     expect(text(notice)).toBe(
-      'On Jan 15, 2027 your plan changes to Home. Choose on the Projects page which projects stay writable; those over the new plan’s limit become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that.',
+      `On ${shownDay('2027-01-15T12:00:00Z')} your plan changes to Home. Choose on the Projects page which projects stay writable; those over the new plan’s limit become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that.`,
     )
   })
 
@@ -449,7 +456,7 @@ describe('a plan change ahead (#397)', () => {
       billing: changing('free'),
     })
     expect(text(el.querySelector('[data-plan-change]'))).toBe(
-      'On Jan 15, 2027 your plan changes to Free. Your projects on the server become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that. On the Projects page, keep one on this device, or export the others.',
+      `On ${shownDay('2027-01-15T12:00:00Z')} your plan changes to Free. Your projects on the server become read-only then. Read-only projects are archived 30 days later, and deleted 90 days after that. On the Projects page, keep one on this device, or export the others.`,
     )
   })
 
@@ -470,7 +477,7 @@ describe('a plan change ahead (#397)', () => {
     await activateLocale('de')
     const { el } = await account({ plan: 'pro', offer: ['home', 'pro'], billing: changing('home') })
     expect(text(el.querySelector('[data-plan-change]'))).toBe(
-      'Am 15.01.2027 wechselt Ihr Tarif zu Home. Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben; die über dem Limit des neuen Tarifs werden dann schreibgeschützt. Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.',
+      `Am ${shownDay('2027-01-15T12:00:00Z', 'de')} wechselt Ihr Tarif zu Home. Wählen Sie auf der Seite Projekte, welche Projekte bearbeitbar bleiben; die über dem Limit des neuen Tarifs werden dann schreibgeschützt. Schreibgeschützte Projekte werden 30 Tage später archiviert und 90 Tage danach gelöscht.`,
     )
   })
 })

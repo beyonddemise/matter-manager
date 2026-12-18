@@ -66,7 +66,6 @@ export interface ProjectPatch {
    * The owner's choice ahead of a scheduled downgrade (#397): `true` keeps the project among
    * those that stay writable, `false` withdraws the choice. Owner only, on any plan or state;
    * anybody else is refused `403 not-the-owner`.
-   * TODO(backend PR #111): mirrored into openapi.yaml with the backend's contract once merged.
    */
   readonly keepOnDowngrade?: boolean
 }
@@ -122,7 +121,6 @@ export interface Project {
    * 0025); the server then takes chosen projects first. Required in the contract (backend PR
    * #111) and sent to every participant, but absent from an older backend: its presence is how
    * the page knows the choice can be made at all, so absent stays absent, never `false`.
-   * TODO(backend PR #111): mirrored into openapi.yaml with the backend's contract once merged.
    */
   readonly keepOnDowngrade?: boolean
 }

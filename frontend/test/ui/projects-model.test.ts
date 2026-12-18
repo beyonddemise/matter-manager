@@ -10,6 +10,7 @@ import {
   type Row,
   type RowActions,
   type Session,
+  synchronizedProjects,
 } from '../../src/ui/projects-model.js'
 import type { SyncState } from '../../src/ui/sync/replication.js'
 
@@ -1006,12 +1007,37 @@ describe('the read-only grace after a downgrade (#211, #284)', () => {
     const golf = byKey(model, 'project_golf')
     expect(golf).toMatchObject({ location: 'server', archived: true, editable: false })
     expect(golf.lifecycle).toEqual({ state: 'auto-archived', deleteAfter: DELETE })
-    // Nothing to open, rename or remove: an upgrade brings it back.
-    expect(Object.values(golf.actions).every((action) => action.reason === 'not-applicable')).toBe(
-      true,
-    )
+    // Nothing to open, rename or remove: an upgrade brings it back. Until the server deletes it,
+    // it can still be read: downloaded or exported (#421).
+    const offered = Object.entries(golf.actions)
+      .filter(([, action]) => action.allowed)
+      .map(([name]) => name)
+    expect(offered).toEqual(['download', 'export'])
+    expect(
+      Object.entries(golf.actions)
+        .filter(([name]) => !offered.includes(name))
+        .every(([, action]) => action.reason === 'not-applicable'),
+    ).toBe(true)
     // Not counted, and never handed to replication.
     expect(model.ownedCount).toBe(0)
+    expect(synchronizedProjects(model)).toEqual([])
+  })
+
+  it('reads a project the grace archived only with the server, like any server-only row (#421)', () => {
+    const golf = (over: Partial<ProjectsInput>) =>
+      byKey(
+        projectsModel(
+          input({
+            local: [],
+            server: [server('golf', { archived: true, autoArchived: true })],
+            ...over,
+          }),
+        ),
+        'project_golf',
+      )
+    expect(golf({ online: false }).actions.download).toEqual(no('offline'))
+    expect(golf({ online: false }).actions.export).toEqual(no('offline'))
+    expect(golf({ serverStale: true }).actions.download).toEqual(no('stale'))
   })
 
   it('leaves the owner’s own archive as it was: no lifecycle', () => {
@@ -1044,13 +1070,18 @@ describe('keep on this device (#398)', () => {
     expect(byKey(projectsModel(input()), 'project_charlie').actions.keep).toEqual(na)
   })
 
-  it('is not offered for a share, an archived copy, or a project the grace archived', () => {
-    const model = free({
-      server: [...SERVER, server('hotel', { archived: true, autoArchived: true })],
-    })
+  it('is not offered for a share or an archived copy', () => {
+    const model = free()
     expect(byKey(model, 'project_echo').actions.keep).toEqual(na)
     expect(byKey(model, 'project_delta').actions.keep).toEqual(na)
-    expect(byKey(model, 'project_hotel').actions.keep).toEqual(na)
+  })
+
+  it('is offered for a project the grace archived: the last way to its codes (#421)', () => {
+    const hotel = server('hotel', { archived: true, autoArchived: true })
+    expect(byKey(free({ local: [], server: [hotel] }), 'project_hotel').actions.keep).toEqual(ok)
+    // Only on a plan that does not sync: on Home an upgrade's room brings it back instead.
+    const home = projectsModel(input({ local: [], server: [hotel] }))
+    expect(byKey(home, 'project_hotel').actions.keep).toEqual(na)
   })
 
   it('needs this session’s list and a connection, like every server action', () => {
