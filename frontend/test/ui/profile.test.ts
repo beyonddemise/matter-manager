@@ -53,6 +53,9 @@ const noProjects = {
   updateLocalProject: async (): Promise<never> => {
     throw new Error('the profile tests do not use the project cache')
   },
+  claimLocalProject: async (): Promise<never> => {
+    throw new Error('the profile tests do not use the project cache')
+  },
   removeLocalProject: async (): Promise<never> => {
     throw new Error('the profile tests do not use the project cache')
   },

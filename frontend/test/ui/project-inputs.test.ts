@@ -87,18 +87,62 @@ describe('whose local projects are listed', () => {
     expect(facts.accountPending).toBe(true)
   })
 
-  it('shows everything signed out', async () => {
-    const facts = await readProjectFacts(cache, undefined, false)
+  it('says when the catalogue is hidden, so nothing falls back to it by name (#391)', async () => {
+    await cache.addLocalProject(stamped('project_local', 'Their catalogue', 'github|2'))
+    await cache.writeProfile({ sub: 'google|1', plan: 'free', fetchedAt: FETCHED })
 
-    expect(facts.local.map((entry) => entry.name)).toEqual(['Mine', 'Theirs', 'Device'])
+    const facts = await readProjectFacts(cache, undefined, true)
+
+    expect(facts.local.map((entry) => entry.dbName)).not.toContain('project_local')
+    expect(facts.catalogueHidden).toBe(true)
   })
 
-  it('shows everything once signed out, even with a profile still cached', async () => {
+  it('does not call the catalogue hidden when it is this account’s (#391)', async () => {
+    await cache.addLocalProject(stamped('project_local', 'My catalogue', 'google|1'))
+    await cache.writeProfile({ sub: 'google|1', plan: 'free', fetchedAt: FETCHED })
+
+    expect((await readProjectFacts(cache, undefined, true)).catalogueHidden).toBeUndefined()
+  })
+
+  it('calls a stamped catalogue hidden signed out, so it is not the fallback (#391)', async () => {
+    await cache.addLocalProject(stamped('project_local', 'Their catalogue', 'github|2'))
+
+    const facts = await readProjectFacts(cache, undefined, false)
+
+    expect(facts.local.map((entry) => entry.dbName)).not.toContain('project_local')
+    expect(facts.catalogueHidden).toBe(true)
+  })
+
+  it('does not call an unstamped catalogue hidden signed out (#391)', async () => {
+    await cache.addLocalProject(stamped('project_local', 'Device catalogue'))
+
+    expect((await readProjectFacts(cache, undefined, false)).catalogueHidden).toBeUndefined()
+  })
+
+  it('treats an unknown session as pending, not signed out (#391)', async () => {
+    // The token could not be read. Pending keeps the stored choice: a passing failure must not
+    // cost the open project for good.
+    await cache.writeProfile({ sub: 'google|1', plan: 'free', fetchedAt: FETCHED })
+
+    const facts = await readProjectFacts(cache, undefined, undefined)
+
+    expect(facts.local.map((entry) => entry.name)).toEqual(['Device'])
+    expect(facts.accountPending).toBe(true)
+  })
+
+  it('shows only the device’s entries signed out: a stamped one waits for its account (#391)', async () => {
+    const facts = await readProjectFacts(cache, undefined, false)
+
+    expect(facts.local.map((entry) => entry.name)).toEqual(['Device'])
+  })
+
+  it('hides stamped entries signed out even with a profile still cached (#391)', async () => {
+    // A profile a half-failed sign-out left behind names nobody who is still here.
     await cache.writeProfile({ sub: 'google|1', plan: 'free', fetchedAt: FETCHED })
 
     const facts = await readProjectFacts(cache, undefined, false)
 
-    expect(facts.local.map((entry) => entry.name)).toEqual(['Mine', 'Theirs', 'Device'])
+    expect(facts.local.map((entry) => entry.name)).toEqual(['Device'])
   })
 })
 

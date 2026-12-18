@@ -377,6 +377,7 @@ function cacheHolding(cached: CachedPlanMatrix | undefined): LocalCache {
     readLocalProjects: unused,
     addLocalProject: unused,
     updateLocalProject: unused,
+    claimLocalProject: unused,
     removeLocalProject: unused,
     clear: unused,
     readEscrowKey: unused,

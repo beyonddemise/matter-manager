@@ -54,6 +54,7 @@ function fakeCache(initial?: CachedPlanMatrix, broken?: 'read' | 'write') {
     readLocalProjects: unused,
     addLocalProject: unused,
     updateLocalProject: unused,
+    claimLocalProject: unused,
     removeLocalProject: unused,
     clear: unused,
     readEscrowKey: unused,

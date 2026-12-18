@@ -19,6 +19,7 @@ import type { LocalCache, LocalProjectEntry, ServerProject } from '../data/index
 import { DEFAULT_PLAN, type Plan } from '../domain/plan.js'
 import type { Account } from './account-state.js'
 import type { Billing } from './billing.js'
+import { LOCAL_DATABASE_NAME } from './current-project.js'
 import {
   cachedAccount,
   cachedBilling,
@@ -39,6 +40,13 @@ export interface ProjectFacts {
    * project, #389), because it may already hold what would be made.
    */
   readonly localUnreadable?: true
+  /**
+   * Set when the first-run catalogue, `project_local`, is indexed for another account and so left
+   * out of {@link local} (#391). The views open it by name when nothing else matches
+   * (`resolveCurrentProject`), so hiding it from the list alone would still show that account's
+   * devices; this says the name is not this account's to fall back to.
+   */
+  readonly catalogueHidden?: true
   /** The fresh list, or the last one heard, or `undefined` when none ever was. */
   readonly server: readonly ListedProject[] | undefined
   /** Whether {@link server} is the remembered list rather than this session's answer. */
@@ -66,8 +74,9 @@ export interface ProjectFacts {
   readonly accountState?: Account
   /**
    * Signed in, but whose session this is is not known yet: no profile is cached (a new token
-   * forgets it). {@link local} then holds only unstamped entries, so a choice it lacks may only be
-   * waiting for the profile - something to fall back from for now, not to overwrite.
+   * forgets it), or the stored token could not be read at all (#391). {@link local} then holds
+   * only unstamped entries, so a choice it lacks may only be waiting for the profile or the next
+   * read - something to fall back from for now, not to overwrite.
    */
   readonly accountPending: boolean
 }
@@ -148,13 +157,14 @@ export async function fetchProjectList(
  * @param fresh this signed-in session's list, if it was fetched; otherwise the remembered one is
  *   used, flagged stale. The caller passes `undefined` whenever the session is not signed in, so
  *   a list nobody is entitled to have just heard is never presented as fresh.
- * @param signedIn whether this device holds a session (a stored refresh token). Signed out,
- *   nothing is hidden; signed in, entries stamped for any other account are
+ * @param signedIn whether this device holds a session (a stored refresh token), or `undefined`
+ *   when that could not be read, which is read as pending rather than signed out (#391). Signed
+ *   out, every stamped entry is hidden (#391); signed in, entries stamped for any other account are
  */
 export async function readProjectFacts(
   cache: LocalCache,
   fresh: readonly ListedProject[] | undefined,
-  signedIn: boolean,
+  signedIn: boolean | undefined,
 ): Promise<ProjectFacts> {
   let localUnreadable = false
   const [local, profile, cachedList] = await Promise.all([
@@ -168,15 +178,21 @@ export async function readProjectFacts(
   // Another account's entries are not this account's to see: an entry stamped with a different
   // `sub` is left out of the list — and so out of the plan count — while its data stays on the
   // device (hiding is listing; removal is a sign-out's decision). An unstamped entry predates
-  // the stamp or was made signed out, and shows for everyone. Signed out, nothing is hidden:
-  // there is nobody to hide it from, and a profile a half-failed sign-out left behind names
-  // nobody who is still here. Signed in with no profile yet - a fresh sign-in forgets it, so the
-  // next person is never shown as the last - every stamped entry is somebody else's until the
-  // profile says whose this session is.
-  const sub = profile?.sub
-  const visible = signedIn
-    ? local.filter((entry) => entry.account === undefined || entry.account === sub)
-    : local
+  // the stamp or was made signed out, and shows until the first account signed in here claims
+  // it (`claimUnstampedProjects`, #391), which the shell does before this read whenever the
+  // account is known; a downloaded copy is never claimed. Signed out, every stamped entry is
+  // hidden (#391): a browser that keeps local projects after a sign-out still opens offline on
+  // its data, and whoever uses it next is nobody the stamp names; the entries show again once
+  // their account signs back in. The profile is not asked: one a half-failed sign-out left
+  // behind names nobody who is still here. Signed in with no profile yet - a fresh sign-in
+  // forgets it, so the next person is never shown as the last - every stamped entry is
+  // somebody else's until the profile says whose this session is.
+  const sub = signedIn ? profile?.sub : undefined
+  const visible = local.filter((entry) => entry.account === undefined || entry.account === sub)
+  // The catalogue is the views' fallback by name, so its being hidden has to be said (#391).
+  const catalogueHidden = local.some(
+    (entry) => entry.dbName === LOCAL_DATABASE_NAME && !visible.includes(entry),
+  )
   // A project marked `accessRemoved` was not in the last list heard; it is not part of it.
   const lastHeard = cachedList.filter((project) => !project.accessRemoved).map(listed)
   // An empty remembered list cannot be told from none (the cache has no "heard" marker), and the
@@ -188,6 +204,7 @@ export async function readProjectFacts(
   return {
     local: visible,
     ...(localUnreadable ? { localUnreadable: true as const } : {}),
+    ...(catalogueHidden ? { catalogueHidden: true as const } : {}),
     server,
     serverStale: fresh === undefined,
     plan: cachedPlan(profile),
@@ -201,6 +218,8 @@ export async function readProjectFacts(
     ...(request === undefined ? {} : { request }),
     ...(billing === undefined ? {} : { billing }),
     ...(accountState === undefined ? {} : { accountState }),
-    accountPending: signedIn && sub === undefined,
+    // Unknown counts as pending (#391): not signed out, which would hide every stamped entry
+    // and let the shell write a fallback over the stored choice for a passing read failure.
+    accountPending: signedIn !== false && sub === undefined,
   }
 }
