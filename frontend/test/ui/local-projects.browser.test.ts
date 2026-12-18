@@ -10,6 +10,7 @@ import {
 } from '../../src/domain/documents/keys.js'
 import { PROJECT_DOCUMENT_ID } from '../../src/domain/documents/project.js'
 import { followedByKeptCopy } from '../../src/ui/composition.js'
+import { withDestroyLock } from '../../src/ui/db/db-lock.js'
 import { ensureDeviceKey } from '../../src/ui/db/device-key.js'
 import { createProjectKeys, fieldCipher, unlockProject } from '../../src/ui/db/keyring.js'
 import {
@@ -1171,6 +1172,33 @@ describe('a kept copy follows its server project (#429)', () => {
     expect(outcome).toBeUndefined()
     expect(asked).toBe(false)
     expect(await onDisk()).toBe(false)
+  })
+
+  it('does not bring back a copy deleted while its pull was under way', async () => {
+    const { server, keyState, entry } = await keptCopy()
+    const member = projectRepositories(server, NOW, keyState).devices
+    const seen = await member.get('device:one')
+    if (seen === undefined) throw new Error('the server has no device')
+    await member.save({ ...seen, remarks: [remark('r1', 'Edited on the server')] })
+    const onDisk = async () =>
+      (await indexedDB.databases()).some((database) => database.name?.endsWith(entry.dbName))
+
+    // The delete lands after the copy was opened for the pull and before anything is written,
+    // as the owner's Delete would: exclusive lock, destroy, entry gone.
+    const outcome = pullKeptChanges(entry.dbName, async (into, name) => {
+      await withDestroyLock(entry.dbName, () => destroyLocalProject(entry.dbName))
+      return pullFrom(server)(into, name)
+    })
+
+    // Refused one way or another, never written: no store comes back, and no entry.
+    await outcome.then(
+      (result) => expect(result?.pulled ?? 0).toBe(0),
+      () => undefined,
+    )
+    expect(await onDisk()).toBe(false)
+    expect(
+      (await localProfileCache().readLocalProjects()).some((each) => each.dbName === entry.dbName),
+    ).toBe(false)
   })
 
   it('unlinks, leaving an ordinary local project', async () => {
