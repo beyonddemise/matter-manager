@@ -35,6 +35,7 @@ import {
   type ProjectPatch,
   type ProjectsApi,
   ProjectUpdateError,
+  type TransferOffer,
 } from '../../../src/ui/projects.js'
 import type { ProjectsInput, Row } from '../../../src/ui/projects-model.js'
 import type { SyncableProject } from '../../../src/ui/sync/manager.js'
@@ -70,6 +71,9 @@ const project = (over: Partial<Project> = {}): Project => ({
   archived: false,
   ...over,
 })
+
+/** The projects the fake API offers the reader (#419); none unless a test says. */
+let transferOffers: TransferOffer[]
 
 /** What every fake recorded. */
 interface Recorded {
@@ -171,6 +175,7 @@ beforeEach(() => {
     upgrades: [],
   }
   pushFails = undefined
+  transferOffers = []
   actionAnswer = async () => {}
   createSyncedAnswer = async () => {}
   updateFails = undefined
@@ -189,6 +194,10 @@ const api: ProjectsApi = {
   create: async (request) => {
     recorded.created.push(request)
     return createAnswer()
+  },
+  listTransfers: async () => transferOffers,
+  acceptTransfer: async (projectId) => {
+    recorded.acted.push(['acceptTransfer', projectId])
   },
   listMembers: async () => [{ sub: 'u0', email: 'me@example.org', role: 'owner' }],
   offerTransfer: async (projectId, offer) => {
@@ -2185,6 +2194,41 @@ describe('sharing a project (#415)', () => {
     await waitUntil(() => view.querySelector('[data-share-upgrade]') !== null)
     find(view, '[data-share-upgrade]').click()
     expect(recorded.upgrades).toEqual([find(view, '[data-share-upgrade]')])
+  })
+})
+
+describe('a project offered to the reader (#419)', () => {
+  it('accepts it from the page, reads the list again and says it is theirs', async () => {
+    transferOffers = [
+      {
+        projectId: 'p9',
+        projectName: 'Loft',
+        retainAccess: 'none',
+        expiresAt: '2027-01-15T10:00:00Z',
+      },
+    ]
+    const view = await page({ plan: 'home', reportedLimit: 5 })
+    await waitUntil(() => view.querySelector('[data-offer="p9"]') !== null)
+    find(view, '[data-offer="p9"] [data-accept-offer]').click()
+    await waitUntil(() => view.querySelector('[data-offer-accepted]') !== null)
+
+    expect(recorded.acted).toEqual([['acceptTransfer', 'p9']])
+    expect(recorded.refreshed).toBe(1)
+    expect(text(find(view, '[data-offer-accepted]'))).toContain('“Loft” is now yours.')
+  })
+
+  it('reads no offers offline', async () => {
+    transferOffers = [
+      {
+        projectId: 'p9',
+        projectName: 'Loft',
+        retainAccess: 'none',
+        expiresAt: '2027-01-15T10:00:00Z',
+      },
+    ]
+    const view = await page({ plan: 'home', reportedLimit: 5, online: false })
+    await view.updateComplete
+    expect(view.querySelector('[data-offers]')).toBeNull()
   })
 })
 

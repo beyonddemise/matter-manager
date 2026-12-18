@@ -2129,6 +2129,50 @@
   <source><x id="0" equiv-text="${change.email}"/> already has access (<x id="1" equiv-text="${roleText(present.role)}"/>).</source>
   <target><x id="0" equiv-text="${change.email}"/> hat bereits Zugriff (<x id="1" equiv-text="${roleText(present.role)}"/>).</target>
 </trans-unit>
+<trans-unit id="s5a951c3e8c87c6b6">
+  <source>Offered to you</source>
+  <target>Ihnen angeboten</target>
+</trans-unit>
+<trans-unit id="se056eb73e1696c06">
+  <source>Its owner offers you this project. Accept, and it becomes yours: on your plan, among your projects. The offer is open until <x id="0" equiv-text="${expiryText(offer.expiresAt)}"/>.</source>
+  <target>Der Eigentümer bietet Ihnen dieses Projekt an. Wenn Sie annehmen, gehört es Ihnen: in Ihrem Tarif, unter Ihren Projekten. Das Angebot gilt bis <x id="0" equiv-text="${expiryText(offer.expiresAt)}"/>.</target>
+</trans-unit>
+<trans-unit id="s04a97d86697ff848">
+  <source>They keep read access.</source>
+  <target>Der bisherige Eigentümer behält Lesezugriff.</target>
+</trans-unit>
+<trans-unit id="s9dc4ea43915c6e24">
+  <source>They leave the project.</source>
+  <target>Der bisherige Eigentümer verlässt das Projekt.</target>
+</trans-unit>
+<trans-unit id="s13be1af9766661e9">
+  <source>Accept</source>
+  <target>Annehmen</target>
+</trans-unit>
+<trans-unit id="s32322dc45e502559">
+  <source>Decline</source>
+  <target>Ablehnen</target>
+</trans-unit>
+<trans-unit id="s465d8a44961ebdd9">
+  <source>This offer is no longer open. It may have expired or been withdrawn.</source>
+  <target>Dieses Angebot gilt nicht mehr. Es ist vielleicht abgelaufen oder wurde zurückgezogen.</target>
+</trans-unit>
+<trans-unit id="s8d1cd1fb0d890ca7">
+  <source><x id="0" equiv-text="${reasonText(error.reason)}"/>. The offer stays open: upgrade, or archive a project, then accept it.</source>
+  <target><x id="0" equiv-text="${reasonText(error.reason)}"/>. Das Angebot bleibt bestehen: Wechseln Sie den Tarif oder archivieren Sie ein Projekt, und nehmen Sie es dann an.</target>
+</trans-unit>
+<trans-unit id="s6b778d1a688396f8">
+  <source>“<x id="0" equiv-text="${offer.projectName}"/>” is now yours.</source>
+  <target>„<x id="0" equiv-text="${offer.projectName}"/>“ gehört jetzt Ihnen.</target>
+</trans-unit>
+<trans-unit id="sc8ae2936a599c737">
+  <source>You declined “<x id="0" equiv-text="${offer.projectName}"/>”.</source>
+  <target>Sie haben „<x id="0" equiv-text="${offer.projectName}"/>“ abgelehnt.</target>
+</trans-unit>
+<trans-unit id="s74d3ba0804e1c750">
+  <source>Somebody else changed this at the same time. Please try again in a moment.</source>
+  <target>Jemand anderes hat dies gleichzeitig geändert. Bitte versuchen Sie es gleich noch einmal.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

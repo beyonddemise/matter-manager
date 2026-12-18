@@ -58,6 +58,7 @@ import {
 } from './project-action-menu.js'
 import type { ExportConfirmDetail } from './project-export-dialog.js'
 import './project-export-dialog.js'
+import './project-offers.js'
 import './project-share-dialog.js'
 import './project-transfer-dialog.js'
 import { clearFields, fieldValue, type Sort, sortRows } from './projects-helpers.js'
@@ -269,6 +270,7 @@ export class ProjectsView extends LitElement {
     transferring: { state: true },
     sharing: { state: true },
     offered: { state: true },
+    accepted: { state: true },
     busy: { state: true },
     confirming: { state: true },
     typed: { state: true },
@@ -318,6 +320,8 @@ export class ProjectsView extends LitElement {
   declare sharing: Row | undefined
   /** The last offer sent, said until the next action, so the reader knows it went out. */
   declare offered: { readonly name: string; readonly toEmail: string } | undefined
+  /** The project last accepted from an offer (#419), said until the next action. */
+  declare accepted: string | undefined
 
   /** Whether an action is running. Every control that starts one is disabled meanwhile. */
   declare busy: boolean
@@ -348,6 +352,7 @@ export class ProjectsView extends LitElement {
     this.transferring = undefined
     this.sharing = undefined
     this.offered = undefined
+    this.accepted = undefined
   }
 
   /**
@@ -560,6 +565,7 @@ export class ProjectsView extends LitElement {
     if (this.busy || !row.actions[action].allowed) return
     this.error = undefined
     this.offered = undefined
+    this.accepted = undefined
     if (needsConfirmation(action)) {
       this.typed = ''
       this.confirming = { action, row }
@@ -620,6 +626,37 @@ export class ProjectsView extends LitElement {
       )
       this.offered = { name, toEmail: offer.toEmail }
     })
+  }
+
+  /**
+   * The projects offered to the reader (#419), read only while signed in and online. Accepting
+   * one reads the project list again, where it now appears as the reader's own.
+   */
+  private renderOffers(): TemplateResult {
+    return html`
+      <project-offers
+        .deps=${{ api: this.api ?? projects(), online: () => this.input.online }}
+        ?active=${this.input.session === 'signed-in' && this.input.online}
+        .heard=${
+          // The list just fetched keeps its identity until the next fetch; a stale one is
+          // rebuilt on every read of the facts, so it would re-read the offers each time.
+          this.input.serverStale === true ? undefined : this.input.server
+        }
+        @offer-accepted=${(event: CustomEvent<string>) => {
+          this.accepted = event.detail
+          void this.refresh?.().catch(() => undefined)
+        }}
+      ></project-offers>
+      ${
+        this.accepted === undefined
+          ? nothing
+          : // Announced by the offers' own live region; this is the lasting, visible note.
+            html`<wa-callout variant="success" data-offer-accepted>
+              <wa-icon slot="icon" name="circle-check"></wa-icon>
+              ${msg(str`“${this.accepted}” is now yours.`)}
+            </wa-callout>`
+      }
+    `
   }
 
   /**
@@ -735,7 +772,7 @@ export class ProjectsView extends LitElement {
         <p data-projects-intro class="app-empty">
           ${introText(model.limit, planSyncs(this.input.plan), model.legacyPlanLimit)}
         </p>
-        ${this.renderHints(model)}
+        ${this.renderHints(model)} ${this.renderOffers()}
         ${
           this.offered === undefined
             ? nothing
