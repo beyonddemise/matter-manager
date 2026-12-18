@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   compareRevisions,
+  type LayoutRevision,
   latestRevision,
   mergeDevice,
+  mergeLayoutHead,
   mergeRemarks,
+  type Placement,
   type Remark,
   type Revision,
 } from '../../../src/domain/sync/merge.js'
@@ -451,6 +454,297 @@ describe('mergeDevice and drafts (#358)', () => {
     for (const merged of [mergeDevice(named, [recoded]), mergeDevice(recoded, [named])]) {
       expect(merged.name).toBe('New code')
       expect(merged).not.toHaveProperty('vendorName')
+    }
+  })
+})
+
+/**
+ * A layout head (#143). Typed against `LayoutRevision`, which is what the merge sees; the
+ * head's other fields (viewBox, plan) are import-time constants and ride along with `latest`.
+ */
+const layout = (
+  _rev: string,
+  updatedAt: string,
+  placements: Readonly<Record<string, Placement>> = {},
+  extra: Partial<LayoutRevision> = {},
+): LayoutRevision => ({
+  _id: 'layout:1',
+  _rev,
+  updatedAt,
+  room: 'Ground Floor',
+  roomAt: '2026-11-24T09:00:00.000Z',
+  title: 'Ground floor plan',
+  titleAt: '2026-11-24T09:00:00.000Z',
+  placements,
+  ...extra,
+})
+
+const at = (x: number, y: number, when: string): Placement => ({ x, y, at: when })
+const removed = (when: string): Placement => ({ removed: true, at: when })
+
+/** Every order of a list, so a property can be checked over all of them. */
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]]
+  return items.flatMap((item, index) =>
+    permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [
+      item,
+      ...rest,
+    ]),
+  )
+}
+
+/** Merges a list as the conflict watcher would: the first as CouchDB's winner. */
+const mergeAll = (revisions: readonly LayoutRevision[]): LayoutRevision => {
+  const [winner, ...conflicts] = revisions
+  if (winner === undefined) throw new RangeError('nothing to merge')
+  return mergeLayoutHead(winner, conflicts)
+}
+
+describe('mergeLayoutHead: placements (#143)', () => {
+  it('unions placements by device', () => {
+    const a = layout('2-a', '2026-11-24T10:00:00.000Z', {
+      one: at(1, 1, '2026-11-24T10:00:00.000Z'),
+    })
+    const b = layout('2-b', '2026-11-24T10:01:00.000Z', {
+      two: at(2, 2, '2026-11-24T10:01:00.000Z'),
+    })
+
+    expect(mergeLayoutHead(a, [b]).placements).toEqual({
+      one: at(1, 1, '2026-11-24T10:00:00.000Z'),
+      two: at(2, 2, '2026-11-24T10:01:00.000Z'),
+    })
+  })
+
+  it('keeps the later position of a device, whichever head carries it', () => {
+    // The head with the *older* updatedAt carries the newer position: per entry, not per head.
+    const older = layout('3-a', '2026-11-24T12:00:00.000Z', {
+      one: at(1, 1, '2026-11-24T10:00:00.000Z'),
+    })
+    const newer = layout('2-b', '2026-11-24T11:00:00.000Z', {
+      one: at(9, 9, '2026-11-24T11:00:00.000Z'),
+    })
+
+    for (const merged of [mergeLayoutHead(older, [newer]), mergeLayoutHead(newer, [older])]) {
+      expect(merged.placements.one).toEqual(at(9, 9, '2026-11-24T11:00:00.000Z'))
+    }
+  })
+
+  it('lets a removal beat an older placement, and a later placement beat a removal', () => {
+    // Each head that carries the losing entry is the newer head, so a per-head rule would fail.
+    const placed = layout('2-c', '2026-11-24T12:00:00.000Z', {
+      one: at(1, 1, '2026-11-24T10:00:00.000Z'),
+    })
+    const gone = layout('2-b', '2026-11-24T11:00:00.000Z', {
+      one: removed('2026-11-24T10:05:00.000Z'),
+    })
+    const back = layout('2-a', '2026-11-24T10:06:00.000Z', {
+      one: at(3, 3, '2026-11-24T10:06:00.000Z'),
+    })
+
+    expect(mergeLayoutHead(placed, [gone]).placements.one).toEqual(
+      removed('2026-11-24T10:05:00.000Z'),
+    )
+    expect(mergeLayoutHead(gone, [placed]).placements.one).toEqual(
+      removed('2026-11-24T10:05:00.000Z'),
+    )
+    expect(mergeLayoutHead(gone, [back]).placements.one).toEqual(
+      at(3, 3, '2026-11-24T10:06:00.000Z'),
+    )
+  })
+
+  it('lets a removal beat a placement made at the same moment', () => {
+    const when = '2026-11-24T10:00:00.000Z'
+    const placed = layout('2-b', when, { one: at(1, 1, when) })
+    const gone = layout('2-a', when, { one: removed(when) })
+
+    expect(mergeLayoutHead(placed, [gone]).placements.one).toEqual(removed(when))
+    expect(mergeLayoutHead(gone, [placed]).placements.one).toEqual(removed(when))
+  })
+
+  it('breaks a tie between two placements by the larger x, then the larger y', () => {
+    const when = '2026-11-24T10:00:00.000Z'
+    const left = layout('2-c', when, { one: at(1, 5, when) })
+    const right = layout('2-b', when, { one: at(2, 0, when) })
+    const higher = layout('2-a', when, { one: at(2, 3, when) })
+
+    for (const order of permutations([left, right, higher])) {
+      expect(mergeAll(order).placements.one).toEqual(at(2, 3, when))
+    }
+  })
+
+  it('ends at one position for equal-time placements, whatever head is merged in between', () => {
+    // The spec's regression: a tie broken by the carrying head's (updatedAt, _rev) would change
+    // when an unrelated, newer head joins the merge, and two replicas could keep different
+    // positions for one device forever.
+    const when = '2026-11-24T10:00:00.000Z'
+    const a = layout('2-a', '2026-11-24T10:00:00.000Z', { one: at(1, 1, when) })
+    const b = layout('2-b', '2026-11-24T10:00:00.000Z', { one: at(2, 2, when) })
+    const unrelated = layout('5-z', '2026-11-24T23:00:00.000Z', {
+      other: at(7, 7, '2026-11-24T23:00:00.000Z'),
+    })
+
+    const direct = mergeLayoutHead(a, [b]).placements.one
+    const reversed = mergeLayoutHead(b, [a]).placements.one
+    const throughUnrelated = mergeLayoutHead(mergeLayoutHead(a, [unrelated]), [b]).placements.one
+    const otherWay = mergeLayoutHead(mergeLayoutHead(b, [unrelated]), [a]).placements.one
+
+    expect(direct).toEqual(at(2, 2, when))
+    expect(reversed).toEqual(direct)
+    expect(throughUnrelated).toEqual(direct)
+    expect(otherWay).toEqual(direct)
+  })
+
+  it('is idempotent', () => {
+    const a = layout('2-a', '2026-11-24T10:00:00.000Z', {
+      one: at(1, 1, '2026-11-24T10:00:00.000Z'),
+      two: removed('2026-11-24T10:00:00.000Z'),
+    })
+    expect(mergeLayoutHead(a, [a])).toEqual(a)
+    expect(mergeLayoutHead(a, [])).toEqual(a)
+  })
+
+  it('is commutative and associative over a set of heads', () => {
+    const heads = [
+      layout('2-a', '2026-11-24T10:00:00.000Z', {
+        one: at(1, 1, '2026-11-24T10:00:00.000Z'),
+        two: at(5, 5, '2026-11-24T10:00:00.000Z'),
+      }),
+      layout(
+        '3-b',
+        '2026-11-24T11:00:00.000Z',
+        {
+          one: removed('2026-11-24T10:00:00.000Z'),
+          three: at(3, 3, '2026-11-24T11:00:00.000Z'),
+        },
+        { room: 'Upstairs', roomAt: '2026-11-24T09:30:00.000Z' },
+      ),
+      layout(
+        '2-c',
+        '2026-11-24T10:30:00.000Z',
+        {
+          two: at(6, 4, '2026-11-24T10:00:00.000Z'),
+        },
+        { title: 'Wiring', titleAt: '2026-11-24T10:30:00.000Z' },
+      ),
+    ] as const
+    const [a, b, c] = heads
+    const expected = mergeAll(heads)
+
+    for (const order of permutations(heads)) expect(mergeAll(order)).toEqual(expected)
+    expect(mergeLayoutHead(mergeLayoutHead(a, [b]), [c])).toEqual(expected)
+    expect(mergeLayoutHead(a, [mergeLayoutHead(b, [c])])).toEqual(expected)
+    expect(mergeLayoutHead(mergeLayoutHead(c, [a]), [b])).toEqual(expected)
+    expect(expected.placements).toEqual({
+      one: removed('2026-11-24T10:00:00.000Z'),
+      two: at(6, 4, '2026-11-24T10:00:00.000Z'),
+      three: at(3, 3, '2026-11-24T11:00:00.000Z'),
+    })
+  })
+
+  it('keeps an entry keyed __proto__ as an entry', () => {
+    const placements = JSON.parse(
+      '{"__proto__":{"x":1,"y":2,"at":"2026-11-24T10:00:00.000Z"}}',
+    ) as Record<string, Placement>
+    const merged = mergeLayoutHead(layout('2-a', '2026-11-24T10:00:00.000Z', placements), [
+      layout('2-b', '2026-11-24T10:00:00.000Z'),
+    ])
+
+    expect(Object.getPrototypeOf(merged.placements)).toBe(Object.prototype)
+    expect(Object.keys(merged.placements)).toEqual(['__proto__'])
+  })
+})
+
+describe('mergeLayoutHead: room and title (#143)', () => {
+  it('keeps an offline rename against a later placement save from a replica with the old room', () => {
+    // Replica A renamed the room offline at 10:00. Replica B, still on the old room, saved
+    // placements at 11:00. B's head is newer by updatedAt, and must not move the plan back.
+    const renamed = layout(
+      '3-a',
+      '2026-11-24T10:00:00.000Z',
+      {},
+      {
+        room: 'Ground Floor/Hall',
+        roomAt: '2026-11-24T10:00:00.000Z',
+      },
+    )
+    const placed = layout('3-b', '2026-11-24T11:00:00.000Z', {
+      one: at(1, 1, '2026-11-24T11:00:00.000Z'),
+    })
+
+    for (const merged of [mergeLayoutHead(renamed, [placed]), mergeLayoutHead(placed, [renamed])]) {
+      expect(merged.room).toBe('Ground Floor/Hall')
+      expect(merged.roomAt).toBe('2026-11-24T10:00:00.000Z')
+      expect(merged.placements.one).toEqual(at(1, 1, '2026-11-24T11:00:00.000Z'))
+      expect(merged.updatedAt).toBe('2026-11-24T11:00:00.000Z')
+    }
+  })
+
+  it('keeps an offline retitle against a later placement save, the same way', () => {
+    const retitled = layout(
+      '3-a',
+      '2026-11-24T10:00:00.000Z',
+      {},
+      {
+        title: 'Wiring plan',
+        titleAt: '2026-11-24T10:00:00.000Z',
+      },
+    )
+    const placed = layout('3-b', '2026-11-24T11:00:00.000Z', {
+      one: at(1, 1, '2026-11-24T11:00:00.000Z'),
+    })
+
+    for (const merged of [
+      mergeLayoutHead(retitled, [placed]),
+      mergeLayoutHead(placed, [retitled]),
+    ]) {
+      expect(merged.title).toBe('Wiring plan')
+      expect(merged.titleAt).toBe('2026-11-24T10:00:00.000Z')
+    }
+  })
+
+  it('takes room and title each from its own latest write, not from one head', () => {
+    const renamed = layout(
+      '2-a',
+      '2026-11-24T10:00:00.000Z',
+      {},
+      {
+        room: 'Cellar',
+        roomAt: '2026-11-24T10:00:00.000Z',
+      },
+    )
+    const retitled = layout(
+      '2-b',
+      '2026-11-24T09:30:00.000Z',
+      {},
+      {
+        title: 'Cellar wiring',
+        titleAt: '2026-11-24T09:30:00.000Z',
+      },
+    )
+
+    const merged = mergeLayoutHead(renamed, [retitled])
+    expect(merged.room).toBe('Cellar')
+    expect(merged.title).toBe('Cellar wiring')
+  })
+
+  it('breaks a tie in room or title by the larger value, in code-point order', () => {
+    const when = '2026-11-24T10:00:00.000Z'
+    const a = layout(
+      '2-a',
+      '2026-11-24T10:00:00.000Z',
+      {},
+      { room: 'Attic', roomAt: when, title: 'b', titleAt: when },
+    )
+    const b = layout(
+      '9-z',
+      '2026-11-24T12:00:00.000Z',
+      {},
+      { room: 'Annex', roomAt: when, title: 'a', titleAt: when },
+    )
+
+    for (const merged of [mergeLayoutHead(a, [b]), mergeLayoutHead(b, [a])]) {
+      expect(merged.room).toBe('Attic')
+      expect(merged.title).toBe('b')
     }
   })
 })

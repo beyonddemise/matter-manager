@@ -170,9 +170,13 @@ importing a plan for the same room offline, or a merge of two rooms that each ha
   nothing. It is pruned only when the device itself is deleted.
 - **The head is untrusted on read.** Any member's client, or a direct CouchDB write, may have
   produced it. A read validates: `room` against `roomPathProblem`, `title` length, `viewBox`
-  four finite numbers with positive width and height, each placement key a device id part (letters, digits, `-` and `_`, as `deviceHref` checks), each `x`/`y`
-  finite. An invalid entry is dropped from the read, never "repaired" on disk. An invalid head
-  is listed as "This plan cannot be shown" with Delete.
+  four finite numbers with positive width and height, `plan` a positive whole byte count and a
+  `sha256-` digest, the four timestamps present, each placement key a device id part (letters,
+  digits, `-` and `_`, as `deviceHref` checks; `isSafeUuid` in `documents/ids.ts`), each
+  placement an `at` with either `removed: true` or a finite `x` and `y`. An invalid placement is
+  dropped from the read, never "repaired" on disk. An invalid head field makes the whole head
+  unreadable (`readLayoutHead` answers `undefined`), and it is listed as "This plan cannot be
+  shown" with Delete. Fields a later version adds are kept.
 
 #### `drawing:<uuid>` — the drawing (fetched on demand)
 
@@ -268,7 +272,7 @@ judges the selector whenever the source is a local database (corrected in PR 2; 
 | Device renamed, moved within the subtree, made a draft or completed | Nothing | Stale; regenerated lazily (below) |
 | Device moved out of the subtree | Nothing | Stale; the marker disappears from the view at once, the entry is pruned at the next save |
 | Device deleted | Nothing | Stale; the entry is pruned at the next save |
-| Room renamed or merged | `room` rewritten, as part of the rename | Not touched; the room is not in the woven ids |
+| Room renamed or merged | `room` rewritten and `roomAt` stamped, as part of the rename | Not touched; the room is not in the woven ids |
 | Layout deleted | Deleted | The drawing is deleted first |
 
 **Nobody rewrites a 1 MB attachment because a device changed.** A device edit happens on
@@ -319,9 +323,12 @@ per layout. Instead:
   a writer can import a floor plan before any device is filed under that floor, and a room keeps
   existing while a plan points at it. This amends ADR 0021's "derived from its devices"
   (recorded in ADR 0023). The heads are local, so this stays an in-memory derivation.
-- **Rename and merge rewrite heads too.** `renameRoom` plans device writes for the subtree. It
-  now also plans head writes (`room` only). Heads are always local, so a rename works offline
-  and does not touch the drawing. The rename stays planned from what was read and safe to retry
+- **Rename and merge rewrite heads too.** `renameRoom` plans device writes for the subtree, and
+  `renameRoomLayouts` (beside it in `domain/rooms/list.ts`) plans the head writes: `room`, and
+  `roomAt` stamped with the rename's time, which the head merge needs to let an offline rename
+  win over a later placement save. A separate function, so `renameRoom`'s callers are unchanged
+  until PR 4 saves heads. Heads are always local, so a rename works offline and does not touch
+  the drawing. The rename stays planned from what was read and safe to retry
   after a partial failure.
 - **There is still no room delete.** A room with only a plan in it goes away when the plan is
   deleted.
@@ -632,8 +639,8 @@ Both are built as a `Blob` and downloaded through an object URL, as the existing
 |---|---|---|
 | Domain (node) | Head validation: every malformed field dropped, a valid head unchanged | `test/domain/layouts/head.test.ts` |
 | Domain | Placement merge: union, last-write-wins per entry, tombstone beats an older placement, idempotent and commutative. Two placements with equal `at` merged in both orders, with an unrelated head merged in between, end at the same position. A room renamed offline on one replica survives a later placement save on another replica that still had the old room (`roomAt` decides, not `updatedAt`); the same for `title` | `test/domain/sync/merge.test.ts` |
-| Domain | `WovenDevice` projection: a device with every field set yields exactly the allowed fields | `test/domain/layouts/project.test.ts` |
-| Domain | `roomsOf` with heads; `renameRoom` plans head writes for the subtree and nothing outside it; retry after a partial rename | `test/domain/rooms/*.test.ts` |
+| Domain | `WovenDevice` projection: a device with every field set yields exactly the allowed fields | `test/domain/layouts/woven-device.test.ts` |
+| Domain | `roomsOf` with heads; `renameRoomLayouts` plans head writes for the subtree and nothing outside it; retry after a partial rename | `test/domain/rooms/*.test.ts` |
 | Data (node, memory PouchDB) | Layout repository: create drawing then head, rollback on head failure, refused when locked; on-demand pull by `doc_ids`; local drawing deleted when the head's deletion arrives | `test/data/layouts.test.ts` |
 | Browser | Pull selector with PouchDB→PouchDB: devices, heads and **device tombstones** replicate, drawings do not; `pullOnce` by `docIds` fetches one drawing. Against a recording HTTP server: the pull's `_changes` is `POST ?filter=_selector` with the selector in the body, never a function filter | `frontend/test/ui/sync/replication-selector.browser.test.ts` (replication is wired in `ui/sync`, and its tests run in a browser) |
 | CouchDB contract | The same selector against real CouchDB 3.5.2 `_changes?filter=_selector`, tombstones included, and the measured result for a `type`-based selector | `scripts/measure-drawing-selector.mjs`, run by CI's container-images job |
@@ -657,8 +664,9 @@ Each PR leaves `main` releasable and is verifiable on its own.
 2. **Replication selector.** The pull selector, `pullOnce` with `doc_ids`, and the selector
    tests, including the CouchDB contract measurement of tombstones. No layout code. Verified by:
    devices, heads and deletions still sync; a hand-made `drawing:` document does not.
-3. **Domain: heads, merge, projection.** `domain/layouts/`, the head validation, the placement
-   merge in `domain/sync/merge.ts`, `WovenDevice`, and `roomsOf`/`renameRoom` reading heads.
+3. **Domain: heads, merge, projection.** `domain/layouts/` (`readLayoutHead`, `wovenDeviceOf`),
+   the head merge `mergeLayoutHead` in `domain/sync/merge.ts`, `roomsOf` reading heads and
+   `renameRoomLayouts` planning their rename.
    Pure functions, node tests only.
 4. **Data: layout repository.** Head and drawing reads and writes with attachments, the
    import's write order and rollback, on-demand fetch, the conflict watcher for `layout:` and

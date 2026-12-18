@@ -4,6 +4,7 @@ import {
   documentId,
   documentTypeOf,
   idRange,
+  isSafeUuid,
   uuidOf,
 } from '../../../src/domain/documents/ids.js'
 
@@ -83,5 +84,26 @@ describe('the _all_docs range', () => {
     // read as somebody else's, so the change feed and every range read pass over it.
     expect(documentTypeOf(`room:${UUID}`)).toBeUndefined()
     expect(uuidOf(`room:${UUID}`)).toBeUndefined()
+  })
+})
+
+describe('layout ids (#143)', () => {
+  it('prefixes a layout head with its own type, outside the device range', () => {
+    const id = documentId('layout', UUID)
+    expect(id).toBe(`layout:${UUID}`)
+    expect(documentTypeOf(id)).toBe('layout')
+    expect(uuidOf(id)).toBe(UUID)
+    expect(id >= idRange('device').startkey && id <= idRange('device').endkey).toBe(false)
+  })
+})
+
+describe('isSafeUuid', () => {
+  it('accepts what crypto.randomUUID writes, and underscores', () => {
+    expect(isSafeUuid(UUID)).toBe(true)
+    expect(isSafeUuid('a_B-9')).toBe(true)
+  })
+
+  it.each(['', 'a/b', 'a.b', 'a:b', 'a b', '#x', 'a%2F'])('refuses %j', (uuid) => {
+    expect(isSafeUuid(uuid)).toBe(false)
   })
 })

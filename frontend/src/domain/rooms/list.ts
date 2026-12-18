@@ -1,10 +1,11 @@
 /**
- * The rooms a project has, derived from its devices, and renaming one (ADR 0021).
+ * The rooms a project has, derived from its devices and its layouts, and renaming one (ADR 0021,
+ * amended by ADR 0023).
  *
- * There is no room document. A device carries its room's path, so the rooms that exist are
- * exactly the paths the devices carry, and this module works them out. A room appears when the
- * first device is filed under it and is gone when the last one leaves; nothing has to be kept in
- * step with anything.
+ * There is no room document. A device carries its room's path, and so does a layout head
+ * (#143), so the rooms that exist are exactly the paths those carry, and this module works them
+ * out. A room appears when the first device or plan is filed under it and is gone when the last
+ * one leaves; nothing has to be kept in step with anything.
  *
  * `path.ts` answers questions about one path. This is the layer above: the whole list, and what
  * a rename does to the devices in it. Like `documents/`, it **plans and does not write**, and a
@@ -15,6 +16,7 @@
  */
 
 import type { StoredDevice, Unsaved } from '../documents/types.js'
+import type { LayoutHead } from '../layouts/head.js'
 import { compareRoomPaths, renameRoomPath, roomPathKey } from './path.js'
 
 /** One room, as the Rooms page lists it. */
@@ -36,57 +38,78 @@ export interface Room {
    * device (ADR 0021); the Rooms page says how many, so the count is not taken for finished work.
    */
   readonly draftCount: number
+  /**
+   * Layouts (plans) filed exactly here (#143). A room with a plan and no device is still a room,
+   * so a floor plan can be imported before anything is filed under the floor.
+   */
+  readonly layoutCount: number
 }
 
 /** Compares two strings by code point, returning the usual negative, zero or positive. */
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 /**
- * The rooms the devices are in, sorted by path.
+ * The rooms the devices and the layouts are in, sorted by path.
  *
  * Disabled devices count: a device somebody switched off is still in a room, and a room that
  * vanished from the list while its only device was out of service would be a rename nobody can
  * reach. A device with no usable path (an empty or missing `room`) belongs to no room.
  *
+ * A layout's room counts like a device's, and its spelling joins the room's spellings, so a
+ * plan filed as `ground floor` shows up in the merge the Rooms page offers like any device.
+ *
  * @param devices every device in the project
  * @param compare how two path segments order. Defaults to code-point order; the web layer passes
  *   its locale collator so the list sorts as the device list does.
+ * @param layouts every readable layout head in the project (`readLayoutHead`). Last and
+ *   optional, so a caller that does not read layouts yet lists the rooms of its devices.
  */
 export function roomsOf(
   devices: readonly StoredDevice[],
   compare: (a: string, b: string) => number = compareText,
+  layouts: readonly LayoutHead[] = [],
 ): readonly Room[] {
   const byKey = new Map<
     string,
-    { spellings: Set<string>; deviceCount: number; draftCount: number }
+    { spellings: Set<string>; deviceCount: number; draftCount: number; layoutCount: number }
   >()
+  /** Files one path under its room's key, adding to whichever counts the caller names. */
+  const file = (path: string, add: { device: number; draft: number; layout: number }): void => {
+    const key = roomPathKey(path)
+    if (key === '') return
+    const entry = byKey.get(key)
+    if (entry === undefined) {
+      byKey.set(key, {
+        spellings: new Set([path]),
+        deviceCount: add.device,
+        draftCount: add.draft,
+        layoutCount: add.layout,
+      })
+    } else {
+      entry.spellings.add(path)
+      entry.deviceCount += add.device
+      entry.draftCount += add.draft
+      entry.layoutCount += add.layout
+    }
+  }
   for (const device of devices) {
     // `?? ''`: a document written before ADR 0021 has `roomId` and no `room`. No repair is
     // made (ADR 0021), but it must not crash the page that lists rooms.
-    const path = device.room ?? ''
-    const key = roomPathKey(path)
-    if (key === '') continue
-    const entry = byKey.get(key)
-    const draft = device.status === 'draft' ? 1 : 0
-    if (entry === undefined) {
-      byKey.set(key, { spellings: new Set([path]), deviceCount: 1, draftCount: draft })
-    } else {
-      entry.spellings.add(path)
-      entry.deviceCount++
-      entry.draftCount += draft
-    }
+    file(device.room ?? '', { device: 1, draft: device.status === 'draft' ? 1 : 0, layout: 0 })
   }
+  for (const layout of layouts) file(layout.room, { device: 0, draft: 0, layout: 1 })
 
   // Code point breaks a tie, so spellings the collator calls equal (a composed and a decomposed
   // `Küche`) still come out in one order on every replica, whatever order the devices came in.
   const byPath = (a: string, b: string): number =>
     compareRoomPaths(a, b, compare) || compareText(a, b)
   return [...byKey]
-    .map(([key, { spellings, deviceCount, draftCount }]) => ({
+    .map(([key, { spellings, deviceCount, draftCount, layoutCount }]) => ({
       key,
       spellings: [...spellings].sort(byPath) as [string, ...string[]],
       deviceCount,
       draftCount,
+      layoutCount,
     }))
     .sort((a, b) => byPath(a.spellings[0], b.spellings[0]))
 }
@@ -123,5 +146,40 @@ export function renameRoom(
     // the total order the conflict merge depends on (ADR 0010).
     const { updatedAt: _stamp, ...rest } = device
     return [{ ...rest, room: renamed }]
+  })
+}
+
+/**
+ * Renames a room in the layout heads filed in it or below it, returning only the heads that
+ * change (#143). The layout half of a rename: the caller saves these beside {@link renameRoom}'s
+ * devices, so a plan moves with its room, offline included (heads are always local).
+ *
+ * Only `room` and `roomAt` change. The drawing is not touched, since the room is not in it.
+ * `roomAt` is stamped with `at` because the head merge orders `room` by `roomAt`, not
+ * `updatedAt`: without it, a placement save made on a replica that still had the old room
+ * would move the plan back. `updatedAt` is dropped, as `renameRoom` drops it, because the
+ * repository owns that stamp.
+ *
+ * A separate function rather than more of `renameRoom`'s result, so that `renameRoom`'s callers
+ * stay as they are until the layout repository exists to save heads (#143 PR 4). Same matching,
+ * same retry safety: a head already renamed is no longer inside `from`.
+ *
+ * @param layouts every readable layout head in the project
+ * @param from any spelling of the room to rename
+ * @param to its new path
+ * @param at when the rename happens, ISO-8601 UTC. Passed in, because `core` reads no clock.
+ * @throws {RoomPathError} If `from` or `to` is not a usable room path.
+ */
+export function renameRoomLayouts(
+  layouts: readonly LayoutHead[],
+  from: string,
+  to: string,
+  at: string,
+): readonly Unsaved<LayoutHead>[] {
+  return layouts.flatMap((layout) => {
+    const renamed = renameRoomPath(layout.room, from, to)
+    if (renamed === layout.room) return []
+    const { updatedAt: _stamp, ...rest } = layout
+    return [{ ...rest, room: renamed, roomAt: at }]
   })
 }

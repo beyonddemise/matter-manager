@@ -14,7 +14,7 @@
  */
 
 /** A document type that owns an id prefix. */
-export type DocumentType = 'device'
+export type DocumentType = 'device' | 'layout'
 
 /** Separates the type from the uuid. Nothing else in an id may contain it. */
 export const ID_SEPARATOR = ':'
@@ -22,6 +22,7 @@ export const ID_SEPARATOR = ':'
 /** The id prefix of each type, separator included. */
 export const DOCUMENT_PREFIX = {
   device: `device${ID_SEPARATOR}`,
+  layout: `layout${ID_SEPARATOR}`,
 } as const satisfies Record<DocumentType, string>
 
 /**
@@ -80,4 +81,17 @@ export function idRange(type: DocumentType): {
 } {
   const prefix = DOCUMENT_PREFIX[type]
   return { startkey: prefix, endkey: `${prefix}${HIGHEST_ID_CHARACTER}` }
+}
+
+/**
+ * Whether a uuid holds only letters, digits, `-` and `_`: what `crypto.randomUUID` writes, and
+ * underscores (DATA-MODEL, *A device id holds only letters, digits, `-` and `_`*).
+ *
+ * Why a check beyond {@link documentId}'s: the uuid travels into places where other characters
+ * mean something. It names a file in an export (`devices/<uuid>.json`, where a slash or a dot
+ * makes an archive `readZip` refuses), a key in a layout's `placements`, and a
+ * `#/devices/<uuid>` link in a woven plan, which must need no escaping.
+ */
+export function isSafeUuid(uuid: string): boolean {
+  return /^[A-Za-z0-9_-]+$/.test(uuid)
 }

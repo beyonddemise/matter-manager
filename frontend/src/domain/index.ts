@@ -114,6 +114,12 @@ export type {
   StoredDevice,
   Unsaved,
 } from './documents/types.js'
+export {
+  type LayoutHead,
+  readLayoutHead,
+  type ViewBox,
+} from './layouts/head.js'
+export { type WovenDevice, wovenDeviceOf } from './layouts/woven-device.js'
 export { BASE38_ALPHABET, Base38Error, decodeBase38, encodeBase38 } from './matter/base38.js'
 export { type DeviceCredential, readCredential } from './matter/credential.js'
 export {
@@ -193,7 +199,7 @@ export {
   withinLimit,
 } from './plan.js'
 export type { ProjectRole } from './role.js'
-export { type Room, renameRoom, roomsOf } from './rooms/list.js'
+export { type Room, renameRoom, renameRoomLayouts, roomsOf } from './rooms/list.js'
 export {
   compareRoomPaths,
   isSameRoom,
@@ -213,9 +219,12 @@ export {
 export {
   type CatalogBearing,
   compareRevisions,
+  type LayoutRevision,
   latestRevision,
   mergeDevice,
+  mergeLayoutHead,
   mergeRemarks,
+  type Placement,
   type Remark,
   type RemarkBearing,
   type Revision,
