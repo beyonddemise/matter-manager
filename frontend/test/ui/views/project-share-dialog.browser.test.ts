@@ -32,6 +32,8 @@ let members: Member[]
 let invited: MemberChange[]
 let inviteFails: unknown
 let listFails: unknown
+/** When set, every invitation waits for it before answering. */
+let inviteGate: Promise<void> | undefined
 
 const api: ProjectsApi = {
   list: async () => [],
@@ -47,6 +49,7 @@ const api: ProjectsApi = {
   },
   setMember: async (_projectId, change) => {
     invited.push(change)
+    await inviteGate
     if (inviteFails !== undefined) throw inviteFails
     members = [...members, { sub: `u${members.length}`, email: change.email, role: change.role }]
   },
@@ -57,6 +60,7 @@ beforeEach(() => {
   invited = []
   inviteFails = undefined
   listFails = undefined
+  inviteGate = undefined
 })
 
 afterEach(async () => {
@@ -83,8 +87,8 @@ const text = (element: Element | null): string =>
   element?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
 const problem = (element: Element): string => text(element.querySelector('[data-share-problem]'))
 
-/** Types an address, picks a role and presses Invite, then waits for the answer. */
-async function invite(element: ProjectShareDialog, email: string, role = 'write'): Promise<void> {
+/** Types an address and picks a role, without sending. */
+async function fill(element: ProjectShareDialog, email: string, role = 'write'): Promise<void> {
   const field = element.querySelector('[data-field="invite-email"]') as HTMLElement & {
     value: string
   }
@@ -96,6 +100,11 @@ async function invite(element: ProjectShareDialog, email: string, role = 'write'
   select.value = role
   select.dispatchEvent(new Event('change'))
   await element.updateComplete
+}
+
+/** Types an address, picks a role and presses Invite, then waits for the answer. */
+async function invite(element: ProjectShareDialog, email: string, role = 'write'): Promise<void> {
+  await fill(element, email, role)
   ;(element.querySelector('[data-send-invite]') as HTMLElement).click()
   await waitUntil(() => !element.busy, 'the invitation never finished')
   await element.updateComplete
@@ -106,7 +115,7 @@ describe('sharing a project (#415)', () => {
     members = people(2)
     const element = await dialog(5)
 
-    expect(text(element.querySelector('[data-member-count]'))).toBe('2 of 5 people')
+    expect(text(element.querySelector('[data-member-count]'))).toBe('People: 2 of 5')
     const rows = [...element.querySelectorAll('[data-member]')].map(text)
     expect(rows).toEqual([
       'Olga Owner owner@example.org Owner',
@@ -123,7 +132,7 @@ describe('sharing a project (#415)', () => {
     expect(text(element.querySelector('[data-share-invited]'))).toBe(
       'new@example.org can now open the project.',
     )
-    expect(text(element.querySelector('[data-member-count]'))).toBe('2 of 5 people')
+    expect(text(element.querySelector('[data-member-count]'))).toBe('People: 2 of 5')
     expect(element.querySelector('[data-member="new@example.org"]')).not.toBeNull()
   })
 
@@ -133,7 +142,7 @@ describe('sharing a project (#415)', () => {
     const asked: EventTarget[] = []
     element.addEventListener('share-upgrade', (event) => asked.push(event.target as EventTarget))
 
-    expect(text(element.querySelector('[data-member-count]'))).toBe('2 of 2 people')
+    expect(text(element.querySelector('[data-member-count]'))).toBe('People: 2 of 2')
     expect(element.querySelector('[data-field="invite-email"]')).toBeNull()
     expect(text(element.querySelector('[data-member-limit]'))).toContain(
       'This project has as many people as your plan allows.',
@@ -184,11 +193,69 @@ describe('sharing a project (#415)', () => {
     expect(element.querySelector('[data-field="invite-email"]')).toBeNull()
   })
 
+  it('announces a sent invitation', async () => {
+    const element = await dialog(5)
+    await invite(element, 'new@example.org')
+    expect(element.querySelector('[data-share-invited]')?.getAttribute('role')).toBe('status')
+  })
+
+  it('sends on Enter', async () => {
+    const element = await dialog(5)
+    await fill(element, 'new@example.org')
+    element
+      .querySelector('[data-field="invite-email"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await waitUntil(() => invited.length === 1)
+  })
+
+  it('shows the full state the server reports when it refuses for the limit', async () => {
+    const element = await dialog(2)
+    inviteFails = new ProjectUpdateError('member-limit-reached')
+    // Somebody else filled the last place meanwhile: the server's list now says so.
+    members = people(2)
+    await invite(element, 'new@example.org')
+    await waitUntil(() => element.querySelector('[data-member-limit]') !== null)
+    expect(text(element.querySelector('[data-member-count]'))).toBe('People: 2 of 2')
+  })
+
+  it('says the project has gone when a 404 turns out to be the project', async () => {
+    const element = await dialog(5)
+    inviteFails = new ProjectUpdateError('not-found')
+    listFails = new ProjectUpdateError('not-found')
+    await invite(element, 'new@example.org')
+    await waitUntil(() => problem(element) === 'This project is no longer on the server')
+  })
+
+  it('drops an answer that arrives after the dialog was opened again', async () => {
+    let release = () => {}
+    inviteGate = new Promise((resolve) => {
+      release = resolve
+    })
+    const element = await dialog(5)
+    await fill(element, 'late@example.org')
+    ;(element.querySelector('[data-send-invite]') as HTMLElement).click()
+    element.open = false
+    await element.updateComplete
+    element.open = true
+    await element.updateComplete
+    await waitUntil(() => element.querySelector('[data-members]') !== null)
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await element.updateComplete
+
+    expect(element.querySelector('[data-share-invited]')).toBeNull()
+    expect(element.busy).toBe(false)
+    const field = element.querySelector('[data-field="invite-email"]') as HTMLElement & {
+      value: string
+    }
+    expect(field.value).toBe('')
+  })
+
   it('says it in German, formally', async () => {
     await activateLocale('de')
     members = people(2)
     const element = await dialog(2)
-    expect(text(element.querySelector('[data-member-count]'))).toBe('2 von 2 Personen')
+    expect(text(element.querySelector('[data-member-count]'))).toBe('Personen: 2 von 2')
     expect(text(element.querySelector('[data-member-limit]'))).toContain('Ihr Tarif')
   })
 })

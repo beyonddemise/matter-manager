@@ -60,9 +60,10 @@ export function countedMembers(members: readonly Member[]): number {
 }
 
 /**
- * A failed read or invitation, in words. A 404 on an invitation is nearly always an address
- * with no account, since this deployment invites only people who have one; on a read it is the
- * project that is gone, which {@link reasonText} says.
+ * A failed read or invitation, in words. The contract answers an invitation 404 for three
+ * reasons, told apart only by prose: the project is gone, the reader is no longer on it, or the
+ * address has no account. The first two are ruled out by the list just read, and `invite`
+ * reads it again after a 404 so that, if it has since gone, the read's sentence replaces this.
  */
 function shareFailureText(error: unknown, inviting: boolean): string {
   if (error instanceof ProjectUpdateError) {
@@ -122,6 +123,12 @@ export class ProjectShareDialog extends LitElement {
   declare invited: string | undefined
   declare email: string
   declare role: MemberRole
+  /**
+   * Counts openings. Each read and invitation remembers the one it started in and drops its
+   * answer when the reader has since closed the dialog, opened it on another project, or opened
+   * it again: a late answer would otherwise show one project's members or success on another.
+   */
+  private opening = 0
 
   constructor() {
     super()
@@ -148,23 +155,38 @@ export class ProjectShareDialog extends LitElement {
   /** Reads the members afresh whenever the dialog opens, so nothing of another project shows. */
   protected override willUpdate(changed: PropertyValues<this>): void {
     if ((changed.has('open') || changed.has('projectId')) && this.open) {
+      this.opening += 1
       this.members = undefined
       this.problem = undefined
       this.invited = undefined
+      this.busy = false
+      this.reset()
       void this.load()
     }
   }
 
-  /** Reads who is on the project; a failure is said in the dialog, and nothing can be sent. */
-  private async load(): Promise<void> {
+  /** Whether an answer started in `opening` still belongs to what the dialog shows. */
+  private current(opening: number): boolean {
+    return this.open && opening === this.opening
+  }
+
+  /**
+   * Reads who is on the project; a failure is said in the dialog, and nothing can be sent.
+   *
+   * @param quiet keep a list already shown when the read fails, and say nothing: used after an
+   *   invitation the server accepted, whose success is the news, not a stale list
+   */
+  private async load(quiet = false): Promise<void> {
     const { deps, projectId } = this
     if (deps === undefined || projectId === undefined) return
+    const opening = this.opening
     try {
       const members = await listMembers(deps, projectId)
-      // The reader may have closed the dialog, or opened another project's, meanwhile.
-      if (this.open && this.projectId === projectId) this.members = members
+      if (this.current(opening)) this.members = members
     } catch (error) {
-      if (this.open && this.projectId === projectId) this.problem = shareFailureText(error, false)
+      if (!this.current(opening) || (quiet && this.members !== undefined)) return
+      this.members = undefined
+      this.problem = shareFailureText(error, false)
     }
   }
 
@@ -179,23 +201,30 @@ export class ProjectShareDialog extends LitElement {
   /**
    * Sends the invitation, then reads the members again, so the list and the count show the
    * server's answer rather than a guess. What was typed stays when it is refused, to correct.
+   * A refusal for the limit or a 404 reads them again too: the first shows the full state the
+   * server just reported, the second finds out whether the project itself has gone.
    */
   private async invite(): Promise<void> {
     const { deps, projectId } = this
-    if (deps === undefined || projectId === undefined) return
+    if (deps === undefined || projectId === undefined || this.busy) return
+    const opening = this.opening
     const change: MemberChange = { email: this.email.trim(), role: this.role }
     this.busy = true
     this.problem = undefined
     this.invited = undefined
     try {
       await setMember(deps, projectId, change)
+      if (!this.current(opening)) return
       this.reset()
       this.invited = change.email
-      await this.load()
+      await this.load(true)
     } catch (error) {
+      if (!this.current(opening)) return
       this.problem = shareFailureText(error, true)
+      const reason = error instanceof ProjectUpdateError ? error.reason : undefined
+      if (reason === 'member-limit-reached' || reason === 'not-found') await this.load()
     } finally {
-      this.busy = false
+      if (this.current(opening)) this.busy = false
     }
   }
 
@@ -230,7 +259,7 @@ export class ProjectShareDialog extends LitElement {
         ${
           this.invited === undefined
             ? nothing
-            : html`<wa-callout variant="success" data-share-invited>
+            : html`<wa-callout variant="success" data-share-invited role="status">
                 <wa-icon slot="icon" name="circle-check"></wa-icon>
                 ${msg(str`${this.invited} can now open the project.`)}
               </wa-callout>`
@@ -251,7 +280,9 @@ export class ProjectShareDialog extends LitElement {
     const { members, limit } = this
     if (members === undefined) {
       return this.problem === undefined
-        ? html`<p class="app-empty" data-members-loading>${msg('Reading who has access…')}</p>`
+        ? html`<p class="app-empty" data-members-loading role="status">
+            ${msg('Reading who has access…')}
+          </p>`
         : html``
     }
     const counted = countedMembers(members)
@@ -262,7 +293,7 @@ export class ProjectShareDialog extends LitElement {
           ${
             limit !== undefined && limit >= 0
               ? html`<span data-member-count class="wa-caption-m">
-                  ${msg(str`${counted} of ${limit} people`)}
+                  ${msg(str`People: ${counted} of ${limit}`)}
                 </span>`
               : nothing
           }
