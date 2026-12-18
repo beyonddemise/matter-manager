@@ -62,6 +62,13 @@ export const MAKER_NOT_LOOKED_UP = '@not-looked-up'
 export const MAKER_NOT_LISTED = '@not-listed'
 
 /**
+ * The manufacturer value of a device whose code the catalogue refused to look up (#427:
+ * `catalogSource: 'unusable'`, a 400 or 422). That says nothing about the ledger, so it is not
+ * {@link MAKER_NOT_LISTED}. See {@link MAKER_NOT_LOOKED_UP}.
+ */
+export const MAKER_LOOKUP_FAILED = '@lookup-failed'
+
+/**
  * The manufacturer value of a device whose code names no product: an 11-digit manual code, or
  * a draft with no code yet. No lookup will ever happen, so it is not "not looked up yet".
  * See {@link MAKER_NOT_LOOKED_UP}.
@@ -139,6 +146,8 @@ export function makerOf(device: StoredDevice): string {
       return device.vendorId === undefined ? MAKER_UNKNOWN : MAKER_NOT_LOOKED_UP
     case 'test-vendor':
       return TEST_VENDOR_NAME
+    case 'unusable':
+      return MAKER_LOOKUP_FAILED
     default:
       // `found` with no names is listed but unnamed; it is filtered with the unlisted ones,
       // because to the person choosing, both are "the ledger gave no manufacturer".
@@ -346,8 +355,8 @@ export interface FacetCount<T extends string = string> {
 /** What the filter offers for each property. See {@link facetCounts}. */
 export interface FacetCounts {
   /**
-   * Names in display order, then {@link MAKER_NOT_LOOKED_UP}, {@link MAKER_NOT_LISTED} and
-   * {@link MAKER_UNKNOWN}.
+   * Names in display order, then {@link MAKER_NOT_LOOKED_UP}, {@link MAKER_NOT_LISTED},
+   * {@link MAKER_LOOKUP_FAILED} and {@link MAKER_UNKNOWN}.
    */
   readonly makers: readonly FacetCount[]
   /** In display order. */
@@ -394,7 +403,7 @@ export function facetCounts(
   }
 
   const makers = tally('makers', (device) => [makerOf(device)])
-  const sentinels = [MAKER_NOT_LOOKED_UP, MAKER_NOT_LISTED, MAKER_UNKNOWN]
+  const sentinels = [MAKER_NOT_LOOKED_UP, MAKER_NOT_LISTED, MAKER_LOOKUP_FAILED, MAKER_UNKNOWN]
   const named = [...makers.keys()].filter((value) => !sentinels.includes(value)).sort(compare)
   const products = tally('products', (device) => {
     const product = productOf(device)

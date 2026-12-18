@@ -1359,7 +1359,7 @@ describe('each device as a card (#393)', () => {
     }
   })
 
-  it('says when the CSA ledger does not know the product', async () => {
+  it('says the ledger does not know the product, and a refused lookup only that it failed (#427)', async () => {
     await database.repositories.devices.save(
       device('device:missing', 'Missing', 'Hall', {
         catalogSource: 'missing',
@@ -1375,7 +1375,17 @@ describe('each device as a card (#393)', () => {
     const element = await list()
 
     expect(catalogue(element, 'device:missing')).toBe('Not in the CSA ledger')
-    expect(catalogue(element, 'device:unusable')).toBe('Not in the CSA ledger')
+    expect(catalogue(element, 'device:unusable')).toBe('Couldn’t look this code up')
+
+    await activateLocale('de')
+    await element.updateComplete
+    try {
+      expect(catalogue(element, 'device:unusable')).toBe(
+        'Dieser Code konnte nicht nachgeschlagen werden',
+      )
+    } finally {
+      await activateLocale('en')
+    }
   })
 
   it('names a test vendor in the interface language', async () => {
@@ -1601,6 +1611,18 @@ describe('the filter popover (#394)', () => {
     // Only methods some device has: nobody here needs a step on the device first.
     expect(pairing).toEqual(['standard', 'custom', 'ble', 'on-network'])
     expect(element.querySelector('wa-popover [data-include-disabled]')).not.toBeNull()
+  })
+
+  it('files a refused lookup apart from the unlisted ones, under its own words (#427)', async () => {
+    const { devices } = database.repositories
+    await devices.save(device('device:missing', 'Missing', 'Hall', { catalogSource: 'missing' }))
+    await devices.save(device('device:unusable', 'Unusable', 'Hall', { catalogSource: 'unusable' }))
+    const element = await list()
+
+    const labels = [...element.querySelectorAll('wa-popover [data-facet="maker"] wa-checkbox')].map(
+      (box) => box.textContent?.replace(/\s+/g, ' ').trim(),
+    )
+    expect(labels).toEqual(['Not in the CSA ledger (1)', 'Couldn’t look this code up (1)'])
   })
 
   it('narrows the list, writes the choice into the address, and shows it as a tag', async () => {
