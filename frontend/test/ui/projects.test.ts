@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  acceptTransfer,
   createProject,
+  declineTransfer,
   listMembers,
+  listTransfers,
   type NewProject,
   offerTransfer,
   type Project,
@@ -612,5 +615,52 @@ describe('sharing a project (#415)', () => {
       (e: unknown) => e,
     )
     expect((missing as ProjectUpdateError).reason).toBe('failed')
+  })
+})
+
+describe('answering an offer of a project (#419)', () => {
+  function answering(status: number, body?: unknown) {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = []
+    const impl = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init })
+      return new Response(body === undefined ? null : JSON.stringify(body), { status })
+    }) as unknown as typeof fetch
+    return { calls, api: projectsApi('https://api.example', () => 't', impl) }
+  }
+  const offer = {
+    projectId: 'p1',
+    projectName: 'Villa',
+    retainAccess: 'read',
+    expiresAt: '2027-01-15T10:00:00Z',
+  }
+
+  it('lists the offers, dropping an entry of the wrong shape', async () => {
+    const { calls, api } = answering(200, [offer, { ...offer, retainAccess: 'manage' }])
+    expect(await listTransfers({ api, online: () => true })).toEqual([offer])
+    expect(calls[0]?.url).toBe('https://api.example/transfers')
+  })
+
+  it('accepts with a POST and declines with a DELETE', async () => {
+    const { calls, api } = answering(204)
+    await acceptTransfer({ api, online: () => true }, 'p 1')
+    await declineTransfer({ api, online: () => true }, 'p1')
+    expect(calls.map((call) => [call.init?.method, call.url])).toEqual([
+      ['POST', 'https://api.example/transfers/p%201'],
+      ['DELETE', 'https://api.example/transfers/p1'],
+    ])
+  })
+
+  it('tells the recipient’s plan refusals apart', async () => {
+    for (const reason of ['plan-no-sync', 'project-limit-reached'] as const) {
+      const { api } = answering(403, { status: 403, reason })
+      const error = await acceptTransfer({ api, online: () => true }, 'p1').catch((e: unknown) => e)
+      expect((error as ProjectUpdateError).reason).toBe(reason)
+    }
+  })
+
+  it('reads a body that is not a list as a failure', async () => {
+    const { api } = answering(200, {})
+    const error = await listTransfers({ api, online: () => true }).catch((e: unknown) => e)
+    expect((error as ProjectUpdateError).reason).toBe('failed')
   })
 })
