@@ -856,32 +856,81 @@ paths:
 
         **Not on a complimentary account (#116).** Its plan changes only with its complimentary
         grant, so this operation refuses it with 409 `complimentary`, whatever the plan sent.
+
+        **Create and comp in one step (#117).** With `complimentary {plan, note}` instead of
+        `plan`, the account is made complimentary exactly as `PUT /customer/complimentary` does
+        it (same rules, refund and cancellation of a paying subscription included, same answer),
+        except that a missing record is created first. The person gets the plan at their first
+        sign-in, whichever method they use: the record is keyed by the verified address. With
+        `notify: true` they are mailed a welcome.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [email, plan]
-              properties:
-                email:
-                  type: string
-                  format: email
-                  description: |
-                    The account to change, by address. Not the caller - that is the whole point
-                    of this operation. Matched without regard to case or surrounding space.
-                plan:
-                  type: string
-                  enum: [free, home, pro]
+              oneOf:
+                - type: object
+                  required: [email, plan]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                      description: |
+                        The account to change, by address. Not the caller - that is the whole point
+                        of this operation. Matched without regard to case or surrounding space.
+                    plan:
+                      type: string
+                      enum: [free, home, pro]
+                  not: { required: [complimentary] }
+                - type: object
+                  required: [email, complimentary]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                      description: The account to create (when missing) and comp, by address.
+                    complimentary:
+                      type: object
+                      required: [plan, note]
+                      properties:
+                        plan:
+                          type: string
+                          enum: [home, pro]
+                        note:
+                          type: string
+                          minLength: 1
+                          description: Why; required, and refused when blank.
+                    notify:
+                      type: boolean
+                      default: false
+                      description: Mail the person a welcome (plan, link to the app, how to sign in, any refund).
+                  not: { required: [plan] }
       responses:
         '200':
-          description: The named account's profile, as stored
+          description: |
+            With `plan`: the named account's profile, as stored. With `complimentary`: the grant,
+            as `PUT /customer/complimentary` answers it.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Profile' }
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Profile'
+                  - $ref: '#/components/schemas/ComplimentaryGrant'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '503': { $ref: '#/components/responses/EntitlementsUnavailable' }
+        '503':
+          description: |
+            `entitlements-unavailable` — see the response of that name; with `plan` only.
+
+            `billing-unavailable` — with `complimentary`: Stripe failed while a paying
+            subscription was refunded and cancelled. The grant stands; repeat the request to finish.
+          content:
+            application/problem+json:
+              schema:
+                # anyOf: every EntitlementsUnavailable body is also a Problem.
+                anyOf:
+                  - $ref: '#/components/schemas/EntitlementsUnavailable'
+                  - $ref: '#/components/schemas/Problem'
         '500':
           description: |
             The plan was saved, but the account's projects could not yet be brought in line with
@@ -907,11 +956,256 @@ paths:
               schema: { $ref: '#/components/schemas/NotAnOperator' }
         '409':
           description: |
-            `complimentary` — the named account is complimentary (#116); nothing was written.
-            Decided after the role and the body, so a non-operator still gets the 403.
+            `complimentary` — with `plan`: the named account is complimentary (#116); nothing was
+            written. Decided after the role and the body, so a non-operator still gets the 403.
+
+            `lower-by-ending` — with `complimentary`: the account holds a higher complimentary
+            plan; lowering is scheduled with `DELETE /customer/complimentary`. Nothing was written.
           content:
             application/problem+json:
-              schema: { $ref: '#/components/schemas/AccountIsComplimentary' }
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AccountIsComplimentary'
+                  - $ref: '#/components/schemas/LowerByEnding'
+
+  /customer/complimentary:
+    put:
+      operationId: grantComplimentary
+      tags: [admin]
+      summary: Grant, raise or renew an account's complimentary plan
+      description: |
+        Makes an existing account complimentary on `plan` (#117), free of charge, or changes its
+        grant. Every change records the operator (`grantedBy`), the moment (`grantedAt`) and the
+        `note`. An unknown address is 404: creating an account is `PUT /customer`'s.
+
+        - **Not complimentary:** granted at once, on the plan path every plan switch takes, so
+          the account's projects follow the plan (#57).
+        - **Complimentary, a higher plan:** raised at once.
+        - **Complimentary, the same plan:** a scheduled end is withdrawn, and the note replaced.
+        - **Complimentary, a lower plan:** 409 `lower-by-ending`; lowering is announced, so it is
+          scheduled with `DELETE /customer/complimentary`.
+
+        A running free extension (#120) is cleared.
+
+        **A paying subscriber is refunded.** For every Stripe subscription of the account that
+        can still charge (any status but `canceled` and `incomplete_expired`, also one already
+        set to cancel at its period end): the amount paid on its last paid invoice times the
+        unused fraction of that invoice's service period, `(end - now) / (end - start)`, rounded
+        down to the minor unit, is refunded to the card that paid it; the subscription's open
+        invoices are voided; and it is cancelled at once, without proration and without a final
+        invoice. Nothing is refunded when nothing was paid or the period is over (during a free
+        extension, say). Open Checkout sessions are expired, so none can start a new
+        subscription.
+
+        The grant is written first, then Stripe is told. If Stripe fails the answer is 503 and the
+        grant stands; repeating the same request finishes the refund and the cancellation and
+        refunds nothing twice.
+
+        With `notify: true` the person is mailed a welcome after the grant (their language, or
+        German and English when it is not known); a mail that cannot be sent does not fail the
+        request. `notify: false` sends nothing.
+
+        **Dry run.** `?dryRun=true` answers what the grant would be, refund included, computed the
+        same way, with `dryRun: true`; nothing is written, nothing is changed at Stripe, nothing is
+        mailed.
+      parameters:
+        - name: dryRun
+          in: query
+          required: false
+          description: '`true` to compute the answer without changing anything.'
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComplimentaryGrantRequest' }
+      responses:
+        '200':
+          description: The grant as it now stands (or, on a dry run, would stand), and the refund
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComplimentaryGrant' }
+        '400':
+          description: |
+            A missing or malformed `email`, a `plan` other than `home` or `pro`, a missing or blank
+            `note`, a `notify` that is not a boolean, or a `dryRun` other than `true`/`false`.
+            Nothing was asked or written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            The caller does not hold the `customerservice` role. Answered before the body is
+            validated, as for `PUT /customer`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '404':
+          description: No account has this address.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: |
+            `lower-by-ending` — the account holds a higher complimentary plan. Nothing was written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/LowerByEnding' }
+        '503':
+          description: |
+            `billing-unavailable` — Stripe could not be reached or refused. The grant stands (on a
+            dry run: nothing was written); repeat the request.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: endComplimentary
+      tags: [admin]
+      summary: Schedule the end or lowering of an account's complimentary plan
+      description: |
+        Schedules the account's complimentary plan to end (`to: free`) or be lowered (`to: home`)
+        at `at` (#117), stored as `endsAt`/`endsTo`. Until then nothing changes; the owner is told
+        as of a downgrade Stripe scheduled (#99: a mail when scheduled and one in the week before,
+        naming the projects that become read-only given their `keepOnDowngrade` choice). Within an
+        hour of 00:00:00Z that day a job applies it: `free` ends the grant, `home` keeps the
+        account complimentary on Home; either way the usual downgrade grace runs (ADR 0025).
+
+        Scheduling again replaces the end. Withdrawing it is `PUT /customer/complimentary` with
+        the same plan. Records the operator as `grantedBy` and the moment as `grantedAt`.
+      parameters:
+        - name: email
+          in: query
+          required: true
+          description: The account, by address. Matched without regard to case or surrounding space.
+          schema: { type: string, format: email }
+        - name: at
+          in: query
+          required: false
+          description: >-
+            The UTC day the end takes effect, at 00:00:00Z (`2027-04-30`). Must be after today
+            (UTC); defaults to today + 30 days.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: false
+          description: The plan from then on; must be below the complimentary plan. Defaults to `free`.
+          schema: { type: string, enum: [free, home], default: free }
+        - name: note
+          in: query
+          required: false
+          description: Why; replaces the grant's note. Absent keeps it.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The grant with its scheduled end
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComplimentaryGrant' }
+        '400':
+          description: |
+            A missing or malformed `email`, an `at` that is not a day after today, or a `to` that
+            is not `free`/`home` or not below the complimentary plan. Nothing was written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: The caller does not hold the `customerservice` role.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '404':
+          description: No account has this address.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: '`not-complimentary` — the account is not complimentary. Nothing was written.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/NotComplimentary' }
+
+  /customer/extension:
+    put:
+      operationId: extendCustomer
+      tags: [admin]
+      summary: Extend an account's paying subscription free of charge to a day
+      description: |
+        An operator lets the account's paying Stripe subscription run **free of charge** until
+        `until` (#120). Nothing is charged before that day; from it the subscription does what it
+        would have done: it renews on its plan, ends if it was cancelling (its cancellation moves
+        to `until`), or switches to the plan a scheduled downgrade names (the downgrade moves to
+        `until`). Stripe holds the free period as a trial ending at 00:00:00Z on `until`, set
+        without proration; while it runs Stripe reports the subscription `trialing`, which grants
+        the plan as `active` does.
+
+        `until` must be a day in the future and later than the end of the period the account
+        paid for (`paidThrough`). Re-applying while an extension runs moves the day, later or
+        earlier, and is still compared against the paid end rather than against the previous
+        `until`. The owner is mailed after each successful apply (in the account's language; in
+        German and English when it has none); a mail that cannot be sent does not fail the request.
+
+        Stripe is told first, then the account is brought in line with Stripe, then the extension
+        is recorded. Repeating a request is safe: an apply Stripe took but this service did not
+        finish is completed by the repeat.
+
+        Served only where billing is configured, like `/billing`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExtensionRequest' }
+      responses:
+        '200':
+          description: The extension as recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Extension' }
+        '400':
+          description: |
+            A missing or malformed `email`, `until` or `note`; a blank `note`; an `until` that is
+            not in the future or not later than the paid period's end. Nothing was asked or written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            The caller does not hold the `customerservice` role. Answered before the body is
+            validated, as for `PUT /customer`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/NotAnOperator' }
+        '404':
+          description: |
+            No account has this address, or billing is not configured on this deployment (no
+            `STRIPE_*` set: the route is absent, as every unconfigured feature is).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: |
+            `complimentary` — the account is complimentary (#116): it pays nothing, so there is
+            nothing to extend.
+
+            `not-extendable` — the account has no subscription to extend: it never subscribed, or
+            Stripe lists none that is `active` or `trialing`.
+
+            Nothing was written.
+          content:
+            application/problem+json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AccountIsComplimentary'
+                  - $ref: '#/components/schemas/NotExtendable'
+        '503':
+          description: |
+            `billing-unavailable` — Stripe could not be reached or refused. Nothing was recorded or
+            mailed; repeat the request.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /admin/users/diverged:
     get:
@@ -2433,6 +2727,114 @@ components:
             When the account joined the waitlist or last changed the plan it waits for. Present
             exactly when `planRequested` is.
         billing: { $ref: '#/components/schemas/Billing' }
+        account: { $ref: '#/components/schemas/Account' }
+
+    Account:
+      type: object
+      description: |
+        The account's state (#118, design beyonddemise/matter-manager#431), derived in one place
+        from the record's `plan`, `complimentary`, `billing` and free extension. Read from the
+        record only: answering it never calls Stripe. Clients do not infer the state from `plan`
+        and `billing`. Sent on every profile answer from #118 on; optional in `Profile` only so a
+        client also reads an older backend.
+
+        Dates: moments Stripe sets (`periodEnd`, `nextPayment.at`, `change.at`) are date-times;
+        days an operator picks (`freeUntil`, `complimentary.endsAt`) are dates meaning that UTC
+        day. Every field but `state` and `plan` is absent when it does not apply.
+      required: [state, plan]
+      properties:
+        state:
+          type: string
+          enum: [free, renewing, changing, complimentary]
+          description: |
+            - `free`: the free plan; no subscription, nothing scheduled. Also an `unpaid` or
+              `canceled` subscription, which leaves the account on `free`.
+            - `renewing`: a paid plan that renews. `past_due` stays here: the payment problem is
+              `billing.status`. A paid plan with no subscription behind it (set by an operator)
+              is `renewing` with no payment fields.
+            - `changing`: a paid plan with a scheduled change: a cancellation or downgrade from
+              Stripe, or the scheduled end of a complimentary plan (`change`).
+            - `complimentary`: a paid plan an operator granted; no payments, no end.
+        plan:
+          type: string
+          enum: [free, home, pro]
+          description: >-
+            The plan in effect now: the record's `plan`, read in the same snapshot as `state`, so
+            the two always agree. Equal to the profile's `plan`.
+        nextPayment: { $ref: '#/components/schemas/NextPayment' }
+        change: { $ref: '#/components/schemas/AccountChange' }
+        periodEnd:
+          type: string
+          format: date-time
+          description: >-
+            When the subscription's current period ends. On `renewing` and `changing` accounts that
+            Stripe bills; absent otherwise or when Stripe did not say.
+        freeUntil:
+          type: string
+          format: date
+          description: >-
+            The UTC day an operator's free extension (#120) ends on (`2027-04-30`); present while it
+            runs. `nextPayment.at` then falls on that day.
+        complimentary: { $ref: '#/components/schemas/AccountComplimentary' }
+
+    NextPayment:
+      type: object
+      description: >-
+        What Stripe will charge next and when, from its invoice preview at the last sync. Present
+        on `renewing` accounts, and on `changing` ones whose new plan is paid (then the new plan's
+        amount at the change). Absent on `free`, `complimentary` and cancelling accounts, and when
+        Stripe has no upcoming invoice.
+      required: [amount, currency, at]
+      properties:
+        amount:
+          type: integer
+          format: int64
+          description: The total including tax, in the currency's minor units (`900` is €9.00), as Stripe states it.
+        currency:
+          type: string
+          description: Stripe's lowercase ISO 4217 code, e.g. `eur`.
+        at:
+          type: string
+          format: date-time
+          description: When Stripe will attempt the payment.
+
+    AccountChange:
+      type: object
+      description: The change a `changing` account is waiting for.
+      required: [plan, at, kind]
+      properties:
+        plan:
+          type: string
+          enum: [free, home, pro]
+          description: The plan from `at` on.
+        at:
+          type: string
+          format: date-time
+          description: >-
+            When it takes effect. For `comp-end`, 00:00:00Z of `complimentary.endsAt`.
+        kind:
+          type: string
+          enum: [cancel, downgrade, comp-end]
+          description: >-
+            `cancel`: the subscription ends and the account goes to `free`. `downgrade`: it switches
+            to a lower paid plan. `comp-end`: an operator scheduled the end or lowering of a
+            complimentary plan.
+
+    AccountComplimentary:
+      type: object
+      description: >-
+        A complimentary plan's scheduled end, on a `changing` account whose `change.kind` is
+        `comp-end`. Only on `GET /profile`.
+      required: [endsAt, endsTo]
+      properties:
+        endsAt:
+          type: string
+          format: date
+          description: The UTC day the complimentary plan ends on.
+        endsTo:
+          type: string
+          enum: [free, home]
+          description: The plan from then on.
 
     Billing:
       type: object
@@ -2684,6 +3086,102 @@ components:
           enum: [free, home]
           description: The plan from `endsAt` on. Present exactly when `endsAt` is.
 
+    ComplimentaryGrantRequest:
+      type: object
+      required: [email, plan, note]
+      properties:
+        email:
+          type: string
+          format: email
+          description: The account, by address. Matched without regard to case or surrounding space.
+        plan:
+          type: string
+          enum: [home, pro]
+        note:
+          type: string
+          minLength: 1
+          description: Why; required, and refused when blank.
+        notify:
+          type: boolean
+          default: false
+          description: Mail the person a welcome (plan, link to the app, how to sign in, any refund).
+
+    ComplimentaryGrant:
+      type: object
+      description: |
+        The answer of the operator's complimentary routes (#117): the account and its grant as it
+        now stands (on a dry run: would stand).
+      required: [email, complimentary]
+      properties:
+        email:
+          type: string
+          format: email
+        complimentary: { $ref: '#/components/schemas/Complimentary' }
+        refund:
+          type: object
+          description: |
+            What was (on a dry run: would be) refunded for the grant, summed over the cancelled
+            subscriptions. Absent when nothing was, and on `DELETE`.
+          required: [amount, currency]
+          properties:
+            amount:
+              type: integer
+              minimum: 1
+              description: In the currency's minor unit (cents).
+            currency:
+              type: string
+              description: Lower-case ISO 4217, as Stripe writes it.
+        dryRun:
+          type: boolean
+          const: true
+          description: Present (true) on a dry run, which changed nothing.
+
+    ExtensionRequest:
+      type: object
+      required: [email, until, note]
+      properties:
+        email:
+          type: string
+          format: email
+          description: The account to extend, by address. Matched without regard to case or surrounding space.
+        until:
+          type: string
+          format: date
+          description: >-
+            The UTC day the free period ends on (`2027-04-30`); Stripe charges again at 00:00:00Z
+            that day. A day, not a date-time.
+        note:
+          type: string
+          description: Why it is granted. Required, and not blank.
+
+    Extension:
+      type: object
+      description: >-
+        A free extension of the account's paying subscription (#120), as recorded. It is
+        cleared once `until` has passed.
+      required: [until]
+      properties:
+        until:
+          type: string
+          format: date
+          description: The UTC day the free period ends on.
+        paidThrough:
+          type: string
+          format: date-time
+          description: >-
+            The end of the period the account paid for, as Stripe said when the first extension
+            was granted. A re-applied `until` must be later than this.
+        grantedBy:
+          type: string
+          description: The operator who last applied it.
+        grantedAt:
+          type: string
+          format: date-time
+          description: When it was last applied.
+        note:
+          type: string
+          description: Why it was granted, as the operator last wrote it.
+
     ProjectSummary:
       type: object
       required: [projectId, dbName, name, role, owner, archived, readOnly, autoArchived, keepOnDowngrade]
@@ -2882,6 +3380,58 @@ components:
         reason:
           type: string
           const: complimentary
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
+    LowerByEnding:
+      type: object
+      description: |
+        A complimentary grant below the plan held was refused (#117): lowering is announced, so
+        it is scheduled with `DELETE /customer/complimentary` (`to`).
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: lower-by-ending
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
+    NotComplimentary:
+      type: object
+      description: The end of a complimentary plan was scheduled on an account that has none (#117).
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: not-complimentary
+          description: >-
+            Pinned, so a handler that renamed it or stopped sending it fails the contract check
+            rather than silently becoming a refusal no client recognises.
+
+    NotExtendable:
+      type: object
+      description: |
+        A free extension was refused: the account has no subscription to extend (#120). It never
+        subscribed, or Stripe lists none that is `active` or `trialing`.
+      required: [title, status, reason]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        reason:
+          type: string
+          const: not-extendable
           description: >-
             Pinned, so a handler that renamed it or stopped sending it fails the contract check
             rather than silently becoming a refusal no client recognises.
