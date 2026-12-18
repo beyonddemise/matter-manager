@@ -240,6 +240,21 @@ export type UpdateFailure =
    * keep the plan's writable slots is the owner's choice (#284).
    */
   | 'not-the-owner'
+  /**
+   * A transfer offer from an owner whose plan does not include handing projects over (`403`,
+   * `plan-no-transfer`, #399): upgrading is the way. A pending offer stays acceptable.
+   * TODO(contract mirror): `openapi.yaml` gains `PlanHasNoTransfer` when it is next copied
+   * from the backend; backend PR #107 declared it.
+   */
+  | 'plan-no-transfer'
+
+/** What offering a project to a new owner sends (`POST /projects/{projectId}/transfer`). */
+export interface OfferTransferRequest {
+  /** Whom it is offered to: they accept by signing in with this address. */
+  readonly toEmail: string
+  /** `read` to keep read access once they accept; absent to leave entirely. */
+  readonly retainAccess?: 'read'
+}
 
 /** Changing a project did not work, and nothing was changed. */
 export class ProjectUpdateError extends Error {
@@ -258,6 +273,11 @@ export interface ProjectsApi {
   create(request: NewProject): Promise<Project>
   /** Changes a project's name, client, archived or read-only state; returns it as it now stands. */
   update(projectId: string, patch: ProjectPatch): Promise<Project>
+  /**
+   * Offers the project to a new owner (#399). Ownership moves only when they accept.
+   * Optional, so a fake that never hands anything over needs no stub.
+   */
+  offerTransfer?(projectId: string, offer: OfferTransferRequest): Promise<void>
 }
 
 /** What `createProject` needs besides the API. */
@@ -280,6 +300,7 @@ const FORBIDDEN_REASONS: readonly UpdateFailure[] = [
   'project-limit-reached',
   'not-a-manager',
   'not-the-owner',
+  'plan-no-transfer',
 ]
 
 /**
@@ -308,9 +329,13 @@ async function reasonFor(response: Response): Promise<UpdateFailure> {
  */
 async function creationReasonFor(response: Response): Promise<CreateFailure> {
   const reason = await reasonFor(response)
-  // `not-the-owner` answers only a patch's `readOnly`; on a create it is a reason this client
-  // does not know there, read as the status alone.
-  return reason === 'not-found' ? 'refused' : reason === 'not-the-owner' ? 'not-entitled' : reason
+  // `not-the-owner` answers only a patch's `readOnly`, `plan-no-transfer` only a transfer
+  // offer; on a create each is a reason this client does not know there, read as the status.
+  return reason === 'not-found'
+    ? 'refused'
+    : reason === 'not-the-owner' || reason === 'plan-no-transfer'
+      ? 'not-entitled'
+      : reason
 }
 
 /**
@@ -366,6 +391,40 @@ export function projectsApi(
       if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
       return parsed((await response.json()) as Project)
     },
+    async offerTransfer(projectId: string, offer: OfferTransferRequest): Promise<void> {
+      const response = await fetchImpl(
+        `${base}/projects/${encodeURIComponent(projectId)}/transfer`,
+        {
+          method: 'POST',
+          headers: { ...headers(), 'content-type': 'application/json' },
+          body: JSON.stringify(offer),
+        },
+      )
+      if (!response.ok) throw new ProjectUpdateError(await reasonFor(response))
+    },
+  }
+}
+
+/**
+ * Offers a project to a new owner (#399), or says why it could not: the same one attempt and
+ * the same reasons as {@link updateProject}, plus `plan-no-transfer` below Pro.
+ *
+ * @throws {ProjectUpdateError} with a reason the interface can turn into a sentence
+ */
+export async function offerTransfer(
+  deps: CreateDependencies,
+  projectId: string,
+  offer: OfferTransferRequest,
+): Promise<void> {
+  if (!deps.online()) throw new ProjectUpdateError('offline')
+  const send = deps.api.offerTransfer
+  if (send === undefined) throw new ProjectUpdateError('failed')
+  try {
+    await send.call(deps.api, projectId, offer)
+  } catch (error) {
+    if (error instanceof ProjectUpdateError) throw error
+    // A `TypeError` from `fetch`: see `createProject` on why this is not `offline`.
+    throw new ProjectUpdateError('unreachable')
   }
 }
 

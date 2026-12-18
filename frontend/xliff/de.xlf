@@ -1803,6 +1803,42 @@
   <source>Client: <x id="0" equiv-text="${row.client}"/></source>
   <target>Kunde: <x id="0" equiv-text="${row.client}"/></target>
 </trans-unit>
+<trans-unit id="sf42e50584c664662">
+  <source>Hand “<x id="0" equiv-text="${this.projectName}"/>” over?</source>
+  <target>„<x id="0" equiv-text="${this.projectName}"/>“ übergeben?</target>
+</trans-unit>
+<trans-unit id="s1f1df736c9f51555">
+  <source>Send offer</source>
+  <target>Angebot senden</target>
+</trans-unit>
+<trans-unit id="s7f2ee2a033322dc1">
+  <source>The new owner accepts by signing in with this address. Until then nothing changes, and the project stays yours.</source>
+  <target>Der neue Eigentümer nimmt an, indem er sich mit dieser Adresse anmeldet. Bis dahin ändert sich nichts, und das Projekt bleibt Ihres.</target>
+</trans-unit>
+<trans-unit id="s6beae20627eaae8a">
+  <source>New owner’s email</source>
+  <target>E-Mail des neuen Eigentümers</target>
+</trans-unit>
+<trans-unit id="s5a35a4100ab66493">
+  <source>Without it, you leave the project once the offer is accepted.</source>
+  <target>Ohne diese Option verlassen Sie das Projekt, sobald das Angebot angenommen ist.</target>
+</trans-unit>
+<trans-unit id="s95a7e211f6a4617e">
+  <source>Keep read access</source>
+  <target>Lesezugriff behalten</target>
+</trans-unit>
+<trans-unit id="s0670c13e5a2e07fc">
+  <source>Upgrade to <x id="0" equiv-text="${planName(lowestPlanWith('transfer'))}"/> to hand a project over</source>
+  <target>Wechseln Sie zu <x id="0" equiv-text="${planName(lowestPlanWith('transfer'))}"/>, um ein Projekt zu übergeben</target>
+</trans-unit>
+<trans-unit id="s5bc5145879b3f304">
+  <source>Hand over…</source>
+  <target>Übergeben…</target>
+</trans-unit>
+<trans-unit id="s679fc8ceaa20c5cf">
+  <source>“<x id="0" equiv-text="${this.offered.name}"/>” was offered to <x id="1" equiv-text="${this.offered.toEmail}"/>. It becomes theirs when they accept.</source>
+  <target>„<x id="0" equiv-text="${this.offered.name}"/>“ wurde <x id="1" equiv-text="${this.offered.toEmail}"/> angeboten. Sobald das Angebot angenommen ist, gehört es dem neuen Eigentümer.</target>
+</trans-unit>
 <trans-unit id="sde61efc41596ffa9">
   <source>Your chosen projects come first, then the most recently changed.</source>
   <target>Ihre gewählten Projekte kommen zuerst, dann die zuletzt geänderten.</target>

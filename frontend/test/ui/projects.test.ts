@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createProject,
   type NewProject,
+  offerTransfer,
   type Project,
   ProjectCreationError,
   type ProjectPatch,
@@ -500,5 +501,59 @@ describe('reading the read-only grace lifecycle (#211, #284)', () => {
       .catch((thrown: unknown) => thrown)
 
     expect((error as ProjectUpdateError).reason).toBe('not-the-owner')
+  })
+})
+
+describe('handing a project over (#399)', () => {
+  /** A fetch answering `status` with `body`, recording what it was sent. */
+  function answering(status: number, body?: unknown) {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = []
+    const impl = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init })
+      return new Response(body === undefined ? null : JSON.stringify(body), { status })
+    }) as unknown as typeof fetch
+    return { calls, api: projectsApi('https://api.example', () => 't', impl) }
+  }
+
+  it('posts the offer to the project’s transfer route', async () => {
+    const { calls, api } = answering(204)
+    await offerTransfer({ api, online: () => true }, 'p1', {
+      toEmail: 'owner@example.org',
+      retainAccess: 'read',
+    })
+
+    expect(calls[0]?.url).toBe('https://api.example/projects/p1/transfer')
+    expect(calls[0]?.init?.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
+      toEmail: 'owner@example.org',
+      retainAccess: 'read',
+    })
+  })
+
+  it('tells a plan without transfers apart (403 plan-no-transfer)', async () => {
+    const { api } = answering(403, { status: 403, reason: 'plan-no-transfer' })
+    const error = await offerTransfer({ api, online: () => true }, 'p1', {
+      toEmail: 'a@b.c',
+    }).catch((thrown: unknown) => thrown)
+    expect((error as ProjectUpdateError).reason).toBe('plan-no-transfer')
+  })
+
+  it('sends nothing offline', async () => {
+    const { calls, api } = answering(204)
+    const error = await offerTransfer({ api, online: () => false }, 'p1', {
+      toEmail: 'a@b.c',
+    }).catch((thrown: unknown) => thrown)
+    expect((error as ProjectUpdateError).reason).toBe('offline')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('reads a failed fetch as unreachable', async () => {
+    const api = projectsApi('https://api.example', () => 't', (async () => {
+      throw new TypeError('network')
+    }) as unknown as typeof fetch)
+    const error = await offerTransfer({ api, online: () => true }, 'p1', {
+      toEmail: 'a@b.c',
+    }).catch((thrown: unknown) => thrown)
+    expect((error as ProjectUpdateError).reason).toBe('unreachable')
   })
 })

@@ -12,6 +12,7 @@ import {
   LAYOUTS,
   limitFor,
   lockedSlotCount,
+  lowestPlanWith,
   PLAN_FEATURES,
   PLANS as PLANS_IN_ORDER,
   type Plan,
@@ -282,5 +283,12 @@ describe("each plan's project limit, as GET /plans serves it (backend #101)", ()
 
   it('reads a plan entry that is not an object as nothing, and keeps the others', () => {
     expect(readProjectLimits({ free: 1, home: { projects: 3 } })).toEqual({ home: 3 })
+  })
+})
+
+describe('lowestPlanWith (#399)', () => {
+  it('names the first plan, in upgrade order, that includes the feature', () => {
+    expect(lowestPlanWith('transfer')).toBe('pro')
+    expect(lowestPlanWith('clientName')).toBe('pro')
   })
 })

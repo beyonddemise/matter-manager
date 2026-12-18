@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LocalProjectEntry } from '../../src/data/index.js'
-import type { Plan } from '../../src/domain/plan.js'
+import { PLAN_FEATURES, type Plan } from '../../src/domain/plan.js'
 import type { Project } from '../../src/ui/projects.js'
 import {
   detachableOrphans,
@@ -146,6 +146,7 @@ describe('the page for every plan × session × connection × server list × loc
               keep: na,
               chooseWritable: na,
               unchooseWritable: na,
+              transfer: na,
             })
           })
 
@@ -174,6 +175,8 @@ describe('the page for every plan × session × connection × server list × loc
               keep: syncs ? na : (server() ?? { allowed: true, warn: 'over-limit' }),
               chooseWritable: na,
               unchooseWritable: na,
+              // Shown on every plan, locked below the one that includes it (#399).
+              transfer: server() ?? (PLAN_FEATURES[plan].transfer ? ok : no('plan')),
             })
           })
 
@@ -234,6 +237,8 @@ describe('the page for every plan × session × connection × server list × loc
                 keep: syncs ? na : (server() ?? { allowed: true, warn: 'over-limit' }),
                 chooseWritable: na,
                 unchooseWritable: na,
+                // Shown on every plan, locked below the one that includes it (#399).
+                transfer: server() ?? (PLAN_FEATURES[plan].transfer ? ok : no('plan')),
               })
             })
 
@@ -258,6 +263,7 @@ describe('the page for every plan × session × connection × server list × loc
                 keep: na,
                 chooseWritable: na,
                 unchooseWritable: na,
+                transfer: na,
               })
             })
 
@@ -280,6 +286,7 @@ describe('the page for every plan × session × connection × server list × loc
                 keep: na,
                 chooseWritable: na,
                 unchooseWritable: na,
+                transfer: na,
               })
             })
 
@@ -684,6 +691,7 @@ describe('a promotion that stopped half way', () => {
       keep: na,
       chooseWritable: na,
       unchooseWritable: na,
+      transfer: na,
     })
   })
 
@@ -1259,6 +1267,43 @@ describe('a plan change ahead (#397)', () => {
     expect(
       byKey(home({ pendingChange: { plan: 'home', at: AT } }), 'project_p2').actions.keep,
     ).toEqual(na)
+  })
+})
+
+describe('handing a project over (#399)', () => {
+  const owned = (plan: Plan, over: Partial<ProjectsInput> = {}) =>
+    projectsModel(
+      input({
+        plan,
+        reportedLimit: -1,
+        local: [],
+        server: [
+          server('p1', { name: 'One' }),
+          server('echo', { role: 'write', owner: { ownerType: 'user', ownerId: 'them' } }),
+        ],
+        ...over,
+      }),
+    )
+
+  it('is the owner’s on Pro, for a project on the server', () => {
+    expect(byKey(owned('pro'), 'project_p1').actions.transfer).toEqual(ok)
+    expect(byKey(owned('pro'), 'project_echo').actions.transfer).toEqual(na)
+  })
+
+  it('is shown locked below Pro, the plan its reason', () => {
+    expect(byKey(owned('home'), 'project_p1').actions.transfer).toEqual(no('plan'))
+    expect(byKey(owned('free'), 'project_p1').actions.transfer).toEqual(no('plan'))
+  })
+
+  it('needs the server', () => {
+    expect(byKey(owned('pro', { online: false }), 'project_p1').actions.transfer).toEqual(
+      no('offline'),
+    )
+  })
+
+  it('means nothing for a project only on this device', () => {
+    const model = owned('pro', { local: [local({ dbName: 'project_local_a' })], server: [] })
+    expect(byKey(model, 'project_local_a').actions.transfer).toEqual(na)
   })
 })
 

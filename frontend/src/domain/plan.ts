@@ -251,6 +251,15 @@ export const PLAN_FEATURES: Readonly<Record<Plan, PlanFeatures>> = Object.freeze
   pro: { clientName: true, transfer: true, price: 'subscription' },
 } satisfies Record<Plan, PlanFeatures>)
 
+/**
+ * The lowest plan that includes a feature, for a sentence naming the way to it ("Upgrade to …
+ * to hand a project over", #399). In {@link PLANS} order, from {@link PLAN_FEATURES}; the top
+ * plan when none does, which the table above never leaves true.
+ */
+export function lowestPlanWith(feature: 'clientName' | 'transfer'): Plan {
+  return PLANS.find((plan) => PLAN_FEATURES[plan][feature]) ?? (PLANS.at(-1) as Plan)
+}
+
 /** The plans above `plan`, in upgrade order: what an account on it could still wait for. */
 export function plansAbove(plan: Plan): readonly Plan[] {
   return PLANS.slice(PLANS.indexOf(plan) + 1)
