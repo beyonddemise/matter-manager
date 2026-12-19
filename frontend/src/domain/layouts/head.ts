@@ -15,7 +15,8 @@
 
 import { documentTypeOf, isSafeUuid } from '../documents/ids.js'
 import { roomPathProblem } from '../rooms/path.js'
-import type { LayoutRevision, Placement } from '../sync/merge.js'
+import type { LayoutRevision, Outline, Placement } from '../sync/merge.js'
+import { isShapePath } from './outlines.js'
 
 /** The longest title a layout may have, in characters (code points), not UTF-16 units. */
 export const LAYOUT_TITLE_MAX = 120
@@ -84,6 +85,35 @@ const isPlacement = (value: unknown): value is Placement =>
       Number.isFinite(value.y)))
 
 /**
+ * Whether one entry of `outlines` (#464) is usable: a removal, or a shape path with an `at`. The
+ * path is checked for form only; whether it lands on an eligible shape of this plan is asked of
+ * the tree when one is drawn, and a path that does not is ignored there.
+ */
+const isOutline = (value: unknown): value is Outline =>
+  isRecord(value) &&
+  isStamp(value.at) &&
+  (value.removed === true
+    ? value.shape === undefined
+    : value.removed === undefined && isShapePath(value.shape))
+
+/**
+ * The outlines of a head as read: `undefined` when it has none, or none that is a map, and
+ * otherwise only the entries keyed by a usable room path and of a usable form.
+ *
+ * `outlines` is newer than the head (#464), so a head whose `outlines` is not a map stays
+ * readable without it rather than becoming "This plan cannot be shown": one bad field a later
+ * feature added must not hide a plan and its placements.
+ */
+function readOutlines(value: unknown): Readonly<Record<string, Outline>> | undefined {
+  if (!isRecord(value)) return undefined
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([room, entry]) => roomPathProblem(room) === null && isOutline(entry),
+    ),
+  ) as Readonly<Record<string, Outline>>
+}
+
+/**
  * Reads a layout head from the database, or `undefined` when it cannot be shown.
  *
  * Two levels, because the spec asks for both:
@@ -93,7 +123,8 @@ const isPlacement = (value: unknown): value is Placement =>
  *   "This plan cannot be shown" and offers Delete.
  * - **An invalid placement** (a key that is not a device uuid, a non-finite coordinate, no `at`)
  *   is dropped from what is returned, and the rest of the head is kept. One bad marker must not
- *   hide a plan.
+ *   hide a plan. So is an invalid outline (#464): a key that is not a room path, a shape path of
+ *   the wrong form, no `at`; and `outlines` that is not a map is read as none.
  *
  * Nothing is repaired on disk: this reads. Fields this version does not know are kept, so a
  * head written by a later version still reads, as `isProjectDocument` allows. A valid head comes
@@ -120,7 +151,17 @@ export function readLayoutHead(value: unknown): LayoutHead | undefined {
 
   const entries = Object.entries(value.placements as Record<string, unknown>)
   const kept = entries.filter(([device, entry]) => isSafeUuid(device) && isPlacement(entry))
-  if (kept.length === entries.length) return value as unknown as LayoutHead
+  const outlines = readOutlines(value.outlines)
+  const outlinesKept =
+    value.outlines === undefined ||
+    (outlines !== undefined &&
+      Object.keys(outlines).length === Object.keys(value.outlines as object).length)
+  if (kept.length === entries.length && outlinesKept) return value as unknown as LayoutHead
   // `Object.fromEntries`, not assignment: a `__proto__` key must stay an entry (see the merge).
-  return { ...value, placements: Object.fromEntries(kept) } as unknown as LayoutHead
+  const { outlines: _stored, ...rest } = value
+  return {
+    ...rest,
+    placements: Object.fromEntries(kept),
+    ...(outlines === undefined ? {} : { outlines }),
+  } as unknown as LayoutHead
 }

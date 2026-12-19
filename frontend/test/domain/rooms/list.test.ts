@@ -483,3 +483,105 @@ describe('layouts in rooms (#143)', () => {
     )
   })
 })
+
+/**
+ * Room outlines move with their room (#464). An outline is keyed by its room's path, so a
+ * rename re-keys it: a tombstone under the old path, so an older replica cannot bring it back,
+ * and the outline under the new path, both stamped with the rename. A head whose own room is
+ * outside the rename is still rewritten when a room inside it is renamed, and `roomAt` is then
+ * left alone: the plan did not move.
+ */
+describe('outlines in a rename (#464)', () => {
+  const T0 = '2026-12-01T09:00:00.000Z'
+  const RENAMED_AT = '2026-12-19T12:00:00.000Z'
+  const layout = (room: string, outlines: LayoutHead['outlines']): LayoutHead => ({
+    _id: documentId('layout', 'p'),
+    _rev: '1-p',
+    updatedAt: T0,
+    type: 'layout',
+    room,
+    title: 'Plan',
+    viewBox: [0, 0, 100, 100],
+    plan: { bytes: 1024, digest: `sha256-${'A'.repeat(43)}=` },
+    placements: {},
+    ...(outlines === undefined ? {} : { outlines }),
+    roomAt: T0,
+    titleAt: T0,
+    createdAt: T0,
+  })
+
+  it('re-keys the outline of a renamed room inside the plan, leaving the plan where it is', () => {
+    const [renamed] = renameRoomLayouts(
+      [layout('Ground Floor', { 'Ground Floor/Kitchen': { shape: [1], at: T0 } })],
+      'Ground Floor/Kitchen',
+      'Ground Floor/Cuisine',
+      RENAMED_AT,
+    )
+    expect(renamed?.room).toBe('Ground Floor')
+    expect(renamed?.roomAt).toBe(T0)
+    expect(renamed?.outlines).toEqual({
+      'Ground Floor/Cuisine': { shape: [1], at: RENAMED_AT },
+      'Ground Floor/Kitchen': { removed: true, at: RENAMED_AT },
+    })
+  })
+
+  it('re-keys the rooms inside a renamed room, and the plan with them', () => {
+    const [renamed] = renameRoomLayouts(
+      [
+        layout('Floor 1', {
+          'Floor 1/Kitchen': { shape: [1], at: T0 },
+          'Floor 1/Hall': { removed: true, at: T0 },
+        }),
+      ],
+      'Floor 1',
+      'Ground Floor',
+      RENAMED_AT,
+    )
+    expect(renamed?.room).toBe('Ground Floor')
+    expect(renamed?.roomAt).toBe(RENAMED_AT)
+    // A tombstone stays a tombstone where it is: nothing was outlined to move.
+    expect(renamed?.outlines).toEqual({
+      'Floor 1/Hall': { removed: true, at: T0 },
+      'Floor 1/Kitchen': { removed: true, at: RENAMED_AT },
+      'Ground Floor/Kitchen': { shape: [1], at: RENAMED_AT },
+    })
+  })
+
+  it('drops the outline of a room moved out of the plan’s room', () => {
+    const [renamed] = renameRoomLayouts(
+      [layout('Ground Floor', { 'Ground Floor/Kitchen': { shape: [1], at: T0 } })],
+      'Ground Floor/Kitchen',
+      'Annex/Kitchen',
+      RENAMED_AT,
+    )
+    expect(renamed?.outlines).toEqual({
+      'Ground Floor/Kitchen': { removed: true, at: RENAMED_AT },
+    })
+  })
+
+  it('changes no head whose outlines and room are outside the rename', () => {
+    const heads = [
+      layout('Ground Floor', { 'Ground Floor/Kitchen': { shape: [1], at: T0 } }),
+      layout('Attic', undefined),
+    ]
+    expect(renameRoomLayouts(heads, 'Cellar', 'Basement', RENAMED_AT)).toEqual([])
+  })
+
+  it('is safe to repeat after a partial failure', () => {
+    const before = layout('Ground Floor', { 'Ground Floor/Kitchen': { shape: [1], at: T0 } })
+    const [once] = renameRoomLayouts(
+      [before],
+      'Ground Floor/Kitchen',
+      'Ground Floor/Cuisine',
+      RENAMED_AT,
+    )
+    if (once === undefined) throw new Error('the rename should have changed the plan')
+    const again = renameRoomLayouts(
+      [{ ...once, updatedAt: RENAMED_AT } as LayoutHead],
+      'Ground Floor/Kitchen',
+      'Ground Floor/Cuisine',
+      RENAMED_AT,
+    )
+    expect(again).toEqual([])
+  })
+})

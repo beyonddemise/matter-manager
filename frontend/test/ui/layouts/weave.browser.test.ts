@@ -9,9 +9,12 @@ import {
 import { sanitisePlan } from '../../../src/ui/layouts/sanitise.js'
 import {
   checkWovenGroup,
+  checkWovenOutlines,
   deviceHref,
+  WEAVE_FORMAT,
   weave,
   wovenCopy,
+  wovenFromHead,
   wovenFromOf,
 } from '../../../src/ui/layouts/weave.js'
 
@@ -82,7 +85,7 @@ describe('weave', () => {
     const root = woven.documentElement
     const group = root.lastElementChild as Element
     expect(group.getAttribute('id')).toBe('mm-devices')
-    expect(group.getAttribute('data-mm-format')).toBe('2')
+    expect(group.getAttribute('data-mm-format')).toBe('3')
     expect(group.getAttribute('data-mm-layout')).toBe(UUID)
     const link = group.querySelector('a') as Element
     expect(link.getAttribute('href')).toBe('#/devices/kitchen')
@@ -362,16 +365,17 @@ describe('wovenFromOf', () => {
   const inputs = [placed('a', 'One', 1, 1)]
 
   it('is a SHA-256 of the inputs: the same for the same, different for any change', async () => {
-    const base = await wovenFromOf(DIGEST, inputs)
+    const base = await wovenFromOf(DIGEST, inputs, [])
     expect(base).toMatch(/^sha256-[A-Za-z0-9+/]{43}=$/)
-    expect(await wovenFromOf(DIGEST, [placed('a', 'One', 1, 1)])).toBe(base)
+    expect(await wovenFromOf(DIGEST, [placed('a', 'One', 1, 1)], [])).toBe(base)
     const changed = [
-      await wovenFromOf(`sha256-${'B'.repeat(43)}=`, inputs),
-      await wovenFromOf(DIGEST, [placed('a', 'Two', 1, 1)]),
-      await wovenFromOf(DIGEST, [placed('a', 'One', 1, 2)]),
-      await wovenFromOf(DIGEST, [placed('a', 'One', 1, 1, { draft: true })]),
-      await wovenFromOf(DIGEST, [placed('a', 'One', 1, 1, { room: 'Hall' })]),
-      await wovenFromOf(DIGEST, []),
+      await wovenFromOf(`sha256-${'B'.repeat(43)}=`, inputs, []),
+      await wovenFromOf(DIGEST, [placed('a', 'Two', 1, 1)], []),
+      await wovenFromOf(DIGEST, [placed('a', 'One', 1, 2)], []),
+      await wovenFromOf(DIGEST, [placed('a', 'One', 1, 1, { draft: true })], []),
+      await wovenFromOf(DIGEST, [placed('a', 'One', 1, 1, { room: 'Hall' })], []),
+      await wovenFromOf(DIGEST, [], []),
+      await wovenFromOf(DIGEST, inputs, [{ room: 'Ground Floor/Kitchen', shape: [1] }]),
     ]
     expect(new Set([base, ...changed]).size).toBe(changed.length + 1)
   })
@@ -392,12 +396,137 @@ describe('wovenCopy', () => {
     const text = new TextDecoder().decode(copy?.woven)
     expect(text).not.toContain('script')
     expect(parse(text).documentElement.lastElementChild?.getAttribute('id')).toBe('mm-devices')
-    expect(copy?.wovenFrom).toBe(await wovenFromOf(DIGEST, []))
+    expect(copy?.wovenFrom).toBe(await wovenFromOf(DIGEST, [], []))
   })
 
   it('answers nothing for a stored plan the sanitiser refuses', async () => {
     expect(await wovenCopy(encode(`<svg xmlns="${SVG_NS}"><rect/></svg>`), head, [])).toBe(
       undefined,
     )
+  })
+})
+
+/**
+ * Room outlines in the woven copy (#464): the outlined shape of the plan carries
+ * `data-mm-room`, the room's path, cleaned as a device name is. It is the only `data-mm-`
+ * attribute allowed outside the device group, and only on a shape an outline names; the plan's
+ * own `data-mm-*` is still removed by the sanitiser, so a plan cannot forge one.
+ */
+describe('room outlines in the woven copy (#464)', () => {
+  /** The kitchen's floor is the plan's first rect, path `[1]` (after the `<style>`). */
+  const KITCHEN = { room: 'Ground Floor/Kitchen', shape: [1] }
+  const shapes = (text: string) => [...parse(text).querySelectorAll('[data-mm-room]')]
+
+  it('tags the outlined shape with its room, and nothing else in the plan', () => {
+    const text = weave(sanitised(PLAN), layout, [], [KITCHEN])
+    const tagged = shapes(text).filter((element) => element.localName !== 'a')
+    expect(
+      tagged.map((element) => [element.localName, element.getAttribute('data-mm-room')]),
+    ).toEqual([['rect', 'Ground Floor/Kitchen']])
+    expect(WEAVE_FORMAT).toBe(3)
+  })
+
+  it('ignores an outline whose path names no eligible shape, never throwing', () => {
+    for (const shape of [[0], [3], [99], [0, 0], [1, 0]]) {
+      const text = weave(sanitised(PLAN), layout, [], [{ room: 'Ground Floor/Hall', shape }])
+      expect(shapes(text), String(shape)).toEqual([])
+    }
+  })
+
+  it('keeps hostile room names inside the attribute, cleaned and capped', () => {
+    const names = [
+      '"><script>window.__outlined = 1</script>',
+      `"&<>'`,
+      'Hall\u0001\u0008 by the door\uFFFE',
+      'x'.repeat(300),
+      'מטבח ‮kitchen',
+      'lone \uD800 surrogate',
+    ]
+    for (const [index, room] of names.entries()) {
+      const text = weave(sanitised(PLAN), layout, [], [{ room, shape: [1] }])
+      const woven = parse(text)
+      expect(woven.querySelector('script')).toBeNull()
+      expect(woven.querySelector('rect')?.getAttribute('data-mm-room')).toBe(
+        [
+          '"><script>window.__outlined = 1</script>',
+          `"&<>'`,
+          'Hall by the door',
+          'x'.repeat(200),
+          'מטבח ‮kitchen',
+          'lone  surrogate',
+        ][index],
+      )
+    }
+  })
+
+  it('is removed by the sanitiser, with any data-mm- the plan brought itself', () => {
+    const forged = PLAN.replace('<path ', '<path data-mm-room="Forged" data-mm-device="x" ')
+    const text = weave(sanitised(forged), layout, [placed('a', 'One', 1, 1)], [KITCHEN])
+    expect(shapes(text).map((element) => element.getAttribute('data-mm-room'))).toEqual([
+      'Ground Floor/Kitchen',
+      'Ground Floor/Kitchen',
+    ])
+    expect(text).not.toContain('Forged')
+    expect(serialised(sanitised(text))).toBe(serialised(sanitised(PLAN)))
+  })
+
+  it('writes the same bytes for the same outlines, and does not change the plan given', () => {
+    const plan = sanitised(PLAN)
+    const before = serialised(plan)
+    expect(weave(plan, layout, [], [KITCHEN])).toBe(weave(plan, layout, [], [KITCHEN]))
+    expect(serialised(plan)).toBe(before)
+  })
+
+  describe('checkWovenOutlines', () => {
+    const tree = (text: string): Element => parse(text).documentElement
+
+    it('accepts data-mm-room on the outlined shapes and refuses it anywhere else', () => {
+      const root = tree(
+        `<svg xmlns="${SVG_NS}"><rect data-mm-room="Hall" width="1" height="1"/><rect width="1" height="1"/></svg>`,
+      )
+      const [outlined, other] = [...root.children] as [Element, Element]
+      expect(() => checkWovenOutlines(root, new Set([outlined]))).not.toThrow()
+      expect(() => checkWovenOutlines(root, new Set([other]))).toThrow()
+      other.setAttribute('data-mm-room', 'Den')
+      expect(() => checkWovenOutlines(root, new Set([outlined]))).toThrow()
+    })
+
+    it('refuses any other data-mm- attribute in the plan, and one on the root', () => {
+      for (const text of [
+        `<svg xmlns="${SVG_NS}"><rect data-mm-device="x" width="1" height="1"/></svg>`,
+        `<svg xmlns="${SVG_NS}"><rect data-mm-room="Hall" data-mm-status="draft" width="1" height="1"/></svg>`,
+        `<svg xmlns="${SVG_NS}" data-mm-room="Hall"/>`,
+      ]) {
+        const root = tree(text)
+        expect(
+          () => checkWovenOutlines(root, new Set([root.firstElementChild ?? root])),
+          text,
+        ).toThrow()
+      }
+    })
+  })
+
+  it('makes wovenFrom follow the outlines, and wovenCopy weave them from the head', async () => {
+    const head = {
+      _id: documentId('layout', UUID),
+      room: 'Ground Floor',
+      viewBox: [0, 0, 400, 200],
+      plan: { bytes: 1, digest: DIGEST },
+      placements: {},
+      outlines: {
+        'Ground Floor/Kitchen': { shape: [1], at: AT },
+        Attic: { shape: [2], at: AT },
+      },
+    } as unknown as LayoutHead
+
+    const copy = await wovenCopy(encode(PLAN), head, [])
+    const text = new TextDecoder().decode(copy?.woven)
+
+    expect(shapes(text).map((element) => element.getAttribute('data-mm-room'))).toEqual([
+      'Ground Floor/Kitchen',
+    ])
+    expect(copy?.wovenFrom).toBe(await wovenFromHead(head, []))
+    expect(copy?.wovenFrom).toBe(await wovenFromOf(DIGEST, [], [KITCHEN]))
+    expect(copy?.wovenFrom).not.toBe(await wovenFromOf(DIGEST, [], []))
   })
 })

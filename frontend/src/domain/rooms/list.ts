@@ -17,6 +17,7 @@
 
 import type { StoredDevice, Unsaved } from '../documents/types.js'
 import type { LayoutHead } from '../layouts/head.js'
+import type { Outline } from '../sync/merge.js'
 import {
   compareRoomPaths,
   isWithinRoom,
@@ -173,19 +174,54 @@ export function renameRoom(
 }
 
 /**
+ * A head's outlines after a rename (#464), or `undefined` when none changes.
+ *
+ * Each outline of a room inside `from` moves to the room's new path: a `removed` tombstone under
+ * the old path, so an older replica cannot bring it back, and the outline under the new one,
+ * both stamped `at` so they win the merge over what the rename replaced. An outline whose room
+ * leaves the plan's room (`room`, after the rename) is only tombstoned: a plan outlines only
+ * rooms inside its own. A tombstone stays where it is, since there is nothing to move.
+ */
+function renamedOutlines(
+  outlines: Readonly<Record<string, Outline>> | undefined,
+  room: string,
+  from: string,
+  to: string,
+  at: string,
+): Readonly<Record<string, Outline>> | undefined {
+  if (outlines === undefined) return undefined
+  const byRoom = new Map(Object.entries(outlines))
+  let changed = false
+  for (const [path, entry] of Object.entries(outlines)) {
+    if (entry.removed === true) continue
+    const renamed = renamedPath(path, from, to)
+    if (renamed === path) continue
+    changed = true
+    byRoom.set(path, { removed: true, at })
+    if (isWithinRoom(renamed, room)) byRoom.set(renamed, { shape: entry.shape, at })
+  }
+  // `Object.fromEntries` and code-point order, as the merge writes the map.
+  return changed ? Object.fromEntries([...byRoom].sort(([a], [b]) => compareText(a, b))) : undefined
+}
+
+/**
  * Renames a room in the layout heads filed in it or below it, returning only the heads that
  * change (#143). The layout half of a rename: the caller saves these beside {@link renameRoom}'s
  * devices, so a plan moves with its room, offline included (heads are always local).
  *
- * Only `room` and `roomAt` change. The drawing is not touched, since the room is not in it.
- * `roomAt` is stamped with `at` because the head merge orders `room` by `roomAt`, not
- * `updatedAt`: without it, a placement save made on a replica that still had the old room
- * would move the plan back. `updatedAt` is dropped, as `renameRoom` drops it, because the
- * repository owns that stamp.
+ * `room` changes, with `roomAt`, on a head filed in the renamed room or below it. The drawing is
+ * not touched, since the room is not in it. `roomAt` is stamped with `at` because the head merge
+ * orders `room` by `roomAt`, not `updatedAt`: without it, a placement save made on a replica that
+ * still had the old room would move the plan back. `updatedAt` is dropped, as `renameRoom` drops
+ * it, because the repository owns that stamp.
+ *
+ * `outlines` (#464) changes on any head that outlines a renamed room, its own room renamed or not
+ * (a floor plan outlining the kitchen that becomes the cuisine): see {@link renamedOutlines}.
  *
  * A separate function rather than more of `renameRoom`'s result, so that `renameRoom`'s callers
  * stay as they are until the layout repository exists to save heads (#143 PR 4). Same matching,
- * same retry safety: a head already renamed is no longer inside `from`.
+ * same retry safety: a head already renamed is no longer inside `from`, and an outline already
+ * moved is a tombstone.
  *
  * @param layouts every readable layout head in the project
  * @param from any spelling of the room to rename
@@ -201,8 +237,15 @@ export function renameRoomLayouts(
 ): readonly Unsaved<LayoutHead>[] {
   return layouts.flatMap((layout) => {
     const renamed = renamedPath(layout.room, from, to)
-    if (renamed === layout.room) return []
+    const outlines = renamedOutlines(layout.outlines, renamed, from, to, at)
+    if (renamed === layout.room && outlines === undefined) return []
     const { updatedAt: _stamp, ...rest } = layout
-    return [{ ...rest, room: renamed, roomAt: at }]
+    return [
+      {
+        ...rest,
+        ...(renamed === layout.room ? {} : { room: renamed, roomAt: at }),
+        ...(outlines === undefined ? {} : { outlines }),
+      },
+    ]
   })
 }

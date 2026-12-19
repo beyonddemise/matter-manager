@@ -6,6 +6,7 @@ import {
   mergeDevice,
   mergeLayoutHead,
   mergeRemarks,
+  type Outline,
   type Placement,
   type Remark,
   type Revision,
@@ -746,5 +747,116 @@ describe('mergeLayoutHead: room and title (#143)', () => {
       expect(merged.room).toBe('Attic')
       expect(merged.title).toBe('b')
     }
+  })
+})
+
+/**
+ * Room outlines (#464): `outlines` merges like `placements`, a union by room, each entry
+ * last-write-wins by its own `at`, a removal tombstone winning a tie, then the larger shape
+ * path. A head written before #464 has no `outlines`, and merging only such heads adds none.
+ */
+describe('mergeLayoutHead: outlines (#464)', () => {
+  const outline = (shape: readonly number[], when: string): Outline => ({ shape, at: when })
+  const cleared = (when: string): Outline => ({ removed: true, at: when })
+  const T1 = '2026-12-19T10:00:00.000Z'
+  const T2 = '2026-12-19T11:00:00.000Z'
+
+  it('adds no outlines to heads that have none', () => {
+    const merged = mergeLayoutHead(layout('2-a', T1), [layout('2-b', T2)])
+    expect(merged).not.toHaveProperty('outlines')
+  })
+
+  it('unions two rooms outlined on two replicas', () => {
+    const a = layout('2-a', T1, {}, { outlines: { Kitchen: outline([0], T1) } })
+    const b = layout('2-b', T2, {}, { outlines: { Hall: outline([1], T2) } })
+
+    for (const merged of [mergeLayoutHead(a, [b]), mergeLayoutHead(b, [a])]) {
+      expect(merged.outlines).toEqual({ Hall: outline([1], T2), Kitchen: outline([0], T1) })
+    }
+  })
+
+  it('keeps a head’s outlines when merged with a head from before #464', () => {
+    const outlined = layout('2-a', T1, {}, { outlines: { Kitchen: outline([0], T1) } })
+    const old = layout('3-b', T2, { one: at(1, 1, T2) })
+
+    for (const merged of [mergeLayoutHead(outlined, [old]), mergeLayoutHead(old, [outlined])]) {
+      expect(merged.outlines).toEqual({ Kitchen: outline([0], T1) })
+      expect(merged.placements.one).toEqual(at(1, 1, T2))
+    }
+  })
+
+  it('keeps the later outline of a room, whichever head carries it', () => {
+    // The head with the older updatedAt carries the newer outline: per entry, not per head.
+    const olderEntry = layout('5-a', T2, {}, { outlines: { Kitchen: outline([0], T1) } })
+    const newerEntry = layout('2-b', T1, {}, { outlines: { Kitchen: outline([3], T2) } })
+
+    for (const merged of [
+      mergeLayoutHead(olderEntry, [newerEntry]),
+      mergeLayoutHead(newerEntry, [olderEntry]),
+    ]) {
+      expect(merged.outlines?.Kitchen).toEqual(outline([3], T2))
+    }
+  })
+
+  it('lets a removal beat an older outline, and a later outline beat a removal', () => {
+    const tagged = layout('2-a', T2, {}, { outlines: { Kitchen: outline([0], T1) } })
+    const gone = layout(
+      '2-b',
+      T1,
+      {},
+      { outlines: { Kitchen: cleared('2026-12-19T10:30:00.000Z') } },
+    )
+    const back = layout('2-c', T1, {}, { outlines: { Kitchen: outline([4], T2) } })
+
+    expect(mergeLayoutHead(tagged, [gone]).outlines?.Kitchen).toEqual(
+      cleared('2026-12-19T10:30:00.000Z'),
+    )
+    expect(mergeAll([gone, back, tagged]).outlines?.Kitchen).toEqual(outline([4], T2))
+  })
+
+  it('breaks a tie by a removal, then by the larger shape path, whatever the order', () => {
+    const a = layout('2-a', T1, {}, { outlines: { Kitchen: outline([2, 0], T1) } })
+    const b = layout('2-b', T1, {}, { outlines: { Kitchen: outline([2, 0, 1], T1) } })
+    const c = layout('2-c', T1, {}, { outlines: { Kitchen: outline([10], T1) } })
+    for (const order of permutations([a, b, c])) {
+      // Compared as numbers, index by index: [10] after [2, …], and a longer path after its prefix.
+      expect(mergeAll(order).outlines?.Kitchen).toEqual(outline([10], T1))
+    }
+    const d = layout('2-d', T1, {}, { outlines: { Kitchen: cleared(T1) } })
+    for (const order of permutations([a, c, d])) {
+      expect(mergeAll(order).outlines?.Kitchen).toEqual(cleared(T1))
+    }
+    expect(mergeAll([a, b]).outlines?.Kitchen).toEqual(outline([2, 0, 1], T1))
+  })
+
+  it('keeps both entries when two replicas outline one shape for two rooms', () => {
+    // At most one room per shape is a rule of the read (`liveOutlines`), not of the merge: the
+    // merge cannot know which one the reader meant, so it keeps both and every replica agrees.
+    const a = layout('2-a', T1, {}, { outlines: { Kitchen: outline([0], T1) } })
+    const b = layout('2-b', T2, {}, { outlines: { Pantry: outline([0], T2) } })
+    expect(mergeLayoutHead(a, [b]).outlines).toEqual({
+      Kitchen: outline([0], T1),
+      Pantry: outline([0], T2),
+    })
+  })
+
+  it('is commutative, associative and idempotent over outlines', () => {
+    const heads = [
+      layout('2-a', T1, {}, { outlines: { Kitchen: outline([0], T1), Hall: outline([1], T1) } }),
+      layout('3-b', T2, {}, { outlines: { Kitchen: cleared(T1), Den: outline([2], T2) } }),
+      layout('2-c', T1, {}, { outlines: { Hall: outline([5], T1) } }),
+    ] as const
+    const [a, b, c] = heads
+    const expected = mergeAll(heads)
+
+    for (const order of permutations(heads)) expect(mergeAll(order)).toEqual(expected)
+    expect(mergeLayoutHead(mergeLayoutHead(a, [b]), [c])).toEqual(expected)
+    expect(mergeLayoutHead(a, [mergeLayoutHead(b, [c])])).toEqual(expected)
+    expect(mergeLayoutHead(expected, [expected])).toEqual(expected)
+    expect(expected.outlines).toEqual({
+      Den: outline([2], T2),
+      Hall: outline([5], T1),
+      Kitchen: cleared(T1),
+    })
   })
 })

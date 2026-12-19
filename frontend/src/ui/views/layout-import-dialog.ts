@@ -146,7 +146,7 @@ export class LayoutImportDialog extends LitElement {
       await repositories.layouts.create(planned.head, {
         plan: choice.plan.bytes,
         woven: new TextEncoder().encode(woven),
-        wovenFrom: await wovenFromOf(choice.plan.digest, []),
+        wovenFrom: await wovenFromOf(choice.plan.digest, [], []),
       })
       // Straight into placing mode: placing devices is why a plan is imported.
       window.location.hash = `#/layouts/${uuid}?place`

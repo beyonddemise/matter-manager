@@ -253,7 +253,7 @@ describe('adding a plan', () => {
     const woven = new TextDecoder().decode(drawing?.woven)
     expect(woven).toContain('id="wall"')
     expect(woven).toMatch(/<g id="mm-devices" [^>]*data-mm-layout="[\w-]+"[^>]*\/>/)
-    expect(drawing?.wovenFrom).toBe(await wovenFromOf(saved?.plan.digest ?? '', []))
+    expect(drawing?.wovenFrom).toBe(await wovenFromOf(saved?.plan.digest ?? '', [], []))
   })
 
   it('says why a file was refused, and saves nothing', async () => {

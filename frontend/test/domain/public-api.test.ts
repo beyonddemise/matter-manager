@@ -158,6 +158,10 @@ const EXPECTED: ReadonlyArray<
   ['nudged', 'function'],
   ['planPercent', 'function'],
   ['placementsAfter', 'function'],
+  // room outlines (#464)
+  ['isShapePath', 'function'],
+  ['liveOutlines', 'function'],
+  ['outlinesAfter', 'function'],
   // room paths
   ['ROOM_PATH_SEPARATOR', 'string'],
   ['RoomPathError', 'function'],

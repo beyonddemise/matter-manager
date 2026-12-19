@@ -140,6 +140,14 @@ export {
 } from './layouts/markers.js'
 export { type NewLayout, type NewLayoutProblem, planNewLayout } from './layouts/new-layout.js'
 export {
+  isShapePath,
+  liveOutlines,
+  type OutlineChange,
+  outlinesAfter,
+  type RoomOutline,
+  type ShapePath,
+} from './layouts/outlines.js'
+export {
   nudged,
   type PlacingChange,
   type PlanPosition,
@@ -253,6 +261,7 @@ export {
   mergeDevice,
   mergeLayoutHead,
   mergeRemarks,
+  type Outline,
   type Placement,
   type Remark,
   type RemarkBearing,

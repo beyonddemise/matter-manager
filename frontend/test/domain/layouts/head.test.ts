@@ -41,7 +41,7 @@ describe('reading a layout head', () => {
 
   it('keeps fields a later version may add', () => {
     // An old client must still read a head a newer one wrote, as `isProjectDocument` does.
-    const newer = head({ outlines: { kitchen: 'path-12' } })
+    const newer = head({ legend: { kitchen: 'path-12' } })
     expect(readLayoutHead(newer)).toEqual(newer)
   })
 
@@ -132,5 +132,68 @@ describe('reading a layout head', () => {
     expect(Object.getPrototypeOf(read?.placements)).toBe(Object.prototype)
     expect(Object.keys(read?.placements ?? {})).toEqual(['__proto__'])
     expect(({} as Record<string, unknown>).x).toBeUndefined()
+  })
+})
+
+/**
+ * Room outlines (#464): `outlines` maps a room path to a shape of the plan, by its structural
+ * path into the sanitised tree. Optional, because every head written before #464 has none. Like
+ * a placement, an invalid entry is dropped and the head kept; an `outlines` that is not a map is
+ * read as none, since the field is newer than the head and one bad field must not hide a plan.
+ */
+describe('reading the outlines of a layout head (#464)', () => {
+  const AT = '2026-12-19T10:00:00.000Z'
+
+  it('returns a head with valid outlines unchanged', () => {
+    const valid = head({
+      outlines: {
+        'Ground Floor/Kitchen': { shape: [2, 0, 5], at: AT },
+        'Ground Floor/Hall': { removed: true, at: AT },
+      },
+    })
+    expect(readLayoutHead(valid)).toEqual(valid)
+  })
+
+  it('reads a head without outlines, as every head before #464 is', () => {
+    expect(readLayoutHead(head())).not.toHaveProperty('outlines')
+  })
+
+  it.each<[string, unknown]>([
+    ['an array', [[0]]],
+    ['a string', 'Kitchen'],
+    ['null', null],
+  ])('reads outlines that are %s as none, and keeps the head', (_label, outlines) => {
+    const read = readLayoutHead(head({ outlines }))
+    expect(read).toEqual(head())
+  })
+
+  it.each<[string, string, unknown]>([
+    ['an empty room', '', { shape: [0], at: AT }],
+    ['a room with an empty segment', 'Ground Floor//Kitchen', { shape: [0], at: AT }],
+    ['no shape', 'Ground Floor/Kitchen', { at: AT }],
+    ['an empty shape path', 'Ground Floor/Kitchen', { shape: [], at: AT }],
+    ['a negative index', 'Ground Floor/Kitchen', { shape: [0, -1], at: AT }],
+    ['a fractional index', 'Ground Floor/Kitchen', { shape: [1.5], at: AT }],
+    ['an index as text', 'Ground Floor/Kitchen', { shape: ['1'], at: AT }],
+    ['an index past any plan', 'Ground Floor/Kitchen', { shape: [100_000], at: AT }],
+    ['a path deeper than any plan', 'Ground Floor/Kitchen', { shape: Array(65).fill(0), at: AT }],
+    ['a shape that is not an array', 'Ground Floor/Kitchen', { shape: '2/0/5', at: AT }],
+    ['no at', 'Ground Floor/Kitchen', { shape: [0] }],
+    ['a shape and a removal', 'Ground Floor/Kitchen', { shape: [0], removed: true, at: AT }],
+    ['removed that is not true', 'Ground Floor/Kitchen', { removed: 1, at: AT }],
+    ['an entry that is not an object', 'Ground Floor/Kitchen', [0]],
+  ])('drops an outline with %s and keeps the rest', (_label, room, entry) => {
+    const kept = { 'Ground Floor/Hall': { shape: [1], at: AT } }
+    const read = readLayoutHead(head({ outlines: { ...kept, [room]: entry } }))
+
+    expect(read).toEqual(head({ outlines: kept }))
+  })
+
+  it('keeps an outline keyed __proto__ as an entry', () => {
+    const outlines = JSON.parse(`{"__proto__":{"shape":[0],"at":"${AT}"}}`) as unknown
+    const read = readLayoutHead({ ...head(), outlines })
+
+    expect(Object.keys(read?.outlines ?? {})).toEqual(['__proto__'])
+    expect(Object.getPrototypeOf(read?.outlines)).toBe(Object.prototype)
   })
 })
