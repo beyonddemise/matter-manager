@@ -633,7 +633,9 @@ describe('plans (#463, archive version 3)', () => {
       const entries = projectArchiveEntries({ name: 'Hillside' }, devices, EXPORTED_AT, [
         { head: outlined({ ...outlines, 'Annex/Room 7': { shape: [5], at: AT } }), plan: PLAN },
       ])
-      expect(performance.now() - started).toBeLessThan(1000)
+      // The whole export of 20,000 devices, about a second under coverage; the scan this
+      // replaced took 15 s here on its own.
+      expect(performance.now() - started).toBeLessThan(5000)
       expect(Object.keys(headIn(entries).outlines ?? {})).toEqual(['Annex/Room 7'])
     })
 

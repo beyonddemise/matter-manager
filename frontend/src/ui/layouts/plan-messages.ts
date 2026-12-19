@@ -45,6 +45,18 @@ export function planProblemText(problem: ImportProblem): string {
       return msg(
         'The drawing has more than 2,000 comments. Export it again without comments and try again.',
       )
+    case 'too-many-cdata':
+      return msg(
+        'The drawing has more than 1,000 CDATA sections. Export it again without them and try again.',
+      )
+    case 'too-many-attributes':
+      return msg(
+        'An element of the drawing has more than 1,000 attributes. Simplify it and try again.',
+      )
+    case 'too-many-namespaces':
+      return msg(
+        'The drawing declares more than 200 XML namespaces. Export it again as plain SVG and try again.',
+      )
     case 'too-deep':
       return msg('The drawing nests groups more than 64 levels deep. Flatten it and try again.')
     case 'no-geometry':

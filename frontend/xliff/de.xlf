@@ -2696,6 +2696,10 @@
   <source>The drawing has more than 2,000 comments. Export it again without comments and try again.</source>
   <target>Die Zeichnung enthält mehr als 2.000 Kommentare. Exportieren Sie sie erneut ohne Kommentare und versuchen Sie es noch einmal.</target>
 </trans-unit>
+<trans-unit id="sc5c8991b2d87ee4a">
+  <source>An element of the drawing has more than 1,000 attributes. Simplify it and try again.</source>
+  <target>Ein Element der Zeichnung hat mehr als 1.000 Attribute. Vereinfachen Sie es und versuchen Sie es noch einmal.</target>
+</trans-unit>
 <trans-unit id="sc0bef59d836c7264">
   <source>The room outlines you changed on this plan have not been saved. If you leave, the changes are lost.</source>
   <target>Die Raumumrisse, die Sie auf diesem Plan geändert haben, sind nicht gespeichert. Wenn Sie die Seite verlassen, gehen die Änderungen verloren.</target>
@@ -2787,6 +2791,14 @@
 <trans-unit id="sc706afe01b61d8e8">
   <source>Choose a room, then click its shape on the plan or enter its number. Choosing the room’s own shape again takes its outline off. Escape leaves without saving.</source>
   <target>Wählen Sie einen Raum und klicken Sie dann auf seine Form im Plan, oder geben Sie ihre Nummer ein. Wählen Sie die Form des Raums erneut, wird sein Umriss entfernt. Escape beendet ohne Speichern.</target>
+</trans-unit>
+<trans-unit id="sba8de94af9a1e69d">
+  <source>The drawing has more than 1,000 CDATA sections. Export it again without them and try again.</source>
+  <target>Die Zeichnung enthält mehr als 1.000 CDATA-Abschnitte. Exportieren Sie sie erneut ohne diese und versuchen Sie es noch einmal.</target>
+</trans-unit>
+<trans-unit id="sd84aec195e5740b3">
+  <source>The drawing declares more than 200 XML namespaces. Export it again as plain SVG and try again.</source>
+  <target>Die Zeichnung deklariert mehr als 200 XML-Namensräume. Exportieren Sie sie erneut als einfaches SVG und versuchen Sie es noch einmal.</target>
 </trans-unit>
 </body>
 </file>

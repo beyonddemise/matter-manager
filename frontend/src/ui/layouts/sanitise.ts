@@ -43,17 +43,37 @@ export const PLAN_MAX_BYTES = 2 * 1024 * 1024
 export const PLAN_MAX_ELEMENTS = 100_000
 
 /**
- * The most comments and processing instructions a plan may have, the XML declaration aside.
+ * Limits counted in the text, in one scan before it is parsed ({@link markupProblem}).
  *
- * **Why a limit of their own, read from the text.** WebKit's XML parser takes time proportional
- * to those already parsed for each new one, so a plan of a few hundred thousand, which the
- * element limit does not count, took minutes to parse in Safari, on every render of every
- * replica it reached; elements and text are not affected. Counting in the text, before the
- * parser sees it, is the only place the cost can be stopped. Every one starts `<!--` or `<?`, so
- * the count cannot be low; text that only looks like one (in a CDATA section) can make it high,
- * which costs a plan nothing real. A drawing program writes a handful.
+ * **Why these four, and why before parsing.** WebKit's XML parser takes time proportional to
+ * what it has already parsed for each new one of them (for namespace declarations, to the
+ * declarations in scope for each element), and none is an element, so the element limit does
+ * not count them. Each one alone, in a plan under the 2 MiB limit, took seconds to
+ * minutes to parse in Safari, on every render of every replica the plan reached; only the text,
+ * before the parser sees it, can stop the cost. Elements, text, character references, long
+ * values and nesting parse in linear time in both engines, which a test holds by parsing each
+ * at 512 KiB and 2 MiB in WebKit (`npm run test:webkit`) and requiring the time to grow less
+ * than eightfold (quadratic is sixteen), so the next such construct fails a test rather than a user.
+ *
+ * | Construct | Limit | WebKit, before the limit |
+ * |---|---|---|
+ * | Comments and processing instructions, the XML declaration aside | 2,000 | 40,000 adjacent: 1.0 s; with whitespace between: 11.3 s |
+ * | CDATA sections | 1,000 | 50,000: 2.0 s; 100,000: 7.8 s; 174,000: 19.7 s |
+ * | Attributes on one start tag, `xmlns` declarations included | 1,000 | 80,000: 1.6 s; 238,000: 14.4 s; 134,000 declarations: 2.8 s |
+ * | Namespace declarations (`xmlns`, `xmlns:*`) in the whole document | 200 | 60 nested groups of 1,000, then 95,000 elements (1.3 MB): 1.8 s; then 270,000: 4.3 s |
+ *
+ * A drawing program writes a handful of comments, tens of attributes on a tag, and 3 to 10
+ * namespace declarations (Inkscape 6 to 8, Illustrator about 10). Illustrator's "preserve
+ * editing capabilities" stores its `i:pgf` data as a CDATA section per 5.5 kB or so: 48 in
+ * 266 kB among 20 public files, so about 380 at 2 MiB, under the CDATA limit. The scan can overcount (text inside a comment that looks like a CDATA
+ * section is not one) but never undercount, which costs a real plan nothing.
  */
-export const PLAN_MAX_COMMENTS = 2_000
+export const PLAN_MARKUP_LIMITS = {
+  comments: 2_000,
+  cdata: 1_000,
+  attributes: 1_000,
+  namespaces: 200,
+} as const
 
 /** The deepest a plan may nest, counting the root as level 1. */
 export const PLAN_MAX_DEPTH = 64
@@ -83,6 +103,9 @@ export type PlanProblem =
   | { readonly kind: 'doctype' }
   | { readonly kind: 'too-many-elements'; readonly count: number }
   | { readonly kind: 'too-many-comments' }
+  | { readonly kind: 'too-many-cdata' }
+  | { readonly kind: 'too-many-attributes' }
+  | { readonly kind: 'too-many-namespaces' }
   | { readonly kind: 'too-deep'; readonly depth: number }
   | { readonly kind: 'no-geometry' }
   | { readonly kind: 'use-cycle' }
@@ -296,10 +319,31 @@ const SAFE_CSS_FUNCTIONS = new Set([
 ])
 
 /**
- * A function call in a value: whatever precedes a `(`, up to a separator. An empty name is a
- * bare parenthesis, as in a label's "Kitchen (north)", which calls nothing.
+ * What ends a function's name, looking back from its `(`: whitespace, a parenthesis, a comma or
+ * a quote. An empty name is a bare parenthesis, as in a label's "Kitchen (north)", which calls
+ * nothing.
  */
-const FUNCTION_CALL = /([^\s(),'"]*)\(/g
+const FUNCTION_SEPARATOR = /[\s),'"]/
+
+/**
+ * Every function call in a value: whatever precedes a `(`, back to a
+ * {@link FUNCTION_SEPARATOR}, and where that name starts. A walk rather than a regular expression: `/([^\s(),'"]*)\(/g` retried the name
+ * from every position of a value with no `(`, quadratic in its length, so one long attribute
+ * value took a minute to sanitise (found by the parse-time guard at 2 MiB).
+ */
+function* functionCalls(value: string): Generator<{ readonly name: string; readonly at: number }> {
+  let start = 0
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value[i] as string
+    if (c === '(') {
+      yield { name: value.slice(start, i), at: start }
+      start = i + 1
+    } else if (FUNCTION_SEPARATOR.test(c)) start = i + 1
+  }
+}
+
+/** `url(` and a fragment, from where a call starts. Sticky, so it reads in place. */
+const URL_FRAGMENT = /url\(\s*["']?#/y
 
 /**
  * Whether a CSS value, from a declaration or a presentation attribute, is free of anything that
@@ -314,11 +358,11 @@ function safeValue(value: string): boolean {
   // Escapes can spell `url(` in a way only the CSS parser reveals. Drawing tools write none.
   if (value.includes('\\')) return false
   const lower = value.toLowerCase()
-  for (const match of lower.matchAll(FUNCTION_CALL)) {
-    const name = match[1] ?? ''
+  for (const { name, at } of functionCalls(lower)) {
     if (name === '') continue
     if (!SAFE_CSS_FUNCTIONS.has(name)) return false
-    if (name === 'url' && !/^url\(\s*["']?#/.test(lower.slice(match.index))) return false
+    URL_FRAGMENT.lastIndex = at
+    if (name === 'url' && !URL_FRAGMENT.test(lower)) return false
   }
   return true
 }
@@ -565,7 +609,8 @@ export function sanitisePlan(bytes: Uint8Array): SanitisedPlan {
   // result could run. A plan never needs one. The parsed tree is checked again below, so this
   // text scan is a fast path, not the only guard.
   if (/<!doctype/i.test(text)) return refuse({ kind: 'doctype' })
-  if (tooManyComments(text)) return refuse({ kind: 'too-many-comments' })
+  const markup = markupProblem(text)
+  if (markup !== undefined) return refuse({ kind: markup })
 
   // 3. Well-formed. `DOMParser` reports failure in-band, as a `parsererror` element.
   const parsed = new DOMParser().parseFromString(text, 'image/svg+xml')
@@ -612,14 +657,82 @@ export function sanitisePlan(bytes: Uint8Array): SanitisedPlan {
 
 const refuse = (problem: PlanProblem): SanitisedPlan => ({ ok: false, problem })
 
-/** Whether the text holds more than {@link PLAN_MAX_COMMENTS}: scanned, stopping at the limit. */
-function tooManyComments(text: string): boolean {
-  let count = /^\uFEFF?<\?xml\s/.test(text) ? -1 : 0
-  for (let at = text.indexOf('<'); at !== -1; at = text.indexOf('<', at + 1)) {
-    if (text.startsWith('<!--', at) || text.startsWith('<?', at)) count += 1
-    if (count > PLAN_MAX_COMMENTS) return true
+/**
+ * The first of {@link PLAN_MARKUP_LIMITS} the text exceeds, or `undefined`. One pass: from each
+ * `<` to the end of what it opens, a comment, processing instruction or CDATA section skipped
+ * whole, a tag walked with its quoted values skipped, counting its `=` as attributes and, when
+ * the name before it is `xmlns` or `xmlns:*`, as namespace declarations. Text between is jumped
+ * with `indexOf`. Markup left unterminated ends the scan: the parser refuses
+ * it as malformed.
+ */
+function markupProblem(
+  text: string,
+):
+  | 'too-many-comments'
+  | 'too-many-cdata'
+  | 'too-many-attributes'
+  | 'too-many-namespaces'
+  | undefined {
+  const limits = PLAN_MARKUP_LIMITS
+  let comments = /^\uFEFF?<\?xml\s/.test(text) ? -1 : 0
+  let cdata = 0
+  let namespaces = 0
+  for (let at = text.indexOf('<'); at !== -1; ) {
+    let end: number
+    if (text.startsWith('<!--', at)) {
+      comments += 1
+      end = text.indexOf('-->', at + 4)
+    } else if (text.startsWith('<?', at)) {
+      comments += 1
+      end = text.indexOf('?>', at + 2)
+    } else if (text.startsWith('<![CDATA[', at)) {
+      cdata += 1
+      end = text.indexOf(']]>', at + 9)
+    } else {
+      let attributes = 0
+      end = -1
+      for (let i = at + 1; i < text.length; i += 1) {
+        const c = text[i]
+        if (c === '"' || c === "'") {
+          i = text.indexOf(c, i + 1)
+          if (i === -1) break
+        } else if (c === '=') {
+          attributes += 1
+          if (isNamespaceDeclaration(text, at, i)) {
+            namespaces += 1
+            if (namespaces > limits.namespaces) return 'too-many-namespaces'
+          }
+          if (attributes > limits.attributes) return 'too-many-attributes'
+        } else if (c === '>') {
+          end = i
+          break
+        }
+      }
+    }
+    if (comments > limits.comments) return 'too-many-comments'
+    if (cdata > limits.cdata) return 'too-many-cdata'
+    if (end === -1) return undefined
+    at = text.indexOf('<', end + 1)
   }
-  return false
+  return undefined
+}
+
+/**
+ * Whether the attribute whose `=` is at `equals`, in the tag opened at `tag`, is named `xmlns` or
+ * `xmlns:*`. Walks back over the spaces before the `=`, then the name, which stops at a space,
+ * quote or `=`. /why: those stops make the walks of one tag cover disjoint stretches of it, so
+ * the scan stays linear however many `=` a tag holds.
+ */
+function isNamespaceDeclaration(text: string, tag: number, equals: number): boolean {
+  let end = equals
+  while (end > tag + 1 && text.charCodeAt(end - 1) <= 0x20) end -= 1
+  let start = end
+  while (start > tag + 1) {
+    const c = text[start - 1]
+    if (c === '"' || c === "'" || c === '=' || text.charCodeAt(start - 1) <= 0x20) break
+    start -= 1
+  }
+  return text.startsWith('xmlns', start) && (end - start === 5 || text[start + 5] === ':')
 }
 
 const emptyCounts = (): RemovedCounts => ({
@@ -1092,9 +1205,15 @@ const squash = (value: string) =>
  * way. `squash` also removes U+0080–U+009F, which the URL parser keeps, so `href="&#x85;#x"`
  * looked like `#x` to the check and was requested as `/%C2%85` (review of #367).
  */
-const urlStrip = (value: string) =>
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: the URL spec's own stripping.
-  value.replace(/^[\u0000- ]+|[\u0000- ]+$/g, '').replace(/[\t\n\r]/g, '')
+const urlStrip = (value: string) => {
+  // Trimmed by walking in from each end, not `/[\u0000- ]+$/`: that retried from every space of
+  // a long run that does not end the value, quadratic in its length.
+  let start = 0
+  let end = value.length
+  while (start < end && value.charCodeAt(start) <= 0x20) start += 1
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1
+  return value.slice(start, end).replace(/[\t\n\r]/g, '')
+}
 
 /**
  * Why an attribute must go, or `undefined` if it may stay as far as references go.

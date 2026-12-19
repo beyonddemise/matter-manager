@@ -522,31 +522,219 @@ describe('the security review of #367', () => {
   })
 
   it('CodeRabbit: unwraps a link holding more children than an argument list can', () => {
-    // 198,000 children, half of them CDATA sections: comments would be refused (below).
-    const children = '<g/><![CDATA[ ]]>'.repeat(99_000)
+    // 198,000 children, half of them text: comments and CDATA would be refused (below).
+    const children = '<g/>x'.repeat(99_000)
     const { svg, removed } = clean(plan(`<a>${children}<rect id="in"/></a>`))
     expect(svg.querySelector('#in')).not.toBeNull()
     expect(removed.links).toBe(1)
   })
 
   /**
-   * WebKit's XML parser takes time proportional to the comments and processing instructions
-   * already parsed for each new one, so 240,000 of them, which the element limit does not
-   * count, took a minute to sanitise in Safari, on every render of every replica a plan
-   * reached. A plan needs a handful; past 2,000 it is refused before it is parsed.
+   * WebKit's XML parser is quadratic in three constructs, none of which the element limit
+   * counts: comments and processing instructions, CDATA sections, and attributes on one start
+   * tag (namespace declarations included). A plan of each took seconds to minutes to parse in
+   * Safari, on every render of every replica it reached. One scan of the text, before parsing,
+   * limits all three (`PLAN_MARKUP_LIMITS`); each case here took more than a second in WebKit
+   * before it, and must be refused at once.
    */
-  it('refuses more than 2,000 comments and processing instructions, before parsing', () => {
-    const started = performance.now()
-    expect(problemOf(plan('<!---->'.repeat(1_001) + '<?x?>'.repeat(1_000)))).toBe(
-      'too-many-comments',
+  describe('limits counted in the text before parsing (WebKit is quadratic in them)', () => {
+    const fast = (text: string, kind: PlanProblem['kind']) => {
+      const started = performance.now()
+      expect(problemOf(text)).toBe(kind)
+      expect(performance.now() - started).toBeLessThan(1000)
+    }
+
+    it('more than 2,000 comments and processing instructions', () => {
+      fast(plan('<!---->'.repeat(1_001) + '<?x?>'.repeat(1_000)), 'too-many-comments')
+      fast(plan(`<a>${'<!---->'.repeat(80_000)}</a>`), 'too-many-comments')
+      // 2,000 are kept, and the XML declaration is not one of them.
+      const { markup } = clean(
+        `<?xml version="1.0" encoding="UTF-8"?>${plan(`<a>${'<!---->'.repeat(1_000)}</a>${'<?x?>'.repeat(1_000)}`)}`,
+      )
+      expect(markup).not.toMatch(/<!--|<\?x/)
+    })
+
+    it('more than 1,000 CDATA sections', () => {
+      fast(plan(`<style>${'<![CDATA[]]>'.repeat(1_001)}</style>`), 'too-many-cdata')
+      fast(plan(`<g>${'<![CDATA[]]>'.repeat(170_000)}</g>`), 'too-many-cdata')
+      // Illustrator's `i:pgf` editing data is a CDATA section per 5.5 kB or so: 48 in a 266 kB
+      // file, so about 380 in a plan of the full 2 MiB.
+      expect(
+        clean(plan(`<style>${'<![CDATA[.a{fill:red}]]>'.repeat(1_000)}</style>`)).svg,
+      ).toBeDefined()
+    })
+
+    /**
+     * The review of #477: WebKit's cost per element grows with the namespace declarations in
+     * scope, and nesting adds them up, so a per-tag limit does not bound them. 60 nested groups
+     * of 1,000 declarations each, then 95,000 elements: 1.3 MB, accepted after 1.8 s in WebKit.
+     * Inkscape declares 6 to 8, Illustrator about 10.
+     */
+    it('more than 200 namespace declarations in the document', () => {
+      const declarations = (n: number, from = 0) =>
+        Array.from({ length: n }, (_, i) => ` xmlns:n${from + i}="u"`).join('')
+      fast(
+        plan(Array.from({ length: 201 }, (_, i) => `<g${declarations(1, i)}/>`).join('')),
+        'too-many-namespaces',
+      )
+      fast(
+        plan(
+          `${Array.from({ length: 60 }, (_, i) => `<g${declarations(1_000, i * 1_000)}>`).join('')}` +
+            `${'<g/>'.repeat(95_000)}${'</g>'.repeat(60)}`,
+        ),
+        'too-many-namespaces',
+      )
+      fast(
+        plan(
+          `<g${Array.from({ length: 201 }, () => ' xmlns="http://www.w3.org/2000/svg"').join('')}/>`,
+        ),
+        'too-many-namespaces',
+      )
+      // The root's two and 198 more are fine; `xmlnsx` and `data-xmlns` are no declarations.
+      expect(clean(plan(`<g${declarations(198)} xmlnsx="1" data-xmlns = "1"/>`)).svg).toBeDefined()
+    })
+
+    it('more than 1,000 attributes on one start tag, namespace declarations included', () => {
+      const attributes = (n: number, name = 'data-a') =>
+        Array.from({ length: n }, (_, i) => ` ${name}${i}="1"`).join('')
+      fast(plan(`<g${attributes(1_001)}/>`), 'too-many-attributes')
+      fast(plan(`<g${attributes(150_000, 'a')}/>`), 'too-many-attributes')
+      // Declarations are attributes too, though the document's limit on them comes first.
+      fast(plan(`<g${attributes(1_001, 'xmlns:n')}/>`), 'too-many-namespaces')
+      // Quoted values are skipped: `=`, quotes and `>` inside them count for nothing.
+      const quoted = Array.from({ length: 1_000 }, (_, i) => ` data-q${i}='a=b "c=d" > e'`)
+      expect(clean(plan(`<g${quoted.join('')}/>`)).svg).toBeDefined()
+      // A thousand on each of many tags is fine: the limit is per tag.
+      expect(clean(plan(`<g${attributes(1_000)}/><g${attributes(1_000)}/>`)).svg).toBeDefined()
+    })
+  })
+
+  /**
+   * The guard for the next quadratic construct: every construct, built at 512 KiB and at the 2 MiB a
+   * plan may be, sanitised (or refused) at both. Run in WebKit by `npm run test:webkit`, where the
+   * limits above were found; a construct WebKit parses in quadratic time fails here instead of
+   * reaching Safari.
+   *
+   * /why growth, not a budget: a fixed wall-clock budget cannot tell a slow CI runner from a
+   * quadratic parse (a linear row took 1.6 s in CI under coverage, 0.55 s locally). Four times
+   * the input takes about four times as long when linear and sixteen when quadratic, so the
+   * ratio of the fastest of three runs must stay under 8, their geometric middle, on any
+   * machine. (At twice the input, 2 against 4, a linear row read 3.1 in a full WebKit run.) Times under 50 ms are noise and only
+   * bounded; a 5 s ceiling at 2 MiB stays as a backstop. The limited constructs are rows too,
+   * flooded: the scan refuses them in milliseconds, and a limit that stops working turns its row
+   * quadratic.
+   */
+  describe('parse time grows linearly with the size of every construct, to 2 MiB', () => {
+    const LARGE = PLAN_MAX_BYTES - 4_096
+    const SMALL = Math.floor(LARGE / 4)
+    const RATIO = 8
+    const NOISE_MS = 50
+    const CEILING_MS = 5_000
+    type Built = (size: number) => string
+    /** `unit` repeated to fill `size` bytes, inside `around`. */
+    const filled =
+      (unit: string, around: (inner: string) => string = plan): Built =>
+      (size) =>
+        around(unit.repeat(Math.floor(size / unit.length)))
+    /** `before`, then `<g/>` to fill `size` bytes, then `after`. */
+    const elementsBetween =
+      (before: string, after = ''): Built =>
+      (size) =>
+        plan(
+          `${before}${'<g/>'.repeat(Math.floor((size - before.length - after.length) / 4))}${after}`,
+        )
+    const nested: Built = (size) => {
+      const depth = Math.floor(size / 7)
+      return plan(`${'<g>'.repeat(depth)}<rect width="1" height="1"/>${'</g>'.repeat(depth)}`)
+    }
+    const groups = (count: number, each: number) =>
+      Array.from(
+        { length: count },
+        (_, i) =>
+          `<g${Array.from({ length: each }, (_, j) => ` xmlns:n${i * each + j}="u"`).join('')}>`,
+      ).join('')
+    const distinct = (count: number, name = 'a') =>
+      Array.from({ length: count }, (_, i) => ` ${name}${i}="1"`).join('')
+
+    /**
+     * The fastest of three sanitises of each text, in ms, the two taken in turn; stops at the
+     * first over the ceiling. /why the fastest, not the median: noise (a collection, another
+     * process) only ever adds time, and in WebKit two slow runs of three once put a linear
+     * stylesheet's median ratio at 3.95. /why in turn: all three runs at 1 MiB, then all three at
+     * 2 MiB, left the later ones on a heap grown by the earlier, and a linear row read 3.1.
+     */
+    const fastestTimes = (texts: readonly string[]): number[] => {
+      const fastest = texts.map(() => Number.POSITIVE_INFINITY)
+      for (let run = 0; run < 3; run += 1) {
+        for (const [index, text] of texts.entries()) {
+          const started = performance.now()
+          sanitise(text)
+          const time = performance.now() - started
+          fastest[index] = Math.min(fastest[index] ?? time, time)
+          if (time > CEILING_MS) return fastest.map((t) => (Number.isFinite(t) ? t : time))
+        }
+      }
+      return fastest
+    }
+
+    it.each<[string, Built]>([
+      ['elements', filled('<g/>')],
+      ['elements with text between', filled('<g>x</g>')],
+      ['text', filled('x', (inner) => plan(`<text>${inner}</text>`))],
+      ['character references in text', filled('&amp;', (inner) => plan(`<text>${inner}</text>`))],
+      ['numeric references in text', filled('&#60;', (inner) => plan(`<text>${inner}</text>`))],
+      ['a long attribute value', filled('a', (inner) => plan(`<g data-a="${inner}"/>`))],
+      [
+        'references in an attribute value',
+        filled('&#38;', (inner) => plan(`<g data-a="${inner}"/>`)),
+      ],
+      [
+        'spaces in a value, then a letter',
+        filled(' ', (inner) => plan(`<use href="${inner}#x"/>`)),
+      ],
+      ['parentheses in a value', filled('a(', (inner) => plan(`<g fill="${inner}"/>`))],
+      ['url() calls in a value', filled('url(#a) ', (inner) => plan(`<g fill="${inner}"/>`))],
+      ['a long style attribute', filled('a', (inner) => plan(`<g style="fill: ${inner}"/>`))],
+      ['a long stylesheet', filled('.a{fill:red}', (inner) => plan(`<style>${inner}</style>`))],
+      ['deep nesting', nested],
+      ['1,000 distinct attributes on each of many tags', filled(`<g${distinct(1_000)}/>`)],
+      [
+        '1,000 CDATA sections and 2,000 comments among elements',
+        elementsBetween(`${'<![CDATA[x]]> '.repeat(1_000)}${'<!----> '.repeat(2_000)}`),
+      ],
+      [
+        'the 200 namespace declarations allowed, in scope of every element',
+        elementsBetween(groups(18, 11), '</g>'.repeat(18)),
+      ],
+      // The limited constructs, flooded: refused by the scan before parsing.
+      ['comments (refused)', filled('<!---->', (inner) => plan(`<g>${inner}</g>`))],
+      ['processing instructions (refused)', filled('<?a?>', (inner) => plan(`<g>${inner}</g>`))],
+      ['CDATA sections (refused)', filled('<![CDATA[]]>', (inner) => plan(`<g>${inner}</g>`))],
+      [
+        'attributes on one start tag (refused)',
+        (size) => plan(`<g${distinct(Math.floor(size / 12), 'b')}/>`),
+      ],
+      [
+        'the review of #477: namespace declarations in scope (refused)',
+        // Half the size in declarations, over 60 nested groups; the rest elements in scope.
+        (size) =>
+          elementsBetween(groups(60, Math.floor(size / 2 / 60 / 18)), '</g>'.repeat(60))(size),
+      ],
+    ])(
+      '%s',
+      (_label, build) => {
+        const small = build(SMALL)
+        const large = build(LARGE)
+        expect(new TextEncoder().encode(large).byteLength).toBeLessThanOrEqual(PLAN_MAX_BYTES)
+        const [smallMs = 0, largeMs = 0] = fastestTimes([small, large])
+        const growth = `${Math.round(smallMs)} ms at 512 KiB, ${Math.round(largeMs)} ms at 2 MiB`
+        if (largeMs >= NOISE_MS) expect(largeMs / smallMs, growth).toBeLessThan(RATIO)
+        expect(largeMs, growth).toBeLessThan(CEILING_MS)
+        // Long enough for a quadratic row to fail on its numbers rather than on a timeout: with
+        // the CDATA limit disabled, the CDATA row took 42 s in WebKit and failed at a ratio of 16.7.
+      },
+      120_000,
     )
-    expect(problemOf(plan(`<a>${'<!---->'.repeat(80_000)}</a>`))).toBe('too-many-comments')
-    expect(performance.now() - started).toBeLessThan(1000)
-    // 2,000 are kept, and the XML declaration is not one of them.
-    const { markup } = clean(
-      `<?xml version="1.0" encoding="UTF-8"?>${plan(`<a>${'<!---->'.repeat(1_000)}</a>${'<?x?>'.repeat(1_000)}`)}`,
-    )
-    expect(markup).not.toMatch(/<!--|<\?x/)
   })
 
   it('6. removes xml:id, so mm- names cannot arrive that way', () => {
