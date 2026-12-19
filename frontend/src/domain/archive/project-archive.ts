@@ -64,7 +64,7 @@ function versionFor(devices: readonly StoredDevice[], layouts: number): number {
 
 /**
  * The most plans an archive may hold. Each one is parsed into a DOM, sanitised and woven on
- * import, so the count bounds the work a 5 MB zip can ask of a phone: repetitive JSON inflates
+ * import, so the count bounds the work a 24 MiB zip can ask of a phone: repetitive JSON inflates
  * within {@link ARCHIVE_LIMITS} to hundreds of heads, each placing every device. Fifty is many
  * floors of many buildings; the export refuses past it too, so no backup is unreadable.
  */
@@ -78,7 +78,9 @@ export const IMPORTED_ROOM = 'Imported'
  * and small enough that a hostile file cannot exhaust a phone's memory.
  */
 export const ARCHIVE_LIMITS: ZipLimits = {
-  maxBytes: 5 * 1024 * 1024,
+  // 24 MiB compressed since plans (#463): a plan is up to 2 MiB, and one with raster images in it
+  // hardly compresses. Inflated stays at 50 MiB, which is what bounds the memory an import needs.
+  maxBytes: 24 * 1024 * 1024,
   maxInflatedBytes: 50 * 1024 * 1024,
   maxEntries: 10_002,
 }

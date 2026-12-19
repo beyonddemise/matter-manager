@@ -143,7 +143,7 @@ async function derive(password: string, salt: Uint8Array, strength: AesStrength)
  * on. Encrypting 16 zero bytes in CTR mode with the counter set to the block wanted yields
  * exactly AES(block), which is the stream. Batched, that measured about 0.35 s per MB of
  * compressed data (Node 24, Apple silicon); a project archive is a few hundred kilobytes, and
- * the 5 MB import limit bounds the worst case.
+ * the size limit an import reads (`ARCHIVE_LIMITS`) bounds the worst case.
  */
 async function keystream(key: Key, data: Uint8Array): Promise<Uint8Array> {
   const { subtle } = globals().crypto

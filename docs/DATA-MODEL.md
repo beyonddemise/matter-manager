@@ -895,7 +895,7 @@ any.
   - Its id must be `layout:<uuid>` for the `<uuid>` its file is named after, and that uuid must
     pass `isSafeUuid`. A head without its plan, or a plan without its head, refuses the import.
   - At most 50 plans (`ARCHIVE_MAX_LAYOUTS`), counted before any is read, and placements only
-    for devices the archive holds: a 5 MB zip of repetitive JSON could otherwise ask for hundreds
+    for devices the archive holds: a 24 MiB zip of repetitive JSON could otherwise ask for hundreds
     of heads, each placing every device. The export refuses past 50 plans too.
   - All plans are checked before anything is written; each woven copy is made only when its
     layout is written, one at a time, so the import never holds them all.
@@ -914,7 +914,8 @@ any.
   otherwise restore the project without its plans.
 - **The import is all or nothing.** The zip is read and checked against limits before anything
   is inflated:
-  - at most 5 MB as a file and 50 MB inflated;
+  - at most 24 MiB as a file (5 MB before plans, #463: a plan with raster images in it hardly
+    compresses) and 50 MiB inflated, which is what bounds an import's memory;
   - the inflate is capped as well;
   - every CRC is verified (for AE-2, the authentication code instead);
   - every device and every layout is validated, every plan checked.
@@ -925,6 +926,8 @@ any.
 - **Export refuses what import would.** A project past the same limits (files, inflated size,
   file size) is not offered as a download, so no backup is written that cannot be restored.
   Each plan goes through the plan import checks before it is written (lesson L46).
+  When the project fits without its plans but not with them, the message says the plans make
+  the archive too large and names the limit; otherwise it is the plain "too large".
 - **Export is never silently without a plan.** A drawing not on this device is fetched first
   (drawings are fetched on demand). If one is still missing (offline, or deleted on another
   device), or a plan cannot be shown (a head nothing reads, a plan the checks refuse), the export

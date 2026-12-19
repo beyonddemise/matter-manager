@@ -1,3 +1,4 @@
+import { ARCHIVE_LIMITS } from '../../../src/domain/archive/project-archive.js'
 import { ZipError } from '../../../src/domain/archive/zip.js'
 import { PlansNotExportableError } from '../../../src/ui/archive/project-export.js'
 import '@awesome.me/webawesome-pro/dist/components/button/button.js'
@@ -1214,6 +1215,20 @@ describe('the actions menu', () => {
     await settled(view)
 
     expect(text(find(view, '[data-error]'))).toContain(expected)
+  })
+
+  it('says the plans make the archive too large, naming the limit the import reads (#463)', async () => {
+    actionAnswer = async () => {
+      throw new PlansNotExportableError('tooLarge', ARCHIVE_LIMITS.maxBytes)
+    }
+    const view = await home({ local: [entry()] })
+
+    await exportVia(view, 'project_local_a')
+    await settled(view)
+
+    expect(text(find(view, '[data-error]'))).toContain(
+      `This project’s plans make the archive larger than ${String(ARCHIVE_LIMITS.maxBytes / 1024 / 1024)} MB. Remove or simplify a large plan, then try again. Nothing was downloaded.`,
+    )
   })
 
   it('says a locked project can be exported after the next sync, not that it failed', async () => {

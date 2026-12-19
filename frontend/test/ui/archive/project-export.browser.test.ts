@@ -566,6 +566,31 @@ describe('plans in the archive (#463)', () => {
     expect(downloads).toEqual([])
   })
 
+  it('blames the plans when the archive is too large only with them', async () => {
+    const { deps, downloads } = withLayout({
+      plan: svg(`<g>${'<rect width="1" height="1"/>'.repeat(2000)}</g>`),
+    })
+    // Room for the devices and the project, not for the plan as well.
+    const limits = { ...ARCHIVE_LIMITS, maxInflatedBytes: 20_000 }
+
+    const failure = await exportProject(row, { ...deps, limits }).catch((e: unknown) => e)
+
+    expect(failure).toBeInstanceOf(PlansNotExportableError)
+    expect((failure as PlansNotExportableError).reason).toBe('tooLarge')
+    expect((failure as PlansNotExportableError).limitBytes).toBe(limits.maxBytes)
+    expect(downloads).toEqual([])
+  })
+
+  it('says only "too large" when the devices alone are, plans or not', async () => {
+    const { deps, downloads } = withLayout()
+    const limits = { ...ARCHIVE_LIMITS, maxInflatedBytes: 500 }
+
+    const failure = await exportProject(row, { ...deps, limits }).catch((e: unknown) => e)
+
+    expect((failure as ZipError).problem).toBe('tooLarge')
+    expect(downloads).toEqual([])
+  })
+
   it('refuses more plans than an import reads, before reading any (lesson L46)', async () => {
     const base = withLayout()
     let drawingsRead = 0

@@ -248,6 +248,14 @@ function failureText(error: unknown): string {
     return msg('This project is too large to export as one file. Nothing was downloaded.')
   }
   const plans = plansNotExportable(error)
+  if (plans === 'tooLarge') {
+    // The limit comes with the error: the constant lives in the export's lazily loaded chunk.
+    const limit = (error as { limitBytes?: number }).limitBytes ?? 0
+    const megabytes = Math.round(limit / 1024 / 1024)
+    return msg(
+      str`This project’s plans make the archive larger than ${megabytes} MB. Remove or simplify a large plan, then try again. Nothing was downloaded.`,
+    )
+  }
   if (plans === 'notDownloaded') {
     return msg(
       'Some plans of this project are not on this device. Connect to the internet, then export again. Nothing was downloaded.',
@@ -1458,10 +1466,14 @@ function isExportTooLarge(error: unknown): boolean {
  * By name, for the reason {@link isExportTooLarge} gives: the error class lives in the export's
  * lazily loaded chunk.
  */
-function plansNotExportable(error: unknown): 'notDownloaded' | 'unusable' | undefined {
+function plansNotExportable(error: unknown): 'notDownloaded' | 'unusable' | 'tooLarge' | undefined {
   const named = error as { name?: unknown; reason?: unknown } | null
   if (named?.name !== 'PlansNotExportableError') return undefined
-  return named.reason === 'notDownloaded' || named.reason === 'unusable' ? named.reason : undefined
+  return named.reason === 'notDownloaded' ||
+    named.reason === 'unusable' ||
+    named.reason === 'tooLarge'
+    ? named.reason
+    : undefined
 }
 
 /**

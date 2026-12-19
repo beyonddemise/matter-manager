@@ -31,6 +31,7 @@
 's05efcf8f0cea0ea4': `Diese Datei ist zu groß für den Import. Es wurde nichts importiert.`,
 's0670c13e5a2e07fc': str`Wechseln Sie zu ${0}, um ein Projekt zu übergeben`,
 's067e44ade6b9e558': `Melden Sie sich an, um Ihre Anmeldemethoden zu verwalten.`,
+'s06ccd73f827bbe38': str`Die Pläne dieses Projekts machen das Archiv größer als ${0} MB. Entfernen oder vereinfachen Sie einen großen Plan und versuchen Sie es dann erneut. Es wurde nichts heruntergeladen.`,
 's076c0c69ea9cfd5d': `Synchronisieren`,
 's0815167fb1d68b0c': `Standardkopplung`,
 's08ab28ec35a7a20a': `Ihre letzte Zahlung ist nicht eingegangen. Bleibt sie aus, endet Ihr Tarif und Ihre Projekte auf dem Server sind nur noch lesbar. Aktualisieren Sie Ihre Zahlungsmethode unter „Abrechnung verwalten“.`,
