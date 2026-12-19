@@ -2640,6 +2640,10 @@
   <source>This export holds more plans than an import can read (50). Nothing was imported.</source>
   <target>Dieser Export enthält mehr Pläne, als ein Import lesen kann (50). Es wurde nichts importiert.</target>
 </trans-unit>
+<trans-unit id="s06ccd73f827bbe38">
+  <source>This project’s plans make the archive larger than <x id="0" equiv-text="${megabytes}"/> MB. Remove or simplify a large plan, then try again. Nothing was downloaded.</source>
+  <target>Die Pläne dieses Projekts machen das Archiv größer als <x id="0" equiv-text="${megabytes}"/> MB. Entfernen oder vereinfachen Sie einen großen Plan und versuchen Sie es dann erneut. Es wurde nichts heruntergeladen.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

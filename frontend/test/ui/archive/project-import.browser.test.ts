@@ -276,6 +276,33 @@ describe('an export sealed with a password (#307)', () => {
 })
 
 describe('refusing, and leaving nothing behind', () => {
+  it('takes up to 24 MiB compressed, inflated within 50 MiB (#463: plans need the room)', () => {
+    expect(ARCHIVE_LIMITS.maxBytes).toBe(24 * 1024 * 1024)
+    expect(ARCHIVE_LIMITS.maxInflatedBytes).toBe(50 * 1024 * 1024)
+  })
+
+  it('imports an archive between 5 and 24 MiB compressed', { timeout: 45_000 }, async () => {
+    // Random bytes do not compress, so a 6 MiB note makes a zip past the old 5 MB limit. The
+    // reader ignores a file outside devices/ and layouts/, so the project itself is unchanged.
+    const noise = new Uint8Array(6 * 1024 * 1024)
+    for (let at = 0; at < noise.length; at += 65_536) {
+      crypto.getRandomValues(noise.subarray(at, at + 65_536))
+    }
+    const zipped = await writeZip(
+      [
+        ...projectArchiveEntries({ name: 'Hillside' }, [device('a')], '2026-10-19T15:00:00.000Z'),
+        { name: 'notes/noise.bin', data: noise },
+      ],
+      streamCodecs,
+      new Date('2026-10-19T15:00:00Z'),
+    )
+    expect(zipped.length).toBeGreaterThan(5 * 1024 * 1024)
+
+    const result = await importBytes(zipped)
+
+    expect(result.devices).toBe(1)
+  })
+
   it('refuses a file past the size limit without reading it', async () => {
     // A picked file can be any size; reading a large one whole just to refuse it would hold all
     // of it in memory first.

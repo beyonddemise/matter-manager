@@ -39,7 +39,7 @@ import {
   type ArchivedLayout,
   projectArchiveEntries,
 } from '../../domain/archive/project-archive.js'
-import { writeZip, type ZipEntry, ZipError } from '../../domain/archive/zip.js'
+import { writeZip, type ZipEntry, ZipError, type ZipLimits } from '../../domain/archive/zip.js'
 import { isProjectDocument, PROJECT_DOCUMENT_ID } from '../../domain/documents/project.js'
 import { isSafeUuid, type StoredDevice, uuidOf } from '../../domain/index.js'
 import { drawingFetch } from '../composition.js'
@@ -59,6 +59,11 @@ export interface ExportDependencies {
   readonly layouts: (dbName: string) => Pick<LayoutRepository, 'list' | 'drawing' | 'fetchDrawings'>
   /** Fetches drawings from the server copy; does nothing for a local-only project. */
   readonly fetch: (dbName: string) => DrawingFetch
+  /**
+   * The limits the archive must keep, the import's ({@link ARCHIVE_LIMITS}) when absent. Only a
+   * test passes others: reaching the real ones takes tens of megabytes.
+   */
+  readonly limits?: ZipLimits
   readonly now: () => Date
   readonly download: (bytes: Uint8Array, filename: string) => void
 }
@@ -69,18 +74,28 @@ export interface ExportDependencies {
  * - `notDownloaded`: a plan is not on this device and could not be fetched, usually offline.
  * - `unusable`: a plan cannot be shown here (a head nothing reads, or a plan the import checks
  *   refuse), so the archive could not hold it; the Rooms page offers to delete it.
+ * - `tooLarge`: the project fits an archive without its plans, but not with them.
  */
-export type PlansNotExportableReason = 'notDownloaded' | 'unusable'
+export type PlansNotExportableReason = 'notDownloaded' | 'unusable' | 'tooLarge'
 
-/** Thrown when the archive would be missing a plan. Nothing is offered then. */
+/** Thrown when the plans stop the archive from being whole. Nothing is offered then. */
 export class PlansNotExportableError extends Error {
   override readonly name = 'PlansNotExportableError'
 
-  constructor(readonly reason: PlansNotExportableReason) {
+  /**
+   * @param limitBytes for `tooLarge`, the compressed size the import reads, so the page can name
+   *   it without importing this chunk's constants
+   */
+  constructor(
+    readonly reason: PlansNotExportableReason,
+    readonly limitBytes?: number,
+  ) {
     super(
       reason === 'notDownloaded'
         ? 'A plan of this project is not on this device.'
-        : 'A plan of this project cannot be exported.',
+        : reason === 'unusable'
+          ? 'A plan of this project cannot be exported.'
+          : 'The plans make the project larger than an import can read.',
     )
   }
 }
@@ -115,22 +130,43 @@ export async function projectDocumentIn(database: {
 }
 
 /**
- * Refuses an archive the import would refuse, so no backup is offered that cannot be restored.
- *
- * The same limits {@link ARCHIVE_LIMITS} the reader enforces: files and inflated size before
+ * Whether an archive keeps the limits the reader enforces: files and inflated size before
  * compressing, the file's size after.
- *
- * @throws {ZipError} `tooLarge`
  */
-function checkLimits(entries: readonly ZipEntry[], zipped?: Uint8Array): void {
+function withinLimits(
+  entries: readonly ZipEntry[],
+  limits: ZipLimits,
+  zipped?: Uint8Array,
+): boolean {
   const inflated = entries.reduce((sum, entry) => sum + entry.data.length, 0)
-  if (
-    entries.length > ARCHIVE_LIMITS.maxEntries ||
-    inflated > ARCHIVE_LIMITS.maxInflatedBytes ||
-    (zipped !== undefined && zipped.length > ARCHIVE_LIMITS.maxBytes)
-  ) {
-    throw new ZipError('tooLarge', 'The project is larger than an import can read.')
-  }
+  return (
+    entries.length <= limits.maxEntries &&
+    inflated <= limits.maxInflatedBytes &&
+    (zipped === undefined || zipped.length <= limits.maxBytes)
+  )
+}
+
+/**
+ * Why an archive the import would refuse is refused, so the reader knows what to change.
+ *
+ * The plans are blamed only when the project fits without them: then removing or simplifying a
+ * plan is what helps. Otherwise the plain "too large" stands, plans or not. Run only once the
+ * archive failed, so the extra zip it may take costs nothing on the way that succeeds.
+ *
+ * @param withoutPlans the archive's entries with every plan and head left out
+ */
+async function tooLarge(
+  withoutPlans: readonly ZipEntry[],
+  limits: ZipLimits,
+  plans: number,
+  now: Date,
+): Promise<Error> {
+  const plain = new ZipError('tooLarge', 'The project is larger than an import can read.')
+  if (plans === 0 || !withinLimits(withoutPlans, limits)) return plain
+  const zipped = await writeZip(withoutPlans, streamCodecs, now)
+  return withinLimits(withoutPlans, limits, zipped)
+    ? new PlansNotExportableError('tooLarge', limits.maxBytes)
+    : plain
 }
 
 /**
@@ -208,7 +244,9 @@ export function exportFilename(name: string, now: Date): string {
  *   plaintext. The strength floor is the dialog's (`ARCHIVE_PASSWORD_MIN_LENGTH`), not enforced
  *   here. The dialog hands over `undefined` when no password is chosen, never `''`.
  * @throws {ProjectLockedError} when the project is locked on this device; nothing is offered
- * @throws {PlansNotExportableError} when a plan could not be in the archive; nothing is offered
+ * @throws {PlansNotExportableError} when a plan could not be in the archive, or the plans make it
+ *   larger than the import reads; nothing is offered
+ * @throws {ZipError} `tooLarge` when the project is larger than the import reads without plans
  * @throws {RangeError} for an empty password, which cannot protect anything; nothing is offered
  */
 export async function exportProject(
@@ -235,13 +273,18 @@ export async function exportProject(
   const name =
     [project.name, row.name].map((candidate) => candidate.trim()).find((n) => n !== '') ??
     msg('Unnamed project')
-  const entries = projectArchiveEntries(
-    { name, ...(project.client === undefined ? {} : { client: project.client }) },
-    devices,
-    now.toISOString(),
-    layouts,
-  )
-  checkLimits(entries)
+  const archived = { name, ...(project.client === undefined ? {} : { client: project.client }) }
+  const entries = projectArchiveEntries(archived, devices, now.toISOString(), layouts)
+  const limits = deps.limits ?? ARCHIVE_LIMITS
+  /** The reason to refuse, worked out only once the archive is known not to fit. */
+  const refusal = () =>
+    tooLarge(
+      projectArchiveEntries(archived, devices, now.toISOString()),
+      limits,
+      layouts.length,
+      now,
+    )
+  if (!withinLimits(entries, limits)) throw await refusal()
   // Only an absent password means plain. An empty one goes through and `writeZip` refuses it:
   // a caller that asked for protection never silently gets a plaintext archive.
   const zipped = await writeZip(
@@ -250,6 +293,6 @@ export async function exportProject(
     now,
     password === undefined ? {} : { password },
   )
-  checkLimits(entries, zipped)
+  if (!withinLimits(entries, limits, zipped)) throw await refusal()
   deps.download(zipped, exportFilename(name, now))
 }
