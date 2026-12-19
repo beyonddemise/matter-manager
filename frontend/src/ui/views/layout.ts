@@ -824,6 +824,12 @@ export class LayoutView extends LitElement implements LeaveGuard {
    * (security review of #464). Each sanitise gives the canvas a new root, so a new plan is never
    * answered with the last one's shapes; a root is not changed once rendered.
    */
+  /** Whether the shown plan has more shapes than the list holds, so they are taken by number. */
+  private manyShapes(): boolean {
+    const root = this.shownPlan()
+    return root !== undefined && this.shapesOf(root).length > SHAPE_LIST_LIMIT
+  }
+
   private shapesOf(root: SVGSVGElement): ReturnType<typeof eligibleShapes> {
     if (this.shapesMemo?.root !== root) this.shapesMemo = { root, shapes: eligibleShapes(root) }
     return this.shapesMemo.shapes
@@ -1312,8 +1318,16 @@ export class LayoutView extends LitElement implements LeaveGuard {
     const rooms = this.outlineRooms(head)
     return html`
       <div class="wa-stack wa-gap-s" data-outline-bar>
-        <p class="app-empty">
-          ${msg('Choose a room, then click its shape on the plan or choose the shape in the list. Choosing the room’s own shape again takes its outline off. Escape leaves without saving.')}
+        <p class="app-empty" data-outline-instructions>
+          ${
+            this.manyShapes()
+              ? msg(
+                  'Choose a room, then click its shape on the plan or enter its number. Choosing the room’s own shape again takes its outline off. Escape leaves without saving.',
+                )
+              : msg(
+                  'Choose a room, then click its shape on the plan or choose the shape in the list. Choosing the room’s own shape again takes its outline off. Escape leaves without saving.',
+                )
+          }
         </p>
         ${
           this.saveFailure === undefined

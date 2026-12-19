@@ -221,6 +221,7 @@ describe('outlining rooms', () => {
     expect(rooms).toEqual(['Ground Floor', 'Ground Floor/Hall', 'Ground Floor/Kitchen'])
     const shapes = [...element.querySelectorAll('[data-shape]')].map(text)
     expect(shapes).toEqual(['Shape 1', 'Shape 2', 'Shape 3'])
+    expect(text(element.querySelector('[data-outline-instructions]'))).toContain('in the list')
     expect(element.querySelector('[data-marker]')).toBeNull()
   })
 
@@ -333,6 +334,10 @@ describe('outlining rooms', () => {
     const element = await outlining()
     expect(element.querySelectorAll('[data-shape]')).toHaveLength(0)
     expect(text(element.querySelector('[data-shapes-many]'))).toContain('1000')
+    // The instructions name the field, not a list there is none of.
+    const instructions = text(element.querySelector('[data-outline-instructions]'))
+    expect(instructions).toContain('enter its number')
+    expect(instructions).not.toContain('list')
 
     await pick(element, 'Ground Floor/Kitchen')
     const number = element.querySelector('[data-shape-number]') as HTMLElement & { value: string }

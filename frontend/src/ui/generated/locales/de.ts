@@ -530,6 +530,7 @@
 'sc620bf9e0f383b99': `Räume umreißen`,
 'sc6e7b9bbc5a7f89a': `Wählen Sie ein Gerät und klicken Sie dann auf den Plan oder verschieben Sie es mit den Pfeiltasten. Mit Umschalt bewegen Sie es weiter, Eingabe behält die Position, Escape setzt es zurück und Entf nimmt es vom Plan.`,
 'sc6f37e089e93f72d': str`Projekte, die Ihr Tarif erlaubt: ${0}. Projekte, die Ihnen gehören: ${1}. Alles bleibt nutzbar, aber neue Projekte können nicht angelegt werden.`,
+'sc706afe01b61d8e8': `Wählen Sie einen Raum und klicken Sie dann auf seine Form im Plan, oder geben Sie ihre Nummer ein. Wählen Sie die Form des Raums erneut, wird sein Umriss entfernt. Escape beendet ohne Speichern.`,
 'sc70cb5a0fb8377ea': `Nur lesbar`,
 'sc75323c324a6d369': `Sie haben diesen Plan bereits.`,
 'sc7b1d12ffb3328be': `1 Gerät`,

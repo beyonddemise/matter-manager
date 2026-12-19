@@ -2732,6 +2732,10 @@
   <target>Geben Sie eine Formnummer von 1 bis <x id="0" equiv-text="${shapes.length}"/> ein.</target>
   <note from="lit-localize">Said when the shape number entered is not one of the plan’s shapes.</note>
 </trans-unit>
+<trans-unit id="sc706afe01b61d8e8">
+  <source>Choose a room, then click its shape on the plan or enter its number. Choosing the room’s own shape again takes its outline off. Escape leaves without saving.</source>
+  <target>Wählen Sie einen Raum und klicken Sie dann auf seine Form im Plan, oder geben Sie ihre Nummer ein. Wählen Sie die Form des Raums erneut, wird sein Umriss entfernt. Escape beendet ohne Speichern.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>
