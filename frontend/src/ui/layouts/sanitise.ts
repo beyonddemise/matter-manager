@@ -51,8 +51,9 @@ export const PLAN_MAX_ELEMENTS = 100_000
  * not count them. Each one alone, in a plan under the 2 MiB limit, took seconds to
  * minutes to parse in Safari, on every render of every replica the plan reached; only the text,
  * before the parser sees it, can stop the cost. Elements, text, character references, long
- * values and nesting parse in linear time in both engines, which a test holds at 2 MiB in
- * WebKit (`npm run test:webkit`), so the next such construct fails a test rather than a user.
+ * values and nesting parse in linear time in both engines, which a test holds by parsing each
+ * at 512 KiB and 2 MiB in WebKit (`npm run test:webkit`) and requiring the time to grow less
+ * than eightfold (quadratic is sixteen), so the next such construct fails a test rather than a user.
  *
  * | Construct | Limit | WebKit, before the limit |
  * |---|---|---|

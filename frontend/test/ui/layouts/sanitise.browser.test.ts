@@ -610,19 +610,74 @@ describe('the security review of #367', () => {
   })
 
   /**
-   * The guard for the next quadratic construct: every construct the scan does not limit, as a
-   * plan of nearly the 2 MiB a plan may be, sanitised (or refused) within a second. Run in
-   * WebKit by `npm run test:webkit`, where the three above were found; a construct WebKit
-   * parses in quadratic time fails here instead of reaching Safari.
+   * The guard for the next quadratic construct: every construct, built at 512 KiB and at the 2 MiB a
+   * plan may be, sanitised (or refused) at both. Run in WebKit by `npm run test:webkit`, where the
+   * limits above were found; a construct WebKit parses in quadratic time fails here instead of
+   * reaching Safari.
+   *
+   * /why growth, not a budget: a fixed wall-clock budget cannot tell a slow CI runner from a
+   * quadratic parse (a linear row took 1.6 s in CI under coverage, 0.55 s locally). Four times
+   * the input takes about four times as long when linear and sixteen when quadratic, so the
+   * ratio of the fastest of three runs must stay under 8, their geometric middle, on any
+   * machine. (At twice the input, 2 against 4, a linear row read 3.1 in a full WebKit run.) Times under 50 ms are noise and only
+   * bounded; a 5 s ceiling at 2 MiB stays as a backstop. The limited constructs are rows too,
+   * flooded: the scan refuses them in milliseconds, and a limit that stops working turns its row
+   * quadratic.
    */
-  describe('parse time for the constructs not limited, at 2 MiB', () => {
-    const SIZE = PLAN_MAX_BYTES - 4_096
-    const filled = (unit: string, around: (inner: string) => string = plan) =>
-      around(unit.repeat(Math.floor(SIZE / unit.length)))
-    const nested = (depth: number) =>
-      plan(`${'<g>'.repeat(depth)}<rect width="1" height="1"/>${'</g>'.repeat(depth)}`)
+  describe('parse time grows linearly with the size of every construct, to 2 MiB', () => {
+    const LARGE = PLAN_MAX_BYTES - 4_096
+    const SMALL = Math.floor(LARGE / 4)
+    const RATIO = 8
+    const NOISE_MS = 50
+    const CEILING_MS = 5_000
+    type Built = (size: number) => string
+    /** `unit` repeated to fill `size` bytes, inside `around`. */
+    const filled =
+      (unit: string, around: (inner: string) => string = plan): Built =>
+      (size) =>
+        around(unit.repeat(Math.floor(size / unit.length)))
+    /** `before`, then `<g/>` to fill `size` bytes, then `after`. */
+    const elementsBetween =
+      (before: string, after = ''): Built =>
+      (size) =>
+        plan(
+          `${before}${'<g/>'.repeat(Math.floor((size - before.length - after.length) / 4))}${after}`,
+        )
+    const nested: Built = (size) => {
+      const depth = Math.floor(size / 7)
+      return plan(`${'<g>'.repeat(depth)}<rect width="1" height="1"/>${'</g>'.repeat(depth)}`)
+    }
+    const groups = (count: number, each: number) =>
+      Array.from(
+        { length: count },
+        (_, i) =>
+          `<g${Array.from({ length: each }, (_, j) => ` xmlns:n${i * each + j}="u"`).join('')}>`,
+      ).join('')
+    const distinct = (count: number, name = 'a') =>
+      Array.from({ length: count }, (_, i) => ` ${name}${i}="1"`).join('')
 
-    it.each<[string, string]>([
+    /**
+     * The fastest of three sanitises of each text, in ms, the two taken in turn; stops at the
+     * first over the ceiling. /why the fastest, not the median: noise (a collection, another
+     * process) only ever adds time, and in WebKit two slow runs of three once put a linear
+     * stylesheet's median ratio at 3.95. /why in turn: all three runs at 1 MiB, then all three at
+     * 2 MiB, left the later ones on a heap grown by the earlier, and a linear row read 3.1.
+     */
+    const fastestTimes = (texts: readonly string[]): number[] => {
+      const fastest = texts.map(() => Number.POSITIVE_INFINITY)
+      for (let run = 0; run < 3; run += 1) {
+        for (const [index, text] of texts.entries()) {
+          const started = performance.now()
+          sanitise(text)
+          const time = performance.now() - started
+          fastest[index] = Math.min(fastest[index] ?? time, time)
+          if (time > CEILING_MS) return fastest.map((t) => (Number.isFinite(t) ? t : time))
+        }
+      }
+      return fastest
+    }
+
+    it.each<[string, Built]>([
       ['elements', filled('<g/>')],
       ['elements with text between', filled('<g>x</g>')],
       ['text', filled('x', (inner) => plan(`<text>${inner}</text>`))],
@@ -641,37 +696,45 @@ describe('the security review of #367', () => {
       ['url() calls in a value', filled('url(#a) ', (inner) => plan(`<g fill="${inner}"/>`))],
       ['a long style attribute', filled('a', (inner) => plan(`<g style="fill: ${inner}"/>`))],
       ['a long stylesheet', filled('.a{fill:red}', (inner) => plan(`<style>${inner}</style>`))],
-      ['deep nesting', nested(Math.floor(SIZE / 7))],
-      [
-        '1,000 distinct attributes on each of many tags',
-        filled(`<g${Array.from({ length: 1_000 }, (_, i) => ` a${i}="1"`).join('')}/>`),
-      ],
+      ['deep nesting', nested],
+      ['1,000 distinct attributes on each of many tags', filled(`<g${distinct(1_000)}/>`)],
       [
         '1,000 CDATA sections and 2,000 comments among elements',
-        plan(
-          `${'<![CDATA[x]]> '.repeat(1_000)}${'<!----> '.repeat(2_000)}${'<g/>'.repeat(400_000)}`,
-        ),
+        elementsBetween(`${'<![CDATA[x]]> '.repeat(1_000)}${'<!----> '.repeat(2_000)}`),
       ],
       [
         'the 200 namespace declarations allowed, in scope of every element',
-        plan(
-          `${Array.from({ length: 18 }, (_, i) => `<g${Array.from({ length: 11 }, (_, j) => ` xmlns:n${i * 11 + j}="u"`).join('')}>`).join('')}` +
-            `${'<g/>'.repeat(450_000)}${'</g>'.repeat(18)}`,
-        ),
+        elementsBetween(groups(18, 11), '</g>'.repeat(18)),
+      ],
+      // The limited constructs, flooded: refused by the scan before parsing.
+      ['comments (refused)', filled('<!---->', (inner) => plan(`<g>${inner}</g>`))],
+      ['processing instructions (refused)', filled('<?a?>', (inner) => plan(`<g>${inner}</g>`))],
+      ['CDATA sections (refused)', filled('<![CDATA[]]>', (inner) => plan(`<g>${inner}</g>`))],
+      [
+        'attributes on one start tag (refused)',
+        (size) => plan(`<g${distinct(Math.floor(size / 12), 'b')}/>`),
       ],
       [
-        'the review of #477: 60,000 declarations in scope (refused)',
-        plan(
-          `${Array.from({ length: 60 }, (_, i) => `<g${Array.from({ length: 1_000 }, (_, j) => ` xmlns:n${i * 1_000 + j}="u"`).join('')}>`).join('')}` +
-            `${'<g/>'.repeat(95_000)}${'</g>'.repeat(60)}`,
-        ),
+        'the review of #477: namespace declarations in scope (refused)',
+        // Half the size in declarations, over 60 nested groups; the rest elements in scope.
+        (size) =>
+          elementsBetween(groups(60, Math.floor(size / 2 / 60 / 18)), '</g>'.repeat(60))(size),
       ],
-    ])('%s', (_label, text) => {
-      expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(PLAN_MAX_BYTES)
-      const started = performance.now()
-      sanitise(text)
-      expect(performance.now() - started).toBeLessThan(1000)
-    })
+    ])(
+      '%s',
+      (_label, build) => {
+        const small = build(SMALL)
+        const large = build(LARGE)
+        expect(new TextEncoder().encode(large).byteLength).toBeLessThanOrEqual(PLAN_MAX_BYTES)
+        const [smallMs = 0, largeMs = 0] = fastestTimes([small, large])
+        const growth = `${Math.round(smallMs)} ms at 512 KiB, ${Math.round(largeMs)} ms at 2 MiB`
+        if (largeMs >= NOISE_MS) expect(largeMs / smallMs, growth).toBeLessThan(RATIO)
+        expect(largeMs, growth).toBeLessThan(CEILING_MS)
+        // Long enough for a quadratic row to fail on its numbers rather than on a timeout: with
+        // the CDATA limit disabled, the CDATA row took 42 s in WebKit and failed at a ratio of 16.7.
+      },
+      120_000,
+    )
   })
 
   it('6. removes xml:id, so mm- names cannot arrive that way', () => {
