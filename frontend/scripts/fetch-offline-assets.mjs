@@ -78,6 +78,8 @@ const ICONS = [
   'circle-exclamation',
   'circle-info',
   'comment-medical',
+  // Outline rooms on a plan (#464), in `views/layout.ts`.
+  'draw-polygon',
   'ellipsis-vertical',
   // The upload control beside the camera button on the add form, and in the scan dialog's
   // footer. Bundled like every other icon rather than fetched: an icon that 404s offline is a
