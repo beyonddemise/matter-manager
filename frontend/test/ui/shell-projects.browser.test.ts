@@ -267,6 +267,8 @@ const NO_BILLING: BillingApi = {
   offer: async () => ({ kind: 'unknown' }),
   checkout: async () => ({ kind: 'unavailable' }),
   portal: async () => ({ kind: 'unavailable' }),
+  change: async () => ({ kind: 'unavailable' }),
+  undo: async () => ({ kind: 'unavailable' }),
 }
 
 /** The shell, wired to fakes, settled past its first refresh. */
@@ -311,7 +313,7 @@ async function mount(options: Options = {}) {
       .readProfile=${options.readProfile ?? (async () => undefined)}
       .billing=${options.billing ?? NO_BILLING}
       .redirect=${options.redirect ?? (() => {})}
-      .checkoutRereads=${[0, 0, 0]}
+      .billingRereads=${[0, 0, 0]}
       .backfill=${backfill}
       .gate=${options.gate ?? openGate()} .projectStore=${store}
       .signOutPushTimeoutMs=${options.signOutPushTimeoutMs}
@@ -3777,6 +3779,10 @@ describe('billing through Stripe (#263, phase 2)', () => {
     portal: vi.fn(
       async () => ({ kind: 'redirect', url: 'https://billing.stripe.com/p/1' }) as const,
     ),
+    change: vi.fn(
+      async () => ({ kind: 'redirect', url: 'https://billing.stripe.com/p/flow' }) as const,
+    ),
+    undo: vi.fn(async () => ({ kind: 'done' }) as const),
     ...over,
   })
 
@@ -3986,7 +3992,7 @@ describe('billing through Stripe (#263, phase 2)', () => {
       'Checkout was cancelled. Nothing was charged.',
     )
     window.location.hash = '#/'
-    await waitUntil(() => element.checkoutReturn === undefined, 'the note outlived the page')
+    await waitUntil(() => element.billingReturn === undefined, 'the note outlived the page')
   })
 })
 
@@ -3995,6 +4001,8 @@ describe('the account state (#432)', () => {
     offer: vi.fn(async () => ({ kind: 'offer', plans: ['home', 'pro'] }) as const),
     checkout: vi.fn(async () => ({ kind: 'unavailable' }) as const),
     portal: vi.fn(async () => ({ kind: 'unavailable' }) as const),
+    change: vi.fn(async () => ({ kind: 'unavailable' }) as const),
+    undo: vi.fn(async () => ({ kind: 'unavailable' }) as const),
   })
   const AT = '2027-02-15T00:00:00Z'
 
@@ -4062,5 +4070,197 @@ describe('the account state (#432)', () => {
       'the change was never announced',
     )
     expect(input.pendingChange).toEqual({ plan: 'home', at: Date.parse(AT) / 1000 })
+  })
+})
+
+describe('plan changes (#433)', () => {
+  const AT = '2027-01-14T12:00:00Z'
+  const ACTIVE = { status: 'active', currentPeriodEnd: AT, cancelAtPeriodEnd: false } as const
+  const RENEWING_PRO = {
+    state: 'renewing',
+    plan: 'pro',
+    nextPayment: { amount: 1900, currency: 'eur', at: AT },
+    periodEnd: AT,
+  } as const
+  const DOWNGRADING = {
+    state: 'changing',
+    plan: 'pro',
+    change: { plan: 'home', at: AT, kind: 'downgrade' },
+    periodEnd: AT,
+  } as const
+  const RENEWING_HOME = { ...RENEWING_PRO, plan: 'home' } as const
+
+  const selling = (over: Partial<BillingApi> = {}): BillingApi => ({
+    offer: vi.fn(async () => ({ kind: 'offer', plans: ['home', 'pro'] }) as const),
+    checkout: vi.fn(async () => ({ kind: 'unavailable' }) as const),
+    portal: vi.fn(async () => ({ kind: 'unavailable' }) as const),
+    change: vi.fn(
+      async () => ({ kind: 'redirect', url: 'https://billing.stripe.com/p/flow' }) as const,
+    ),
+    undo: vi.fn(async () => ({ kind: 'done' }) as const),
+    ...over,
+  })
+
+  const account = (element: Element) => element.querySelector('account-view')
+  const headline = (element: Element) =>
+    text(account(element)?.querySelector('[data-account-headline]') ?? null)
+
+  it('opens the Portal flow for exactly the change pressed', async () => {
+    window.location.hash = '#/account'
+    const billing = selling()
+    const redirect = vi.fn()
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'home', billing: ACTIVE, account: RENEWING_HOME }),
+      billing,
+      redirect,
+    })
+    await waitUntil(
+      () => account(element)?.querySelector('[data-change="pro"]') !== null,
+      'no Upgrade to Pro',
+    )
+    ;(element.querySelector('account-view [data-change="pro"]') as HTMLElement).click()
+    await waitUntil(() => redirect.mock.calls.length === 1, 'never redirected')
+    expect(billing.change).toHaveBeenCalledWith('pro')
+    expect(redirect).toHaveBeenCalledWith('https://billing.stripe.com/p/flow')
+  })
+
+  it('keeps the plan in place: takes the change back, then shows the profile reread', async () => {
+    window.location.hash = '#/account'
+    let kept = false
+    const billing = selling({
+      undo: vi.fn(async () => {
+        kept = true
+        return { kind: 'done' } as const
+      }),
+    })
+    const readProfile = vi.fn(async () =>
+      serverProfile({
+        plan: 'pro',
+        billing: ACTIVE,
+        account: kept ? RENEWING_PRO : DOWNGRADING,
+      }),
+    )
+    const redirect = vi.fn()
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'pro', billing: ACTIVE, account: DOWNGRADING }),
+      billing,
+      readProfile,
+      redirect,
+    })
+    await waitUntil(() => account(element)?.querySelector('[data-keep-plan]') !== null, 'no Keep')
+    ;(element.querySelector('account-view [data-keep-plan]') as HTMLElement).click()
+    await waitUntil(() => headline(element) === 'Pro', 'the page never showed the kept plan')
+    expect(billing.undo).toHaveBeenCalledTimes(1)
+    expect(account(element)?.querySelector('[data-keep-plan]')).toBeNull()
+    expect(redirect).not.toHaveBeenCalled()
+  })
+
+  it('rereads the profile when a change is refused because one is scheduled, so Keep appears', async () => {
+    window.location.hash = '#/account'
+    let scheduled = false
+    const readProfile = vi.fn(async () =>
+      serverProfile({
+        plan: 'pro',
+        billing: ACTIVE,
+        account: scheduled ? DOWNGRADING : RENEWING_PRO,
+      }),
+    )
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'pro', billing: ACTIVE, account: RENEWING_PRO }),
+      billing: selling({
+        change: vi.fn(async () => {
+          scheduled = true
+          return { kind: 'change-pending' } as const
+        }),
+      }),
+      readProfile,
+    })
+    await waitUntil(
+      () => account(element)?.querySelector('[data-change="home"]') !== null,
+      'no Change to Home',
+    )
+    ;(element.querySelector('account-view [data-change="home"]') as HTMLElement).click()
+    await waitUntil(
+      () => account(element)?.querySelector('[data-keep-plan]') !== null,
+      'Keep never appeared',
+    )
+    expect(text(account(element)?.querySelector('[data-billing-problem]') ?? null)).toContain(
+      'Press “Keep Pro” first',
+    )
+  })
+
+  it('reads the return from a Portal change, cleans the URL, and rereads the profile', async () => {
+    window.location.hash = '#/account?change=success'
+    const readProfile = vi.fn(async () =>
+      serverProfile({ plan: 'pro', billing: ACTIVE, account: RENEWING_PRO }),
+    )
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'home', billing: ACTIVE, account: RENEWING_HOME }),
+      billing: selling(),
+      readProfile,
+    })
+    await waitUntil(
+      () => account(element)?.querySelector('[data-change-return]') !== null,
+      'no return note',
+    )
+    expect(window.location.hash).toBe('#/account')
+    await waitUntil(
+      () =>
+        text(element.querySelector('[data-status-announcement]')).startsWith(
+          'Thank you. Your change is being applied',
+        ),
+      'the return was never announced',
+    )
+    await waitUntil(() => headline(element) === 'Pro', 'the profile was not reread after the flow')
+  })
+
+  it('takes every return key off the URL, so a crafted second one does not fire on reload', async () => {
+    window.location.hash = '#/account?checkout=success&change=success&tab=1'
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'home', billing: ACTIVE, account: RENEWING_HOME }),
+      billing: selling(),
+    })
+    await waitUntil(
+      () => account(element)?.querySelector('[data-checkout-return]') !== null,
+      'no return note',
+    )
+    expect(window.location.hash).toBe('#/account?tab=1')
+  })
+
+  it('keeps rereading while the webhook has not landed yet', async () => {
+    window.location.hash = '#/account?change=success'
+    let calls = 0
+    const readProfile = vi.fn(async () => {
+      calls += 1
+      return serverProfile({
+        plan: calls <= 2 ? 'home' : 'pro',
+        billing: ACTIVE,
+        account: calls <= 2 ? RENEWING_HOME : RENEWING_PRO,
+      })
+    })
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'home', billing: ACTIVE, account: RENEWING_HOME }),
+      billing: selling(),
+      readProfile,
+    })
+    await waitUntil(() => headline(element) === 'Pro', 'the rereads stopped before the change')
+  })
+
+  it('says quietly that nothing changed when the Portal was left, and forgets it on leaving', async () => {
+    window.location.hash = '#/account?change=cancel'
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'home', billing: ACTIVE, account: RENEWING_HOME }),
+      billing: selling(),
+    })
+    await waitUntil(
+      () => text(account(element)?.querySelector('[data-change-return]') ?? null) !== '',
+      'no return note',
+    )
+    expect(text(account(element)?.querySelector('[data-change-return]') ?? null)).toBe(
+      'Your plan was not changed.',
+    )
+    expect(window.location.hash).toBe('#/account')
+    window.location.hash = '#/'
+    await waitUntil(() => element.billingReturn === undefined, 'the note outlived the page')
   })
 })

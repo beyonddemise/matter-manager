@@ -264,27 +264,48 @@ describe('a project this device may not resolve', () => {
 })
 
 describe('a key refresh', () => {
+  /** Resolves once the browser has been idle, which is when the app starts a watch. */
+  const idle = () =>
+    new Promise<void>((resolve) => {
+      requestIdleCallback(() => resolve(), { timeout: 2000 })
+    })
+
   it('does not sweep again when the key state did not change', async () => {
     // Review of #457: every inbound `key:*` document refreshes the key state, and a restart on
     // each one re-ran the whole sweep on a project that was never locked.
+    //
+    // Counted as sweeps (`style: 'all_docs'`, which only the sweep asks for), from the handle's
+    // first call, and only after the first watch is fully started. A conflict reads resolved
+    // while the first sweep is still finishing, before it opens its live feed, and that live
+    // feed (and PouchDB's own reads behind it) is not a second sweep: counting every `changes`
+    // call from the moment the conflict resolved made this test depend on which came first.
     const name = uniqueName()
     useProjectDatabase(name)
     const database = rawDatabase(name)
-    await replicateConflict(database)
-    await eventually(async () => {
-      expect(await stored(database)).toEqual(RESOLVED)
-    })
-
-    const feeds: unknown[] = []
+    const feeds: { readonly live?: boolean; readonly style?: string }[] = []
     const changes = database.changes.bind(database)
-    database.changes = ((options?: unknown) => {
-      feeds.push(options)
+    database.changes = ((options?: { live?: boolean; style?: string }) => {
+      feeds.push(options ?? {})
       return changes(options as never)
     }) as typeof database.changes
+    const sweeps = () => feeds.filter((options) => options.style === 'all_docs').length
+
     try {
+      await replicateConflict(database)
+      await eventually(async () => {
+        expect(await stored(database)).toEqual(RESOLVED)
+        expect(feeds.some((options) => options.live === true)).toBe(true)
+      })
+      const before = sweeps()
+      expect(before).toBeGreaterThan(0)
+
       refreshProjectKeyState(name)
+      // Long enough for the refresh's key-state resolution to settle and for a restarted
+      // watch, which starts when the browser is idle, to have issued its first sweep read.
       await settle()
-      expect(feeds).toEqual([])
+      await idle()
+      await idle()
+      expect(sweeps()).toBe(before)
     } finally {
       database.changes = changes
     }

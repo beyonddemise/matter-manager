@@ -7,7 +7,13 @@ import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Plan } from '../../src/domain/plan.js'
 import type { Account } from '../../src/ui/account-state.js'
-import type { Billing, BillingActions, SessionOutcome } from '../../src/ui/billing.js'
+import type {
+  Billing,
+  BillingActions,
+  BillingReturn,
+  SessionOutcome,
+  UndoOutcome,
+} from '../../src/ui/billing.js'
 import { activateLocale } from '../../src/ui/i18n/localization.js'
 import type { PlanMatrix } from '../../src/ui/plans.js'
 import type { SessionState } from '../../src/ui/session.js'
@@ -37,15 +43,20 @@ const api: SignInMethodsApi = {
 
 const CHECKOUT_URL = 'https://checkout.stripe.com/c/pay/cs_test_1'
 const PORTAL_URL = 'https://billing.stripe.com/p/session/test_1'
+const FLOW_URL = 'https://billing.stripe.com/p/session/flow_1'
 
-/** Billing actions answering `checkout` and `portal` as given, recording each call. */
+/** Billing actions answering each call as given, recording each call. */
 function actions(
   checkout: SessionOutcome = { kind: 'redirect', url: CHECKOUT_URL },
   portal: SessionOutcome = { kind: 'redirect', url: PORTAL_URL },
+  change: SessionOutcome = { kind: 'redirect', url: FLOW_URL },
+  undo: UndoOutcome = { kind: 'done' },
 ) {
   return {
     checkout: vi.fn(async (_plan: Plan) => checkout),
     portal: vi.fn(async () => portal),
+    change: vi.fn(async (_plan: Plan) => change),
+    undo: vi.fn(async () => undo),
   } satisfies BillingActions
 }
 
@@ -56,7 +67,7 @@ interface Options {
   readonly actions?: BillingActions
   readonly online?: boolean
   readonly session?: SessionState
-  readonly checkoutReturn?: 'success' | 'cancel'
+  readonly billingReturn?: BillingReturn
   readonly accountState?: Account
   readonly matrix?: PlanMatrix
 }
@@ -74,7 +85,7 @@ async function account(options: Options = {}) {
     .redirect=${redirect}
     .online=${options.online ?? true}
     .session=${options.session ?? 'signed-in'}
-    .checkoutReturn=${options.checkoutReturn}
+    .billingReturn=${options.billingReturn}
     .accountState=${options.accountState}
     .loadPlans=${
       options.matrix === undefined
@@ -136,7 +147,7 @@ describe('subscribing', () => {
     )
     const { el, redirect } = await account({
       offer: ['pro'],
-      actions: { checkout, portal: async () => ({ kind: 'unavailable' }) },
+      actions: { ...actions(), checkout, portal: async () => ({ kind: 'unavailable' }) },
     })
     const press = el.querySelector('[data-subscribe="pro"]') as HTMLElement
     press.click()
@@ -329,6 +340,7 @@ describe('what Stripe’s answers say', () => {
       offer: ['pro'],
       billing: { status: 'active', cancelAtPeriodEnd: false },
       actions: {
+        ...actions(),
         checkout: async () => ({ kind: 'unavailable' }),
         portal: () =>
           new Promise<SessionOutcome>((resolve) => {
@@ -357,7 +369,7 @@ describe('what Stripe’s answers say', () => {
       plan: 'pro',
       offer: ['pro'],
       billing: { status: 'active', cancelAtPeriodEnd: false },
-      actions: { checkout: async () => ({ kind: 'unavailable' }), portal },
+      actions: { ...actions(), checkout: async () => ({ kind: 'unavailable' }), portal },
     })
     const manage = () => el.querySelector('[data-manage-billing]') as HTMLElement
     manage().click() // A, for the session about to end
@@ -416,7 +428,10 @@ describe('offline', () => {
 
 describe('the return from Checkout', () => {
   it('thanks the reader and says the plan follows once Stripe confirms', async () => {
-    const { el } = await account({ checkoutReturn: 'success', offer: ['pro'] })
+    const { el } = await account({
+      billingReturn: { flow: 'checkout', how: 'success' },
+      offer: ['pro'],
+    })
     const note = el.querySelector('wa-callout[data-checkout-return]')
     expect(note?.getAttribute('variant')).toBe('success')
     expect(text(note)).toBe(
@@ -425,7 +440,10 @@ describe('the return from Checkout', () => {
   })
 
   it('says a cancelled Checkout charged nothing', async () => {
-    const { el } = await account({ checkoutReturn: 'cancel', offer: ['pro'] })
+    const { el } = await account({
+      billingReturn: { flow: 'checkout', how: 'cancel' },
+      offer: ['pro'],
+    })
     expect(text(el.querySelector('[data-checkout-return]'))).toBe(
       'Checkout was cancelled. Nothing was charged.',
     )
@@ -808,5 +826,260 @@ describe('the built-in comparison for a complimentary account (#432)', () => {
     expect(text(el.querySelector('[data-plan-table] [data-row="price"] [data-plan="pro"]'))).toBe(
       'Subscription',
     )
+  })
+})
+
+describe('changing the plan (#433)', () => {
+  const AT = '2027-01-14T00:00:00Z'
+  const ACTIVE: Billing = { status: 'active', currentPeriodEnd: AT, cancelAtPeriodEnd: false }
+  const NINE_EUROS = { amount: 900, currency: 'eur', at: AT }
+  const RENEWING_HOME: Account = {
+    state: 'renewing',
+    plan: 'home',
+    nextPayment: NINE_EUROS,
+    periodEnd: AT,
+  }
+  const RENEWING_PRO: Account = { ...RENEWING_HOME, plan: 'pro' }
+  const DOWNGRADING: Account = {
+    state: 'changing',
+    plan: 'pro',
+    change: { plan: 'home', at: AT, kind: 'downgrade' },
+    nextPayment: NINE_EUROS,
+    periodEnd: AT,
+  }
+  const CANCELLING: Account = {
+    state: 'changing',
+    plan: 'home',
+    change: { plan: 'free', at: AT, kind: 'cancel' },
+    periodEnd: AT,
+  }
+
+  /** A paying account's page, on a deployment selling Home and Pro. */
+  const paying = (accountState: Account, over: Partial<Options> = {}) =>
+    account({
+      plan: accountState.plan,
+      offer: ['home', 'pro'],
+      billing:
+        accountState.state === 'changing' && accountState.change?.kind === 'cancel'
+          ? { ...ACTIVE, cancelAtPeriodEnd: true }
+          : ACTIVE,
+      accountState,
+      ...over,
+    })
+
+  /** The Plan card's actions as they read, in page order. */
+  const actionTexts = (el: Element) => buttons(el, '[data-billing] wa-button').map(text)
+
+  it('offers a renewing Home account the upgrade, the cancellation and its invoices', async () => {
+    const { el } = await paying(RENEWING_HOME)
+    expect(actionTexts(el)).toEqual([
+      'Upgrade to Pro',
+      'Cancel subscription',
+      'Payment method and invoices',
+    ])
+    // The upgrade is the one loud action; the cancellation is quiet.
+    expect(el.querySelector('[data-change="pro"]')?.getAttribute('appearance')).toBe('accent')
+    expect(el.querySelector('[data-change="free"]')?.getAttribute('appearance')).toBe('plain')
+    expect(el.querySelector('[data-subscribe]')).toBeNull()
+  })
+
+  it('offers a renewing Pro account the change to Home, and no separate change to Free', async () => {
+    const { el } = await paying(RENEWING_PRO)
+    expect(actionTexts(el)).toEqual([
+      'Change to Home',
+      'Cancel subscription',
+      'Payment method and invoices',
+    ])
+    expect(actionTexts(el)).not.toContain('Change to Free')
+  })
+
+  it.each([
+    ['a downgrade', DOWNGRADING, 'Keep Pro'],
+    ['a cancellation', CANCELLING, 'Keep Home'],
+  ])('offers Keep and no upgrade while %s is scheduled', async (_, state, keep) => {
+    const { el } = await paying(state)
+    expect(actionTexts(el)).toEqual([keep, 'Payment method and invoices'])
+    expect(el.querySelector('[data-keep-plan]')?.getAttribute('appearance')).toBe('accent')
+    expect(el.querySelector('[data-change]')).toBeNull()
+  })
+
+  it.each([
+    ['Upgrade to Pro', RENEWING_HOME, 'pro'],
+    ['Change to Home', RENEWING_PRO, 'home'],
+    ['Cancel subscription', RENEWING_HOME, 'free'],
+  ] as const)('%s opens the Portal flow for exactly that change', async (_, state, plan) => {
+    const billing = actions()
+    const { el, redirect } = await paying(state, { actions: billing })
+    ;(el.querySelector(`[data-change="${plan}"]`) as HTMLElement).click()
+    await waitUntil(() => redirect.mock.calls.length === 1, 'never redirected')
+    expect(billing.change).toHaveBeenCalledWith(plan)
+    expect(billing.portal).not.toHaveBeenCalled()
+    expect(redirect).toHaveBeenCalledWith(FLOW_URL)
+  })
+
+  it('opens the Portal home for the payment method and invoices', async () => {
+    const billing = actions()
+    const { el, redirect } = await paying(RENEWING_HOME, { actions: billing })
+    ;(el.querySelector('[data-manage-billing]') as HTMLElement).click()
+    await waitUntil(() => redirect.mock.calls.length === 1, 'never redirected')
+    expect(billing.portal).toHaveBeenCalled()
+    expect(redirect).toHaveBeenCalledWith(PORTAL_URL)
+  })
+
+  it('keeps the plan without leaving the page, says so, and puts focus on the next action', async () => {
+    const billing = actions()
+    const { el, redirect } = await paying(DOWNGRADING, { actions: billing })
+    ;(el.querySelector('[data-keep-plan]') as HTMLElement).click()
+    await waitUntil(() => billing.undo.mock.calls.length === 1, 'never kept')
+    // The shell rereads the profile behind the answer; here it arrives as the next state.
+    el.accountState = RENEWING_PRO
+    await waitUntil(
+      () => text(el.querySelector('p[role="status"]')) !== '',
+      'the kept plan was never announced',
+    )
+    expect(text(el.querySelector('p[role="status"]'))).toBe(
+      'Your plan stays Pro. The scheduled change was taken back.',
+    )
+    expect(redirect).not.toHaveBeenCalled()
+    await waitUntil(
+      () => document.activeElement === el.querySelector('[data-billing] wa-button'),
+      'focus was not given back to an action',
+    )
+  })
+
+  it.each<[string, SessionOutcome, string]>([
+    [
+      'change-pending',
+      { kind: 'change-pending' },
+      'A change to your plan is already scheduled. Press “Keep Home” first, then choose again.',
+    ],
+    [
+      'same-plan',
+      { kind: 'same-plan' },
+      'Your account is already on this plan. The page now shows your current plan.',
+    ],
+    [
+      'not-billable',
+      { kind: 'not-billable' },
+      'That plan cannot be chosen any more. The page now shows the plans on offer.',
+    ],
+    [
+      'no-billing-account',
+      { kind: 'no-billing-account' },
+      'There is no subscription to manage yet.',
+    ],
+    [
+      'complimentary',
+      { kind: 'complimentary' },
+      'Your plan is complimentary, so there is nothing to pay. To change it, please contact us.',
+    ],
+    [
+      'rate-limited',
+      { kind: 'rate-limited' },
+      'Too many attempts. Please wait a minute and try again.',
+    ],
+    ['unavailable', { kind: 'unavailable' }, 'Billing could not be reached. Please try again.'],
+  ])('says what a change refused with %s means', async (_, outcome, message) => {
+    const { el, redirect } = await paying(RENEWING_HOME, {
+      actions: actions(undefined, undefined, outcome),
+    })
+    ;(el.querySelector('[data-change="pro"]') as HTMLElement).click()
+    await waitUntil(() => el.querySelector('[data-billing-problem]') !== null, 'nothing said')
+    expect(text(el.querySelector('[data-billing-problem]'))).toBe(message)
+    expect(redirect).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, UndoOutcome, string]>([
+    [
+      'complimentary',
+      { kind: 'complimentary' },
+      'Your plan is complimentary, so there is nothing to pay. To change it, please contact us.',
+    ],
+    [
+      'no-billing-account',
+      { kind: 'no-billing-account' },
+      'There is no subscription to manage yet.',
+    ],
+    [
+      'rate-limited',
+      { kind: 'rate-limited' },
+      'Too many attempts. Please wait a minute and try again.',
+    ],
+    ['unavailable', { kind: 'unavailable' }, 'Billing could not be reached. Please try again.'],
+  ])('says what a Keep refused with %s means', async (_, outcome, message) => {
+    const { el } = await paying(CANCELLING, {
+      actions: actions(undefined, undefined, undefined, outcome),
+    })
+    ;(el.querySelector('[data-keep-plan]') as HTMLElement).click()
+    await waitUntil(() => el.querySelector('[data-billing-problem]') !== null, 'nothing said')
+    expect(text(el.querySelector('[data-billing-problem]'))).toBe(message)
+    expect(text(el.querySelector('p[role="status"]'))).toBe('')
+  })
+
+  it('disables every change offline, and says a connection is needed', async () => {
+    const { el } = await paying(RENEWING_HOME, { online: false })
+    const all = buttons(el, '[data-billing] wa-button')
+    expect(all).toHaveLength(3)
+    expect(all.every((button) => button.hasAttribute('disabled'))).toBe(true)
+    expect(text(el.querySelector('[data-billing-offline]'))).toBe('Needs a connection')
+  })
+
+  it('disables Keep offline too', async () => {
+    const { el } = await paying(DOWNGRADING, { online: false })
+    expect(el.querySelector('[data-keep-plan]')?.hasAttribute('disabled')).toBe(true)
+    expect(text(el.querySelector('[data-billing-offline]'))).toBe('Needs a connection')
+  })
+
+  it('leads with the payment method while a payment is due, and names it in the warning', async () => {
+    const { el } = await paying(RENEWING_HOME, { billing: { ...ACTIVE, status: 'past_due' } })
+    expect(actionTexts(el)).toEqual(['Payment method and invoices', 'Cancel subscription'])
+    expect(el.querySelector('[data-manage-billing]')?.getAttribute('appearance')).toBe('accent')
+    expect(text(el.querySelector('wa-callout[data-billing-payment]'))).toContain(
+      'Update your payment method under Payment method and invoices.',
+    )
+  })
+
+  it('says a change is being applied on the return from the Portal', async () => {
+    const { el } = await paying(RENEWING_HOME, {
+      billingReturn: { flow: 'change', how: 'success' },
+    })
+    const note = el.querySelector('wa-callout[data-change-return]')
+    expect(note?.getAttribute('variant')).toBe('success')
+    expect(text(note)).toBe(
+      'Thank you. Your change is being applied and shows here as soon as Stripe confirms it, usually within a minute.',
+    )
+  })
+
+  it('says quietly that nothing changed when the Portal was left without confirming', async () => {
+    const { el } = await paying(RENEWING_HOME, { billingReturn: { flow: 'change', how: 'cancel' } })
+    const note = el.querySelector('[data-change-return]')
+    expect(note?.tagName).toBe('P')
+    expect(text(note)).toBe('Your plan was not changed.')
+  })
+
+  describe('in German', () => {
+    it('names each change formally', async () => {
+      await activateLocale('de')
+      const pro = await paying(RENEWING_PRO)
+      expect(actionTexts(pro.el)).toEqual([
+        'Zu Home wechseln',
+        'Abonnement kündigen',
+        'Zahlungsmethode und Rechnungen',
+      ])
+      const changing = await paying(DOWNGRADING)
+      expect(actionTexts(changing.el)[0]).toBe('Pro behalten')
+    })
+
+    it('says a refused change formally', async () => {
+      await activateLocale('de')
+      const { el } = await paying(RENEWING_HOME, {
+        actions: actions(undefined, undefined, { kind: 'change-pending' }),
+      })
+      ;(el.querySelector('[data-change="pro"]') as HTMLElement).click()
+      await waitUntil(() => el.querySelector('[data-billing-problem]') !== null, 'nothing said')
+      expect(text(el.querySelector('[data-billing-problem]'))).toBe(
+        'Eine Änderung Ihres Tarifs ist bereits geplant. Klicken Sie zuerst auf „Home behalten“ und wählen Sie dann erneut.',
+      )
+    })
   })
 })

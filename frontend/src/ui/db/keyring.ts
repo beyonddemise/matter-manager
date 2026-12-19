@@ -18,6 +18,7 @@ import {
   type FieldCipher,
   isConflict,
   type KeyState,
+  type ProjectRepositories,
   projectRepositories,
 } from '../../data/index.js'
 // `domain/crypto` types keys structurally (its tsconfig has no DOM lib); the DOM's `CryptoKey`
@@ -287,6 +288,61 @@ function holdsPlaintextCode(document: unknown): boolean {
 }
 
 /**
+ * Whether a stored device still needs the #331 re-save: a code in plaintext, or a conflict whose
+ * losing revision may hold one (see {@link encryptPlaintextDevices}).
+ */
+function needsSealing(document: unknown): boolean {
+  const conflicts = (document as { _conflicts?: unknown[] } | undefined)?._conflicts ?? []
+  return conflicts.length > 0 || holdsPlaintextCode(document)
+}
+
+/** How often one device's re-save is tried against writers moving it meanwhile. */
+const SEAL_ATTEMPTS = 3
+
+/**
+ * Re-saves one device through the cipher, from a fresh read, and again from a fresher one when
+ * another writer moved it between that read and the put.
+ *
+ * Why a retry: the sealing has more than one writer by design. The catalogue's own handle seals
+ * it whenever its key state resolves (#336), and adoption drops that memo, so a view reading the
+ * open catalogue, or the conflict watch's eager re-resolution (#457), starts that rewrite while
+ * adoption's own is under way; a second tab adopting does the same. Both read the same revision
+ * of a plaintext device, and the slower put is refused with a 409. That refusal is no failure.
+ *
+ * Why the stored form is checked before every attempt: the caller's list is a snapshot taken
+ * before any sealing, so a device the other writer has sealed since needs nothing more, and
+ * saving it again would only add a revision and widen the window for the next 409. The save
+ * itself reads through the repository, which decrypts, so it is one layer of ciphertext.
+ */
+async function sealDevice(
+  database: PouchDB.Database,
+  devices: ProjectRepositories['devices'],
+  id: string,
+): Promise<void> {
+  for (let remaining = SEAL_ATTEMPTS; ; remaining -= 1) {
+    if (!needsSealing(await readStored(database, id))) return
+    const device = await devices.get(id)
+    if (device === undefined) return
+    try {
+      await devices.saveKeepingUpdatedAt(device)
+      return
+    } catch (error) {
+      if (!isConflict(error) || remaining <= 1) throw error
+    }
+  }
+}
+
+/** A document as stored, with its conflicts; `undefined` once it is deleted (nothing to seal). */
+async function readStored(database: PouchDB.Database, id: string): Promise<unknown> {
+  try {
+    return await database.get(id, { conflicts: true })
+  } catch (error) {
+    if ((error as { status?: unknown }).status === 404) return undefined
+    throw error
+  }
+}
+
+/**
  * Re-saves, through the unlocked cipher, every device still holding a plaintext code (#331).
  *
  * Only those: a device already sealed — by an earlier, interrupted run — is not touched at all,
@@ -300,6 +356,9 @@ function holdsPlaintextCode(document: unknown): boolean {
  * conflict — writing that merge below the seam, then deleting the losers — and the re-save
  * encrypts the merged result, so the only live leaf left is ciphertext. Left to a later read,
  * the plaintext merge would stay at rest as the winner.
+ *
+ * Safe beside another sealer of the same database (the catalogue's own handle, another tab):
+ * a device that writer moves first is re-read rather than failing the run ({@link sealDevice}).
  */
 export async function encryptPlaintextDevices(
   database: PouchDB.Database,
@@ -313,10 +372,6 @@ export async function encryptPlaintextDevices(
   })
   const { devices } = projectRepositories(database, now, keyState)
   for (const row of rows) {
-    const conflicted = ((row.doc as { _conflicts?: unknown[] } | undefined)?._conflicts ?? [])
-      .length
-    if (conflicted === 0 && !holdsPlaintextCode(row.doc)) continue
-    const device = await devices.get(row.id)
-    if (device !== undefined) await devices.saveKeepingUpdatedAt(device)
+    if (needsSealing(row.doc)) await sealDevice(database, devices, row.id)
   }
 }
