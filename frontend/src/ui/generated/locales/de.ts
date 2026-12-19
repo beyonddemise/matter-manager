@@ -438,6 +438,7 @@
 's9f3be2129b566e4c': str`Hersteller: ${0}`,
 's9f4903bbe6ea0b34': `Die Positionen wurden nicht gespeichert. Versuchen Sie es erneut.`,
 's9f775c575cc829dd': `Dieser Browser hat nicht zugesagt, Ihre Geräte zu behalten, und entfernt sie möglicherweise, wenn der Speicherplatz knapp wird. Wenn Sie diese Anwendung auf dem Startbildschirm oder dem Schreibtisch installieren, wird das deutlich unwahrscheinlicher.`,
+'s9f9fbd6bdd743db3': `Die Zeichnung enthält mehr als 2.000 Kommentare. Exportieren Sie sie erneut ohne Kommentare und versuchen Sie es noch einmal.`,
 'sa074aecceec4862d': `Archiviert: Dieses Projekt lag über dem Projektlimit Ihres Tarifs, als seine Schreibschutzfrist endete.`,
 'sa0b978cdd8c66345': `1 Stilregel`,
 'sa1a630533b97d75d': `Planaktionen`,

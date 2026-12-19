@@ -2692,6 +2692,10 @@
   <source>Payment method and invoices</source>
   <target>Zahlungsmethode und Rechnungen</target>
 </trans-unit>
+<trans-unit id="s9f9fbd6bdd743db3">
+  <source>The drawing has more than 2,000 comments. Export it again without comments and try again.</source>
+  <target>Die Zeichnung enthält mehr als 2.000 Kommentare. Exportieren Sie sie erneut ohne Kommentare und versuchen Sie es noch einmal.</target>
+</trans-unit>
 <trans-unit id="sc0bef59d836c7264">
   <source>The room outlines you changed on this plan have not been saved. If you leave, the changes are lost.</source>
   <target>Die Raumumrisse, die Sie auf diesem Plan geändert haben, sind nicht gespeichert. Wenn Sie die Seite verlassen, gehen die Änderungen verloren.</target>

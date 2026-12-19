@@ -41,6 +41,10 @@ export function planProblemText(problem: ImportProblem): string {
       )
     case 'too-many-elements':
       return msg('The drawing has more than 100,000 elements. Simplify it and try again.')
+    case 'too-many-comments':
+      return msg(
+        'The drawing has more than 2,000 comments. Export it again without comments and try again.',
+      )
     case 'too-deep':
       return msg('The drawing nests groups more than 64 levels deep. Flatten it and try again.')
     case 'no-geometry':
