@@ -45,9 +45,10 @@ The design, its options and the issue list are in
    change** (approach A). A Free account's first subscription still goes through Checkout
    (`POST /billing/checkout`).
    Upgrades apply at once and are prorated; downgrades and cancellations wait for the period end
-   (ADR 0025). Undoing a scheduled change is a backend call, because no money moves. **Decided but
-   not yet built**: `POST /billing/change`, `POST /billing/undo` and the Portal configuration are
-   backend #119. Until then every change goes through the Portal home (`POST /billing/portal`).
+   (ADR 0025). Undoing a scheduled change is a backend call, because no money moves:
+   `POST /billing/change` and `POST /billing/undo` (backend #119), used by the account page since
+   frontend #433. The Portal home (`POST /billing/portal`) stays, for the payment method and
+   invoices. No upgrade is offered while a change is scheduled; "Keep {plan}" comes first.
 3. **A complimentary plan survives Stripe sync** (backend #116). The record holds
    `complimentary {plan, grantedBy, grantedAt, note, endsAt?, endsTo?}`. While it is set, `plan`
    equals `complimentary.plan`: the sync still records `billing`, but never changes `plan` and fires
@@ -92,8 +93,8 @@ The design, its options and the issue list are in
   record is keyed by verified address, so every sign-in method finds it.
 - A comp end is applied by our job, not by Stripe, because no subscription exists whose webhook
   could switch it. It can lag up to an hour.
-- Until backend #119 lands, goal 2 of the design ("one button per action") is not met: the account
-  page still sends changes to the Portal home.
+- Goal 2 of the design ("one button per action") is met since frontend #433. The Portal flows
+  behind the buttons are verified in Stripe's sandbox by the owner (backend #119), not by tests.
 - We considered a fully in-app flow (approach B: our own preview and confirm, our own handling of
   SCA and failed charges). We rejected it for now: about twice the backend work, and Stripe's pages
   already confirm money moves. It stays possible later without changing the states.
