@@ -86,9 +86,12 @@ out to happen often enough for anyone to notice.
 - Conflict resolution must run on **every** change event, not only on user-visible edits.
   Replication produces conflicts asynchronously, long after the write that caused them.
   How the application does it (#457): a watch runs on the open project's database while it
-  may be written to. It first sweeps the change log for conflicts and layout-head deletions
-  that arrived while it was not running, then follows the live feed. A locked project's
-  watch writes nothing and is restarted when the key state changes. A read-only member's
+  may be written to, started when the browser is idle. It first sweeps the change log from a
+  checkpoint for conflicts and layout-head deletions that arrived while it was not running,
+  then follows the live feed. The checkpoint moves only past changes that were all handled.
+  A change the watch had to leave (locked, newer schema, keyless with ciphertext, or failed)
+  holds it, so the next start offers that change again. A locked or keyless project's watch
+  writes nothing and is restarted when its key state becomes unlocked. A read-only member's
   project has no watch, because its writes would be refused on push. Reads still resolve
   what they touch.
 - Losing revisions are deleted after a successful merge, otherwise `_conflicts` grows

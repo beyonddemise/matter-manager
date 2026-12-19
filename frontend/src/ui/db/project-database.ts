@@ -50,6 +50,8 @@ interface OpenedProject {
   readonly repositories: ProjectRepositories
   /** Drops the memoised key state, so the next repository operation resolves it afresh. */
   readonly forgetKeyState: () => void
+  /** The key state, resolving it if the memo was dropped. */
+  readonly keyState: () => Promise<KeyState | undefined>
 }
 
 /**
@@ -105,8 +107,12 @@ let running: RunningWatch | undefined
  * **Read-only: no watch at all.** Resolving writes, and a reader's writes are refused by the
  * server: a merge here would sit unpushable and the sync would report itself denied. The
  * project's writers resolve it, and the merge replicates in. A project of a newer schema or a
- * locked one does get a watch, which writes nothing (`data/project-database.ts`), and
- * {@link refreshProjectKeyState} restarts it so its sweep runs once the key state changes.
+ * locked one does get a watch, which writes nothing (`data/project-database.ts`), and it is
+ * restarted when the project's key state becomes unlocked ({@link openHandle}), so its sweep
+ * runs again over what the locked one left.
+ *
+ * **Started when the browser is idle**, not inside the open that triggered it: the open is on
+ * the path of the first view's render, and the sweep is background work.
  *
  * **Destroys.** The watch is stopped before any destroy of its database in this tab: a destroy's
  * caller moves the views off the project first (`destroyLocalProject`'s contract, so a switch
@@ -123,12 +129,34 @@ function followOpenProject(): void {
   running?.cancel()
   running = undefined
   if (handle === undefined) return
-  const watch = handle.repositories.watchConflicts((error) => {
-    // Logged, never raised: a resolution that fails is retried by the next change, the next
-    // read or the next start, and the reader has nothing to do about it.
-    console.warn('A conflict could not be resolved; the next change or open retries.', error)
+  let watch: { cancel(): void } | undefined
+  const idle = whenIdle(() => {
+    watch = handle.repositories.watchConflicts((error) => {
+      // Logged, never raised: a resolution that fails is retried by the next change, the next
+      // read or the next start, and the reader has nothing to do about it.
+      console.warn('A conflict could not be resolved; the next change or open retries.', error)
+    })
   })
-  running = { handle, cancel: () => watch.cancel() }
+  running = {
+    handle,
+    cancel: () => {
+      idle.cancel()
+      watch?.cancel()
+    },
+  }
+}
+
+/**
+ * Runs `work` when the browser is next idle, or after a short timeout at the latest, and lets
+ * it be called off. `requestIdleCallback` where there is one; a plain task elsewhere (Safari).
+ */
+function whenIdle(work: () => void): { cancel(): void } {
+  if (typeof requestIdleCallback === 'function') {
+    const id = requestIdleCallback(work, { timeout: 2000 })
+    return { cancel: () => cancelIdleCallback(id) }
+  }
+  const id = setTimeout(work, 0)
+  return { cancel: () => clearTimeout(id) }
 }
 
 /** Stops the watch and starts it again where it should run, so its sweep runs afresh. */
@@ -194,11 +222,25 @@ function openHandle(dbName: string): OpenedProject {
   // device is always the source of, and the one that can be met bare: on a first launch before
   // adoption, or indexed before #331 (adoption returns early for those). Keying it at open means
   // no write ever meets it keyless, so no scan, cache or ordering assumption is needed anywhere.
+  //
+  // A resolution that answers unlocked where the last one did not (locked, or keyless while its
+  // wraps were still replicating in) restarts the conflict watch on this handle (#457): the
+  // watch left those conflicts, and its sweep now resolves them. Only on that transition —
+  // every inbound `key:*` document drops the memo, and restarting on each would re-run the
+  // sweep on projects that were never locked.
+  let resolvedBefore: KeyState['kind'] | 'keyless' | undefined
   const keyState = memoiseKeyState(async () => {
     const state =
       dbName === PROJECT_DATABASE_NAME
         ? await keyCatalogue(database)
         : await resolveKeyState(database)
+    const kind = state?.kind ?? 'keyless'
+    const unlockedNow = resolvedBefore !== undefined && resolvedBefore !== 'unlocked'
+    resolvedBefore = kind
+    if (kind === 'unlocked' && unlockedNow) {
+      const current = opened.get(dbName)
+      if (current?.database === database && running?.handle === current) restartWatch()
+    }
     if (state?.kind === 'locked') {
       lockedProjects.add(dbName)
       recoverLockedProject(dbName, database)
@@ -212,6 +254,7 @@ function openHandle(dbName: string): OpenedProject {
     database,
     repositories: projectRepositories(database, undefined, keyState.provider),
     forgetKeyState: keyState.refresh,
+    keyState: keyState.provider,
   }
   opened.set(dbName, handle)
   // Opening the open project is what starts its watch: a switch to a project nobody has read yet
@@ -319,8 +362,9 @@ export function refreshProjectKeyState(dbName: string): void {
   const handle = opened.get(dbName)
   if (handle === undefined) return
   handle.forgetKeyState()
-  // A locked watch wrote nothing; the restart's sweep resolves what it left (#457).
-  if (running?.handle === handle) restartWatch()
+  // Resolved now rather than at the next read when the watch runs here, so an unlock it was
+  // waiting for restarts it at once (see `openHandle`). A failure is the next read's to meet.
+  if (running?.handle === handle) void handle.keyState().catch(() => undefined)
 }
 
 /**

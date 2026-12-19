@@ -79,7 +79,9 @@ function watching(database: PouchDB.Database, interception: Interception): Pouch
     get(target, property, receiver): unknown {
       if (property === 'put' && interception.onPut !== undefined) {
         return async (...args: unknown[]): Promise<unknown> => {
-          await interception.onPut?.()
+          // The sweep's checkpoint is the watch's bookkeeping, not a document: never intercepted.
+          const id = (args[0] as { _id?: string } | undefined)?._id ?? ''
+          if (!id.startsWith('_local/')) await interception.onPut?.()
           return (target.put as (...rest: unknown[]) => Promise<unknown>)(...args)
         }
       }
@@ -643,6 +645,114 @@ describe('the change feed', () => {
     expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
   })
 
+  it('reads no document on a second start after the first resolved everything', async () => {
+    // Review of #457: a resolved conflict leaves a deleted leaf behind, and `all_docs` lists it
+    // for ever, so a sweep from the beginning re-read every once-conflicted document on every
+    // open. The sweep's checkpoint is what keeps a second start to the ids written since.
+    await conflictingRemarks()
+    const first = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
+    await eventually(async () => {
+      expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+    })
+    await new Promise((resume) => setTimeout(resume, 50))
+    first.cancel()
+
+    const reads: string[] = []
+    const database = new Proxy(three.deviceA, {
+      get(target, property, receiver): unknown {
+        if (property === 'get') {
+          return (id: string, ...rest: unknown[]) => {
+            if (!id.startsWith('_local/')) reads.push(id)
+            return (target.get as (...args: unknown[]) => Promise<unknown>)(id, ...rest)
+          }
+        }
+        const value = Reflect.get(target, property, receiver) as unknown
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const second = on(database, '2026-08-20T11:00:00.000Z').watchConflicts()
+    try {
+      await new Promise((resume) => setTimeout(resume, 100))
+      expect(reads).toEqual([])
+    } finally {
+      second.cancel()
+    }
+  })
+
+  it('sweeps again what a locked start left, once a start may write', async () => {
+    // A locked page must not move the checkpoint past the conflict it could not resolve.
+    await conflictingRemarks()
+    const locked = projectRepositories(three.deviceA, fixedClock('2026-08-20T11:00:00.000Z'), {
+      kind: 'locked',
+    }).watchConflicts()
+    await new Promise((resume) => setTimeout(resume, 100))
+    locked.cancel()
+    expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
+
+    const watch = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
+    try {
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      })
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('sweeps again what a failed start left', async () => {
+    await conflictingRemarks()
+    const failures: unknown[] = []
+    const failing = on(
+      watching(three.deviceA, {
+        onBulkDocs: () => {
+          throw new Error('the disk went away')
+        },
+      }),
+      '2026-08-20T11:00:00.000Z',
+    ).watchConflicts((error) => failures.push(error))
+    await eventually(async () => {
+      expect(failures.length).toBeGreaterThan(0)
+    })
+    await new Promise((resume) => setTimeout(resume, 50))
+    failing.cancel()
+
+    const watch = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
+    try {
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      })
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('leaves alone a keyless conflict carrying ciphertext, as a read does (#333)', async () => {
+    // Device rows replicated in before the project's key wraps: keyless, yet one revision holds
+    // an `enc:` secret. The read path counts that as locked and does not resolve; nor may this.
+    const theirs = await three.deviceB.get(LAMP)
+    await three.deviceB.put({
+      ...theirs,
+      manualCode: 'enc:v1:ciphertext',
+      updatedAt: '2026-08-20T12:00:00.000Z',
+    })
+    await remark(
+      on(three.deviceA, '2026-08-20T10:00:00.000Z'),
+      'Anna wrote this',
+      'Anna',
+      '2026-08-20T10:00:00.000Z',
+    )
+    await reconnect(three)
+    expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
+
+    const watch = on(three.deviceA, '2026-08-20T13:00:00.000Z').watchConflicts()
+    try {
+      await new Promise((resume) => setTimeout(resume, 100))
+      expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
+    } finally {
+      watch.cancel()
+    }
+  })
+
   it('can be cancelled twice', async () => {
     // Cancelling is what a page teardown and a sign-out both do, and they can both happen.
     const watch = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
@@ -747,17 +857,36 @@ describe('the change feed', () => {
     }
   })
 
-  it('reports a failure of the sweep, rather than starting silently without one', async () => {
-    const failures: unknown[] = []
+  /**
+   * The device's database with its sweep reads (the non-live `changes`) failing `failing` times,
+   * then working; the live feed is always the real one. Counts the live feeds opened.
+   */
+  function sweepFailing(failing: number) {
+    let failed = 0
+    const live: unknown[] = []
     const database = new Proxy(three.deviceA, {
       get(target, property, receiver): unknown {
         if (property === 'changes') {
-          return () => Promise.reject(new Error('the log could not be read'))
+          return (options?: { live?: boolean }) => {
+            if (options?.live === true) live.push(options)
+            else if (failed < failing) {
+              failed += 1
+              return Promise.reject(new Error('the log could not be read'))
+            }
+            return (target.changes as (...args: unknown[]) => unknown)(options)
+          }
         }
         const value = Reflect.get(target, property, receiver) as unknown
         return typeof value === 'function' ? value.bind(target) : value
       },
     })
+    return { database, live }
+  }
+
+  it('reports a failure of the sweep, and retries it', async () => {
+    await conflictingRemarks()
+    const failures: unknown[] = []
+    const { database } = sweepFailing(1)
 
     const watch = on(database, '2026-08-20T11:00:00.000Z').watchConflicts((error) => {
       failures.push(error)
@@ -765,11 +894,51 @@ describe('the change feed', () => {
 
     try {
       await eventually(async () => {
-        expect(failures).toEqual([new Error('the log could not be read')])
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      }, 200)
+      expect(failures).toEqual([new Error('the log could not be read')])
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('starts the live feed anyway when the sweep keeps failing', async () => {
+    // A watch whose sweep never succeeds must not sit there "running" while dead: what arrives
+    // from now on is still resolved, and the backlog waits for the next start.
+    const failures: unknown[] = []
+    const { database, live } = sweepFailing(Number.POSITIVE_INFINITY)
+    const watch = on(database, '2026-08-20T11:00:00.000Z').watchConflicts((error) => {
+      failures.push(error)
+    })
+
+    try {
+      await eventually(async () => {
+        expect(live).toHaveLength(1)
+      }, 300)
+      expect(failures.length).toBeGreaterThan(1)
+      await conflictingRemarks()
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
       })
     } finally {
       watch.cancel()
     }
+  })
+
+  it('stops retrying a failed sweep once cancelled, and opens no feed', async () => {
+    const { database, live } = sweepFailing(Number.POSITIVE_INFINITY)
+    const failures: unknown[] = []
+    const watch = on(database, '2026-08-20T11:00:00.000Z').watchConflicts((error) => {
+      failures.push(error)
+    })
+    await eventually(async () => {
+      expect(failures).toHaveLength(1)
+    })
+    watch.cancel()
+
+    await new Promise((resume) => setTimeout(resume, 2000))
+    expect(failures).toHaveLength(1)
+    expect(live).toEqual([])
   })
 
   it('writes nothing for an ordinary change', async () => {

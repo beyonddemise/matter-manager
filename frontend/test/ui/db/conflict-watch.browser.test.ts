@@ -1,5 +1,6 @@
 import PouchDB from 'pouchdb-browser'
 import { afterEach, describe, expect, it } from 'vitest'
+import { generateDek, wrapDek } from '../../../src/domain/crypto/envelope.js'
 import { projectKeyDocumentId } from '../../../src/domain/documents/keys.js'
 import { documentId } from '../../../src/domain/index.js'
 import { withDestroyLock } from '../../../src/ui/db/db-lock.js'
@@ -26,6 +27,8 @@ import {
  */
 
 const DEVICE = documentId('device', '6ba7b810-9dad-11d1-80b4-00c04fd430c8')
+/** A second device, for a conflict after a positive control has used the first. */
+const OTHER = documentId('device', '1f0e4d1a-0000-4000-8000-000000000001')
 const AT = '2026-12-19T09:00:00.000Z'
 
 const names: string[] = []
@@ -44,8 +47,8 @@ afterEach(async () => {
 })
 
 /** A device revision with one remark of its own. */
-const branch = (rev: string, ancestors: readonly string[], remark: string) => ({
-  _id: DEVICE,
+const branch = (id: string, rev: string, ancestors: readonly string[], remark: string) => ({
+  _id: id,
   _rev: rev,
   _revisions: { start: ancestors.length + 1, ids: [rev.split('-')[1], ...ancestors] },
   type: 'device',
@@ -63,21 +66,21 @@ const branch = (rev: string, ancestors: readonly string[], remark: string) => ({
 })
 
 /** Writes a device and two conflicting edits of it, as replication would deliver them. */
-async function replicateConflict(database: PouchDB.Database): Promise<void> {
+async function replicateConflict(database: PouchDB.Database, id = DEVICE): Promise<void> {
   const root = 'a'.repeat(32)
   await database.bulkDocs(
     [
-      branch(`1-${root}`, [], ''),
-      branch(`2-${'b'.repeat(32)}`, [root], 'Replaced the batteries'),
-      branch(`2-${'c'.repeat(32)}`, [root], 'Behind the panel'),
+      branch(id, `1-${root}`, [], ''),
+      branch(id, `2-${'b'.repeat(32)}`, [root], 'Replaced the batteries'),
+      branch(id, `2-${'c'.repeat(32)}`, [root], 'Behind the panel'),
     ] as never,
     { new_edits: false },
   )
 }
 
 /** The device's stored state: its live conflicts and its remarks, read raw. */
-async function stored(database: PouchDB.Database) {
-  const document = (await database.get(DEVICE, { conflicts: true })) as unknown as {
+async function stored(database: PouchDB.Database, id = DEVICE) {
+  const document = (await database.get(id, { conflicts: true })) as unknown as {
     _conflicts?: string[]
     remarks: { text: string }[]
   }
@@ -151,25 +154,34 @@ describe('stopping', () => {
     const name = uniqueName()
     useProjectDatabase(name)
     const database = rawDatabase(name)
+    // The positive control: the watch is running before the handle is forgotten.
+    await replicateConflict(database)
+    await eventually(async () => {
+      expect(await stored(database)).toEqual(RESOLVED)
+    })
 
     forgetProject(name)
-    await replicateConflict(database)
+    await replicateConflict(database, OTHER)
     await settle()
 
-    expect(await stored(database)).toEqual(UNRESOLVED)
+    expect(await stored(database, OTHER)).toEqual(UNRESOLVED)
   })
 
   it('stops on sign-out', async () => {
     const name = uniqueName()
     useProjectDatabase(name)
     const database = rawDatabase(name)
+    await replicateConflict(database)
+    await eventually(async () => {
+      expect(await stored(database)).toEqual(RESOLVED)
+    })
 
     // The databases are kept, so what the watch would have done to this one is visible.
     await removeLocalDatabases({}, async () => {})
-    await replicateConflict(database)
+    await replicateConflict(database, OTHER)
     await settle()
 
-    expect(await stored(database)).toEqual(UNRESOLVED)
+    expect(await stored(database, OTHER)).toEqual(UNRESOLVED)
   })
 
   it('waits for a destroy holding the lock before it writes', async () => {
@@ -212,12 +224,13 @@ describe('a project this device may not resolve', () => {
   })
 
   it('writes nothing while locked, and sweeps when the key state changes', async () => {
-    await ensureDeviceKey()
+    const device = await ensureDeviceKey()
+    const dek = await generateDek()
     const name = uniqueName()
     const kid = 'f'.repeat(64)
     const database = rawDatabase(name)
     // Wrapped for another device only: this one resolves the project as locked.
-    const { rev } = await database.put({
+    await database.put({
       _id: projectKeyDocumentId(kid),
       type: 'projectKey',
       kid,
@@ -232,14 +245,48 @@ describe('a project this device may not resolve', () => {
     await settle()
     expect(await stored(database)).toEqual(UNRESOLVED)
 
-    // Not a real unlock (that is escrow's, `key-recovery.browser.test.ts`): the wrap goes, so
-    // the project resolves as plaintext, which is enough to show the refresh restarts the watch
-    // and its sweep finds what the locked one left.
-    await database.remove(projectKeyDocumentId(kid), rev)
+    // This device's wrap arrives, as escrow recovery delivers it: locked becomes unlocked, and
+    // the refresh restarts the watch, whose sweep finds what the locked one left.
+    await database.put({
+      _id: projectKeyDocumentId(device.kid),
+      type: 'projectKey',
+      kid: device.kid,
+      alg: 'RSA-OAEP-256',
+      wrapped: await wrapDek(dek, device.publicKeySpki),
+      createdAt: AT,
+    })
     refreshProjectKeyState(name)
 
     await eventually(async () => {
       expect(await stored(database)).toEqual(RESOLVED)
     })
+  })
+})
+
+describe('a key refresh', () => {
+  it('does not sweep again when the key state did not change', async () => {
+    // Review of #457: every inbound `key:*` document refreshes the key state, and a restart on
+    // each one re-ran the whole sweep on a project that was never locked.
+    const name = uniqueName()
+    useProjectDatabase(name)
+    const database = rawDatabase(name)
+    await replicateConflict(database)
+    await eventually(async () => {
+      expect(await stored(database)).toEqual(RESOLVED)
+    })
+
+    const feeds: unknown[] = []
+    const changes = database.changes.bind(database)
+    database.changes = ((options?: unknown) => {
+      feeds.push(options)
+      return changes(options as never)
+    }) as typeof database.changes
+    try {
+      refreshProjectKeyState(name)
+      await settle()
+      expect(feeds).toEqual([])
+    } finally {
+      database.changes = changes
+    }
   })
 })

@@ -19,6 +19,7 @@ import {
   type Conflicted,
   type ConflictWatch,
   conflictResolver,
+  DEFERRED,
   type MergeStrategy,
   watchConflicts as watchDatabaseConflicts,
 } from './conflicts.js'
@@ -30,6 +31,7 @@ import {
   mergeReadableHeads,
 } from './layouts.js'
 import {
+  anyRevisionCarriesCiphertext,
   type KeyState,
   type KeyStateProvider,
   keyStateOf,
@@ -119,6 +121,17 @@ export function projectRepositories(
     (await keyStateOf(keyState))?.kind !== 'locked' && !(await newerSchema())
 
   /**
+   * Whether a conflict is in the state the read path treats as locked although the project has
+   * no key state yet: keyless, with an `enc:` secret on some revision (#333) — device documents
+   * that replicated in before their project's key wraps. A merge then would pick scalars by
+   * `updatedAt` across ciphertext it cannot read; it waits, and the watch the keys' arrival
+   * restarts resolves it.
+   */
+  const keylessCiphertext = async (document: Conflicted<Revision>): Promise<boolean> =>
+    (await keyStateOf(keyState)) === undefined &&
+    (await anyRevisionCarriesCiphertext(database, document))
+
+  /**
    * The strategy for a changed document, by id. The change feed reports every document down one
    * channel, so the id is what says which type it is — through `core`'s own prefix table rather
    * than a literal here, because a second copy of "what a device id looks like" is a copy that
@@ -148,11 +161,14 @@ export function projectRepositories(
       return watchDatabaseConflicts(database, {
         onConflicted: async (document: Conflicted<Revision>) => {
           const merge = strategyFor(document._id)
-          if (merge === undefined || !(await mayWrite())) return undefined
+          // Not ours to merge, ever: handled, so the sweep's checkpoint moves past it.
+          if (merge === undefined) return undefined
+          if (!(await mayWrite()) || (await keylessCiphertext(document))) return DEFERRED
           return resolver.resolve(document, merge)
         },
         onDeleted: async (id: string) => {
-          if (documentTypeOf(id) !== 'layout' || !(await mayWrite())) return undefined
+          if (documentTypeOf(id) !== 'layout') return undefined
+          if (!(await mayWrite())) return DEFERRED
           return layouts.dropDrawing(id)
         },
         ...(onError === undefined ? {} : { onError }),
