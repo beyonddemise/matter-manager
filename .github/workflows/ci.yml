@@ -293,6 +293,13 @@ jobs:
         run: node scripts/probe-svg-rendering.mjs --browser=webkit --bypass-sanitiser
         working-directory: frontend
 
+      # Every sanitiser case in WebKit as well (vitest.webkit.config.ts): the probe renders one
+      # hostile plan, these are the 65 cases, and two of them showed WebKit differing from
+      # Chromium only when someone ran them there by hand. WebKit is already installed above.
+      - name: The sanitiser's tests in WebKit
+        run: npm run test:webkit
+        working-directory: frontend
+
       # An engine the probe does not know must fail, not quietly fall back to Chromium.
       - name: The SVG probe refuses an unknown browser
         run: |

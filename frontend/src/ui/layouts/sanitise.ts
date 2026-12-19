@@ -42,6 +42,19 @@ export const PLAN_MAX_BYTES = 2 * 1024 * 1024
 /** The most elements a plan may have, its root included. */
 export const PLAN_MAX_ELEMENTS = 100_000
 
+/**
+ * The most comments and processing instructions a plan may have, the XML declaration aside.
+ *
+ * **Why a limit of their own, read from the text.** WebKit's XML parser takes time proportional
+ * to those already parsed for each new one, so a plan of a few hundred thousand, which the
+ * element limit does not count, took minutes to parse in Safari, on every render of every
+ * replica it reached; elements and text are not affected. Counting in the text, before the
+ * parser sees it, is the only place the cost can be stopped. Every one starts `<!--` or `<?`, so
+ * the count cannot be low; text that only looks like one (in a CDATA section) can make it high,
+ * which costs a plan nothing real. A drawing program writes a handful.
+ */
+export const PLAN_MAX_COMMENTS = 2_000
+
 /** The deepest a plan may nest, counting the root as level 1. */
 export const PLAN_MAX_DEPTH = 64
 
@@ -69,6 +82,7 @@ export type PlanProblem =
   | { readonly kind: 'not-svg' }
   | { readonly kind: 'doctype' }
   | { readonly kind: 'too-many-elements'; readonly count: number }
+  | { readonly kind: 'too-many-comments' }
   | { readonly kind: 'too-deep'; readonly depth: number }
   | { readonly kind: 'no-geometry' }
   | { readonly kind: 'use-cycle' }
@@ -551,6 +565,7 @@ export function sanitisePlan(bytes: Uint8Array): SanitisedPlan {
   // result could run. A plan never needs one. The parsed tree is checked again below, so this
   // text scan is a fast path, not the only guard.
   if (/<!doctype/i.test(text)) return refuse({ kind: 'doctype' })
+  if (tooManyComments(text)) return refuse({ kind: 'too-many-comments' })
 
   // 3. Well-formed. `DOMParser` reports failure in-band, as a `parsererror` element.
   const parsed = new DOMParser().parseFromString(text, 'image/svg+xml')
@@ -596,6 +611,16 @@ export function sanitisePlan(bytes: Uint8Array): SanitisedPlan {
 }
 
 const refuse = (problem: PlanProblem): SanitisedPlan => ({ ok: false, problem })
+
+/** Whether the text holds more than {@link PLAN_MAX_COMMENTS}: scanned, stopping at the limit. */
+function tooManyComments(text: string): boolean {
+  let count = /^\uFEFF?<\?xml\s/.test(text) ? -1 : 0
+  for (let at = text.indexOf('<'); at !== -1; at = text.indexOf('<', at + 1)) {
+    if (text.startsWith('<!--', at) || text.startsWith('<?', at)) count += 1
+    if (count > PLAN_MAX_COMMENTS) return true
+  }
+  return false
+}
 
 const emptyCounts = (): RemovedCounts => ({
   scripts: 0,

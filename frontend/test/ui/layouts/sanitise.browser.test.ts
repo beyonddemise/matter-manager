@@ -430,14 +430,19 @@ describe('the security review of #367', () => {
   })
 
   it('2. drops :host rules, which would style the page around the plan', () => {
-    const { svg, removed } = clean(
-      plan(`<style>:host { outline: 5px solid red } :host(.x) rect { fill: red }
-        :host-context(body) rect { fill: red } .wall { stroke: black }</style>`),
-    )
-    const css = svg.querySelector('style')?.textContent ?? ''
-    expect(css).not.toMatch(/host/)
-    expect(css).toMatch(/\.wall/)
-    expect(removed.styleRules).toBe(3)
+    const css = `:host { outline: 5px solid red } :host(.x) rect { fill: red }
+        :host-context(body) rect { fill: red } .wall { stroke: black }`
+    const { svg, removed } = clean(plan(`<style>${css}</style>`))
+    const kept = svg.querySelector('style')?.textContent ?? ''
+    expect(kept).not.toMatch(/host/)
+    expect(kept).toMatch(/\.wall/)
+    // Counted as this engine parses them: WebKit does not know `:host-context()` and drops that
+    // rule itself, so it can never apply there and the sanitiser never sees it.
+    const parsed = new CSSStyleSheet()
+    parsed.replaceSync(css)
+    const hostRules = [...parsed.cssRules].filter((rule) => /host/.test(rule.cssText)).length
+    expect(hostRules).toBeGreaterThanOrEqual(2)
+    expect(removed.styleRules).toBe(hostRules)
   })
 
   it('2. drops CSS that would take the plan out of its box', () => {
@@ -517,9 +522,31 @@ describe('the security review of #367', () => {
   })
 
   it('CodeRabbit: unwraps a link holding more children than an argument list can', () => {
-    const { svg, removed } = clean(plan(`<a>${'<!--x-->'.repeat(200_000)}<rect id="in"/></a>`))
+    // 198,000 children, half of them CDATA sections: comments would be refused (below).
+    const children = '<g/><![CDATA[ ]]>'.repeat(99_000)
+    const { svg, removed } = clean(plan(`<a>${children}<rect id="in"/></a>`))
     expect(svg.querySelector('#in')).not.toBeNull()
     expect(removed.links).toBe(1)
+  })
+
+  /**
+   * WebKit's XML parser takes time proportional to the comments and processing instructions
+   * already parsed for each new one, so 240,000 of them, which the element limit does not
+   * count, took a minute to sanitise in Safari, on every render of every replica a plan
+   * reached. A plan needs a handful; past 2,000 it is refused before it is parsed.
+   */
+  it('refuses more than 2,000 comments and processing instructions, before parsing', () => {
+    const started = performance.now()
+    expect(problemOf(plan('<!---->'.repeat(1_001) + '<?x?>'.repeat(1_000)))).toBe(
+      'too-many-comments',
+    )
+    expect(problemOf(plan(`<a>${'<!---->'.repeat(80_000)}</a>`))).toBe('too-many-comments')
+    expect(performance.now() - started).toBeLessThan(1000)
+    // 2,000 are kept, and the XML declaration is not one of them.
+    const { markup } = clean(
+      `<?xml version="1.0" encoding="UTF-8"?>${plan(`<a>${'<!---->'.repeat(1_000)}</a>${'<?x?>'.repeat(1_000)}`)}`,
+    )
+    expect(markup).not.toMatch(/<!--|<\?x/)
   })
 
   it('6. removes xml:id, so mm- names cannot arrive that way', () => {
