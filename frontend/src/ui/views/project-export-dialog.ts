@@ -157,12 +157,8 @@ export class ProjectExportDialog extends LitElement {
         <div class="wa-stack wa-gap-m">
           <p>
             ${msg(
-              str`A zip file of “${this.projectName}” with every device and its setup codes, to keep as a backup or to import on another device.`,
+              str`A zip file of “${this.projectName}” with every device, its setup codes and its plans, to keep as a backup or to import on another device.`,
             )}
-          </p>
-          <!-- Until the archive's format version 2 carries them (#143, spec *Export*, PR 9). -->
-          <p class="app-empty" data-export-no-plans>
-            ${msg('Plans are not in the archive. Download each one from its page.')}
           </p>
           <wa-checkbox
             data-field="protect"

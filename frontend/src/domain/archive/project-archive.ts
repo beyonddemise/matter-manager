@@ -5,7 +5,13 @@
  * manifest.json          { format, version, exportedAt, devices }
  * project.json           { name, client? }
  * devices/<uuid>.json    one device document each
+ * layouts/<uuid>.json    one layout head each (version 3, #463)
+ * layouts/<uuid>/plan.svg  that layout's sanitised plan
  * ```
+ *
+ * A layout's `woven.svg` is never written: it is derived from the plan, the head and the devices,
+ * and the import weaves it again. Checking a plan needs the browser's DOM, so this module only
+ * pairs each head with its plan and checks the head; `ui/archive` runs the plan import checks.
  *
  * One file per device so a person can open the zip and read, or diff, a single device. The
  * container is `zip.ts`; this module only decides what goes in the files and what comes out.
@@ -26,8 +32,9 @@ import { documentTypeOf, isSafeUuid, uuidOf } from '../documents/ids.js'
 import { planNewDevice } from '../documents/new-device.js'
 import { schemaVersionOf } from '../documents/schema.js'
 import type { CatalogSource, DeviceDocument, StoredDevice, Unsaved } from '../documents/types.js'
+import { type LayoutHead, readLayoutHead } from '../layouts/head.js'
 import { isValidRoomPath } from '../rooms/path.js'
-import type { Remark } from '../sync/merge.js'
+import type { Placement, Remark } from '../sync/merge.js'
 import { decodeUtf8, encodeUtf8 } from '../text/utf8.js'
 import type { ZipEntry, ZipLimits } from './zip.js'
 
@@ -38,7 +45,7 @@ export const ARCHIVE_FORMAT = 'matter-manager-project'
  * The shape this build writes and reads. An archive from a newer build is refused by name
  * rather than imported partially: a field it relies on would silently be dropped.
  */
-export const ARCHIVE_VERSION = 2
+export const ARCHIVE_VERSION = 3
 
 /**
  * The version an archive is written as: the lowest that can read it.
@@ -47,10 +54,21 @@ export const ARCHIVE_VERSION = 2
  * written as one, so an older build can still restore it. An archive with a draft is version 2,
  * so an older build refuses it as newer rather than refusing one draft as "no setup code" or,
  * worse, importing a draft that happens to hold every field as a complete device.
+ *
+ * Version 3 added plans (#463). A version 2 reader ignores `layouts/`, so an archive with a plan
+ * must say 3: an older build then refuses it whole rather than restoring it without its plans.
  */
-function versionFor(devices: readonly StoredDevice[]): number {
-  return Math.max(1, ...devices.map(schemaVersionOf))
+function versionFor(devices: readonly StoredDevice[], layouts: number): number {
+  return Math.max(1, layouts > 0 ? 3 : 1, ...devices.map(schemaVersionOf))
 }
+
+/**
+ * The most plans an archive may hold. Each one is parsed into a DOM, sanitised and woven on
+ * import, so the count bounds the work a 5 MB zip can ask of a phone: repetitive JSON inflates
+ * within {@link ARCHIVE_LIMITS} to hundreds of heads, each placing every device. Fifty is many
+ * floors of many buildings; the export refuses past it too, so no backup is unreadable.
+ */
+export const ARCHIVE_MAX_LAYOUTS = 50
 
 /** The room a device is filed under when the archive gives it none that is usable. */
 export const IMPORTED_ROOM = 'Imported'
@@ -73,6 +91,13 @@ export type ArchiveProblem =
   | 'newerVersion'
   /** One device does not hold together; {@link ArchiveError.file} says which. */
   | 'badDevice'
+  /**
+   * One layout does not hold together: a head that does not read, a head and a plan that do not
+   * pair up, or a plan the plan import checks refuse. {@link ArchiveError.file} says which.
+   */
+  | 'badLayout'
+  /** More than {@link ARCHIVE_MAX_LAYOUTS} plans. */
+  | 'tooManyLayouts'
 
 /** Thrown for an archive that cannot be imported. */
 export class ArchiveError extends Error {
@@ -95,17 +120,46 @@ export interface ArchivedProject {
   readonly client?: string
 }
 
+/** A layout as the archive holds it: the head and its plan, `woven.svg` never among them. */
+export interface ArchivedLayout {
+  readonly head: LayoutHead | Unsaved<LayoutHead>
+  /** `plan.svg`, as sanitised; the export runs it through the plan import checks first. */
+  readonly plan: Uint8Array
+}
+
+/** A layout as an import reads it, before its plan is checked. */
+export interface ImportedLayout {
+  /** Only the fields a head has, each checked by `readLayoutHead`. */
+  readonly head: Unsaved<LayoutHead>
+  /** `plan.svg` as the file holds it: **not checked yet**, it must pass the plan import checks. */
+  readonly plan: Uint8Array
+  /** The plan's file in the archive, for a refusal to name. */
+  readonly file: string
+}
+
 /** What an import produces: everything to write, nothing written. */
 export interface ImportedProject {
   readonly project: ArchivedProject
   readonly devices: readonly Unsaved<StoredDevice>[]
   /** How many devices had no usable room and were filed under {@link IMPORTED_ROOM}. */
   readonly refiled: number
+  /** The layouts, each head paired with its plan. Empty for a version 1 or 2 archive. */
+  readonly layouts: readonly ImportedLayout[]
 }
 
 const MANIFEST = 'manifest.json'
 const PROJECT = 'project.json'
 const DEVICES = 'devices/'
+const LAYOUTS = 'layouts/'
+const PLAN_FILE = 'plan.svg'
+/** `layouts/<id>.json`, a head. The id is checked separately, so a bad one is refused by name. */
+const HEAD_ENTRY = /^layouts\/([^/]+)\.json$/
+/** `layouts/<id>/plan.svg`, a plan. */
+const PLAN_ENTRY = /^layouts\/([^/]+)\/plan\.svg$/
+
+/** The head's file and its plan's, for one layout uuid. */
+const headFile = (uuid: string) => `${LAYOUTS}${uuid}.json`
+const planFile = (uuid: string) => `${LAYOUTS}${uuid}/${PLAN_FILE}`
 
 /** Replication state and the repository's stamp: not part of a device, so never exported. */
 const NOT_EXPORTED = new Set(['_rev', '_conflicts', '_attachments', '_deleted', 'updatedAt'])
@@ -116,23 +170,97 @@ const file = (name: string, value: unknown): ZipEntry => ({
 })
 
 /**
+ * One placement with only the fields a placement has: a position or a removal, and its `at`.
+ * `readLayoutHead` has already dropped every entry that is neither.
+ */
+function placementOf(entry: Placement): Placement {
+  return entry.removed === true
+    ? { removed: true, at: entry.at }
+    : { x: entry.x as number, y: entry.y as number, at: entry.at }
+}
+
+/**
+ * A head with exactly the fields a head has, and its placements likewise.
+ *
+ * Named field by field rather than spread, both ways: a head is untrusted (any member's client or
+ * a direct CouchDB write may have added a field), and a spread would carry whatever that was into
+ * a file made to travel, or from a file into the database. No setup code can ride along this way.
+ */
+function headFields(head: LayoutHead | Unsaved<LayoutHead>): Unsaved<LayoutHead> {
+  return {
+    _id: head._id,
+    type: 'layout',
+    room: head.room,
+    title: head.title,
+    viewBox: [...head.viewBox] as unknown as LayoutHead['viewBox'],
+    plan: { bytes: head.plan.bytes, digest: head.plan.digest },
+    // `Object.fromEntries`, so a `__proto__` key stays an entry, as the merge keeps it.
+    placements: Object.fromEntries(
+      Object.entries(head.placements).map(([device, entry]) => [device, placementOf(entry)]),
+    ),
+    roomAt: head.roomAt,
+    titleAt: head.titleAt,
+    createdAt: head.createdAt,
+  }
+}
+
+/**
+ * A head keeping only the placements of devices in `devices`, both ways.
+ *
+ * On export, the devices and the heads are separate reads, and sync may add a device and its
+ * placement between them; a head also keeps entries for devices not yet replicated here. On
+ * import, a placement for a device the archive lacks could never be shown, and an archive could
+ * make every head carry thousands. Neither is a reason to refuse: the archive is a projection of
+ * the project, and a placement without its device is not part of it.
+ */
+function placedOnly(head: Unsaved<LayoutHead>, devices: ReadonlySet<string>): Unsaved<LayoutHead> {
+  return {
+    ...head,
+    placements: Object.fromEntries(
+      Object.entries(head.placements).filter(([device]) => devices.has(device)),
+    ),
+  }
+}
+
+/** The uuids of a set of devices, as placements key them. */
+const deviceUuids = (devices: readonly { readonly _id: string }[]): ReadonlySet<string> =>
+  new Set(devices.map((device) => uuidOf(device._id) ?? device._id))
+
+/**
  * The files of an export.
  *
  * @param project the project's name and client
  * @param devices every device, as stored
  * @param exportedAt ISO 8601, recorded in the manifest
+ * @param layouts every layout, each plan already through the plan import checks (lesson L46);
+ *   each head keeps only the placements of `devices` ({@link placedOnly})
+ * @throws {RangeError} for a head whose uuid is not safe in a path: written, it would name a file
+ *   outside `layouts/`, which a zip tool might extract there and the import refuses
  */
 export function projectArchiveEntries(
   project: ArchivedProject,
   devices: readonly StoredDevice[],
   exportedAt: string,
+  layouts: readonly ArchivedLayout[] = [],
 ): ZipEntry[] {
+  const exported = deviceUuids(devices)
+  const layoutFiles = layouts.flatMap(({ head, plan }) => {
+    const uuid = uuidOf(head._id)
+    if (documentTypeOf(head._id) !== 'layout' || uuid === undefined || !isSafeUuid(uuid)) {
+      throw new RangeError('A layout id is not safe to name a file with.')
+    }
+    return [
+      file(headFile(uuid), placedOnly(headFields(head), exported)),
+      { name: planFile(uuid), data: plan },
+    ]
+  })
   return [
     file(MANIFEST, {
       format: ARCHIVE_FORMAT,
-      version: versionFor(devices),
+      version: versionFor(devices, layouts.length),
       exportedAt,
       devices: devices.length,
+      ...(layouts.length === 0 ? {} : { layouts: layouts.length }),
     }),
     file(PROJECT, {
       name: project.name,
@@ -144,6 +272,7 @@ export function projectArchiveEntries(
         Object.fromEntries(Object.entries(device).filter(([key]) => !NOT_EXPORTED.has(key))),
       ),
     ),
+    ...layoutFiles,
   ]
 }
 
@@ -359,6 +488,61 @@ function readDevice(entry: ZipEntry): {
 }
 
 /**
+ * Pairs each head under `layouts/` with its plan, and reads the heads.
+ *
+ * Only the two shapes the export writes are layout files; anything else under `layouts/` (a
+ * `woven.svg` a tool added, a note) is ignored, as a file outside `devices/` is. Within those
+ * shapes nothing is let go: an id that is not safe in a path, a head that `readLayoutHead`
+ * refuses or whose id is not the one its file name says, and a head or a plan without the other,
+ * each refuse the whole archive. A head's revision and stamp are not in the file, and the
+ * repository writes its own; the read is given stand-ins so it can check the rest.
+ *
+ * Placements are kept only for devices the archive holds ({@link placedOnly}).
+ *
+ * @param devices the uuids of the archive's devices
+ * @throws {ArchiveError} `badLayout`, naming the file; `tooManyLayouts` past
+ *   {@link ARCHIVE_MAX_LAYOUTS}
+ */
+function readLayouts(entries: readonly ZipEntry[], devices: ReadonlySet<string>): ImportedLayout[] {
+  const refuse = (name: string, why: string): never => {
+    throw new ArchiveError('badLayout', `${name}: ${why}`, name)
+  }
+  const heads = new Map<string, ZipEntry>()
+  const plans = new Map<string, ZipEntry>()
+  for (const entry of entries) {
+    const head = HEAD_ENTRY.exec(entry.name)
+    const plan = head === null ? PLAN_ENTRY.exec(entry.name) : null
+    const uuid = (head ?? plan)?.[1]
+    if (uuid === undefined) continue
+    if (!isSafeUuid(uuid)) refuse(entry.name, 'not a layout id.')
+    ;(head === null ? plans : heads).set(uuid, entry)
+  }
+  // Counted before any head is parsed: the bound is on the work, so it comes first.
+  if (Math.max(heads.size, plans.size) > ARCHIVE_MAX_LAYOUTS) {
+    throw new ArchiveError(
+      'tooManyLayouts',
+      `The export holds more than ${ARCHIVE_MAX_LAYOUTS} plans.`,
+    )
+  }
+
+  const layouts: ImportedLayout[] = []
+  for (const [uuid, entry] of heads) {
+    const plan = plans.get(uuid)
+    if (plan === undefined) return refuse(entry.name, 'a plan head without its plan.')
+    const value = parsed(entry)
+    if (!isRecord(value)) return refuse(entry.name, 'not a JSON object.')
+    if (value._id !== `layout:${uuid}`) return refuse(entry.name, 'the id is not its file name.')
+    const read = readLayoutHead({ ...value, _rev: '0-archive', updatedAt: 'archive' })
+    if (read === undefined) return refuse(entry.name, 'not a usable plan head.')
+    layouts.push({ head: placedOnly(headFields(read), devices), plan: plan.data, file: plan.name })
+  }
+  for (const [uuid, entry] of plans) {
+    if (!heads.has(uuid)) refuse(entry.name, 'a plan without its head.')
+  }
+  return layouts
+}
+
+/**
  * Reads an archive's files back into a project and the devices to write.
  *
  * Plans and does not write, like the rest of this package: a refusal leaves nothing behind
@@ -366,10 +550,17 @@ function readDevice(entry: ZipEntry): {
  *
  * @param entries the files, from `readZip`
  * @throws {ArchiveError} for an archive that is not a project, is from a newer version, or holds
- *   a device that does not hold together - the whole import is refused, never half of it
+ *   a device or a layout that does not hold together - the whole import is refused, never half
+ *   of it. A plan's own checks are the caller's (`ui/archive/project-import.ts`).
  */
 export function readProjectArchive(entries: readonly ZipEntry[]): ImportedProject {
   const byName = new Map(entries.map((entry) => [entry.name, entry]))
+  // The export never writes two files with one name (`writeZip` refuses), and zip tools disagree
+  // on which of the two is the file: the import could restore one while a person checking the
+  // archive with another tool reads the other.
+  if (byName.size !== entries.length) {
+    throw new ArchiveError('notAProject', 'The export holds two files with the same name.')
+  }
 
   const manifestEntry = byName.get(MANIFEST)
   const manifest = manifestEntry === undefined ? undefined : parsed(manifestEntry)
@@ -406,5 +597,10 @@ export function readProjectArchive(entries: readonly ZipEntry[]): ImportedProjec
     if (read.refiled) refiled++
   }
 
-  return { project: { name, ...(client === undefined ? {} : { client }) }, devices, refiled }
+  return {
+    project: { name, ...(client === undefined ? {} : { client }) },
+    devices,
+    refiled,
+    layouts: readLayouts(entries, deviceUuids(devices)),
+  }
 }

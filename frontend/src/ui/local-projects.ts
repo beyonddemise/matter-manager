@@ -15,6 +15,7 @@
  */
 
 import {
+  type DrawingContent,
   isLocalOnlyDatabase,
   type KeyState,
   type LocalCache,
@@ -28,6 +29,8 @@ import {
   PROJECT_DOCUMENT_ID,
   type ProjectDocument,
 } from '../domain/documents/project.js'
+import type { Unsaved } from '../domain/documents/types.js'
+import type { LayoutHead } from '../domain/layouts/head.js'
 import { profile } from './composition.js'
 import { PROJECT_DATA_CHANGED } from './current-project.js'
 import { withDestroyLock, withWriteLock } from './db/db-lock.js'
@@ -344,6 +347,21 @@ function unusedName(name: string, taken: ReadonlySet<string>): string {
   }
 }
 
+/** A layout ready to write: its head, and how to make the drawing's content, the plan checked. */
+export interface LayoutToImport {
+  readonly head: Unsaved<LayoutHead>
+  /**
+   * Makes the drawing's content (the woven copy, about 1 KB per marker) when the layout is
+   * written, not before: the import holds one woven copy at a time, never one per layout.
+   */
+  readonly content: () => Promise<DrawingContent>
+}
+
+/** What an import writes: the archive's project and devices, and its layouts made storable. */
+export type ProjectToImport = Omit<ImportedProject, 'layouts'> & {
+  readonly layouts: readonly LayoutToImport[]
+}
+
 /**
  * Creates a local-only project from an import: its database, its `project` document, its
  * devices, and last its index entry.
@@ -353,11 +371,12 @@ function unusedName(name: string, taken: ReadonlySet<string>): string {
  * partial backup as the whole one. So on any failure the database is destroyed and nothing is
  * listed - the import either happened or did not.
  *
- * @param imported the project and devices, from `readProjectArchive`; validated already
+ * @param imported the project, devices and layouts, from `readProjectArchive`, each plan through
+ *   the plan import checks (`ui/archive/project-import.ts`); validated already
  * @returns the new index entry
  */
 export async function importLocalProject(
-  imported: ImportedProject,
+  imported: ProjectToImport,
   deps: LocalProjectDependencies = localProjectDefaults,
 ): Promise<LocalProjectEntry> {
   const account = await deps.account()
@@ -372,8 +391,11 @@ export async function importLocalProject(
     await writeProjectDocument(database, name, imported.project.client)
     // Through the repository, so each device gets this device's `updatedAt` stamp (ADR 0010)
     // rather than whatever the file said.
-    const { devices } = projectRepositories(database, deps.now, keyState)
+    const { devices, layouts } = projectRepositories(database, deps.now, keyState)
     for (const device of imported.devices) await devices.save(device)
+    // Each drawing, then its head (`create`), after the devices: a failure anywhere destroys the
+    // database below, so no plan is restored without the rest of the project, or the reverse.
+    for (const layout of imported.layouts) await layouts.create(layout.head, await layout.content())
     const entry: LocalProjectEntry = {
       dbName,
       name,
