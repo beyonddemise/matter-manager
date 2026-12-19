@@ -58,8 +58,11 @@ interface Interception {
   readonly onBulkDocs?: () => void | Promise<void>
   /** Replaces what `bulkDocs` answers, without changing what it did. */
   readonly bulkDocsResult?: (results: unknown) => unknown
-  /** Handed each change feed as it is opened. */
-  readonly onChanges?: (feed: { emit(event: string, payload: unknown): void }) => void
+  /** Handed each change feed as it is opened, with the options it was opened with. */
+  readonly onChanges?: (
+    feed: { emit(event: string, payload: unknown): void },
+    options: { readonly live?: boolean } | undefined,
+  ) => void
   /** Called before each read of one specific revision; throwing from it fails that read. */
   readonly onGetRevision?: () => void
 }
@@ -76,7 +79,9 @@ function watching(database: PouchDB.Database, interception: Interception): Pouch
     get(target, property, receiver): unknown {
       if (property === 'put' && interception.onPut !== undefined) {
         return async (...args: unknown[]): Promise<unknown> => {
-          await interception.onPut?.()
+          // The sweep's checkpoint is the watch's bookkeeping, not a document: never intercepted.
+          const id = (args[0] as { _id?: string } | undefined)?._id ?? ''
+          if (!id.startsWith('_local/')) await interception.onPut?.()
           return (target.put as (...rest: unknown[]) => Promise<unknown>)(...args)
         }
       }
@@ -103,7 +108,10 @@ function watching(database: PouchDB.Database, interception: Interception): Pouch
       if (property === 'changes' && interception.onChanges !== undefined) {
         return (...args: unknown[]): unknown => {
           const feed = (target.changes as (...rest: unknown[]) => unknown)(...args)
-          interception.onChanges?.(feed as { emit(event: string, payload: unknown): void })
+          interception.onChanges?.(
+            feed as { emit(event: string, payload: unknown): void },
+            args[0] as { readonly live?: boolean } | undefined,
+          )
           return feed
         }
       }
@@ -526,8 +534,28 @@ describe('the change feed', () => {
     }
   })
 
-  it('starts from now rather than re-reading the whole database', async () => {
+  it('sweeps the conflicts that arrived before it started', async () => {
+    // #457: a conflict replicated in while the app was closed is in the database before any
+    // live feed exists, so a feed from `now` never sees it. The sweep on start is what does.
     await conflictingRemarks()
+    expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
+
+    const watch = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
+
+    try {
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      })
+      expect((await stored(three.deviceA, LAMP)).remarks).toHaveLength(2)
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('offers each swept conflict once, and only the conflicted ones', async () => {
+    await conflictingRemarks()
+    const other = documentId('device', '1f0e4d1a-0000-4000-8000-000000000002')
+    await three.deviceA.put({ ...lamp(), _id: other })
 
     const offered: string[] = []
     const watch = watchConflicts(three.deviceA, {
@@ -537,13 +565,189 @@ describe('the change feed', () => {
     })
 
     try {
+      await eventually(async () => {
+        expect(offered).toEqual([LAMP])
+      })
+      // Long enough for a second pass, or the live feed, to offer it again if either would.
       await new Promise((resume) => setTimeout(resume, 50))
+      expect(offered).toEqual([LAMP])
+    } finally {
+      watch.cancel()
+    }
+  })
 
-      // The backlog is the read path's job — every list and every open resolves what it
-      // touches, and the device list is the screen this application opens on. Replaying the
-      // whole change log with `include_docs` at every start would re-read the entire database
-      // on the devices least able to afford it, to find conflicts a read will reach anyway.
-      expect(offered).toEqual([])
+  it('sweeps in batches, so a database larger than one batch is swept whole', async () => {
+    // More documents than one page of the sweep, with the conflict on the last one written: a
+    // sweep that stopped after its first page would never reach it.
+    for (let index = 0; index < 120; index += 1) {
+      await three.deviceA.put({ _id: `note:${index}`, text: String(index) })
+    }
+    await conflictingRemarks()
+
+    const watch = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
+    try {
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      })
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('reports a swept resolution that keeps losing its race, rather than raising it', async () => {
+    // A 409 on every write: the resolver retries a bounded number of times and then raises. The
+    // watch reports it rather than leaving an unhandled rejection behind (which would fail this
+    // file), and the conflict waits for the next change or the next start.
+    await conflictingRemarks()
+    const failures: unknown[] = []
+    const database = watching(three.deviceA, {
+      onPut: () => {
+        throw conflictError()
+      },
+    })
+    const watch = watchConflicts(database, {
+      onConflicted: async (document) => {
+        return conflictResolver(database).resolve(document, mergeDevice as never)
+      },
+      onError: (error) => {
+        failures.push(error)
+      },
+    })
+
+    try {
+      await eventually(async () => {
+        expect(failures).toHaveLength(1)
+      })
+      expect((failures[0] as { status?: number }).status).toBe(409)
+      // Left for the next change: still conflicted, nothing half-written.
+      expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('writes nothing once cancelled during its sweep', async () => {
+    await conflictingRemarks()
+    let writes = 0
+    const database = watching(three.deviceA, {
+      onPut: () => {
+        writes += 1
+      },
+      onBulkDocs: () => {
+        writes += 1
+      },
+    })
+
+    on(database, '2026-08-20T11:00:00.000Z').watchConflicts().cancel()
+    await new Promise((resume) => setTimeout(resume, 50))
+
+    expect(writes).toBe(0)
+    expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
+  })
+
+  it('reads no document on a second start after the first resolved everything', async () => {
+    // Review of #457: a resolved conflict leaves a deleted leaf behind, and `all_docs` lists it
+    // for ever, so a sweep from the beginning re-read every once-conflicted document on every
+    // open. The sweep's checkpoint is what keeps a second start to the ids written since.
+    await conflictingRemarks()
+    const first = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
+    await eventually(async () => {
+      expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+    })
+    await new Promise((resume) => setTimeout(resume, 50))
+    first.cancel()
+
+    const reads: string[] = []
+    const database = new Proxy(three.deviceA, {
+      get(target, property, receiver): unknown {
+        if (property === 'get') {
+          return (id: string, ...rest: unknown[]) => {
+            if (!id.startsWith('_local/')) reads.push(id)
+            return (target.get as (...args: unknown[]) => Promise<unknown>)(id, ...rest)
+          }
+        }
+        const value = Reflect.get(target, property, receiver) as unknown
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const second = on(database, '2026-08-20T11:00:00.000Z').watchConflicts()
+    try {
+      await new Promise((resume) => setTimeout(resume, 100))
+      expect(reads).toEqual([])
+    } finally {
+      second.cancel()
+    }
+  })
+
+  it('sweeps again what a locked start left, once a start may write', async () => {
+    // A locked page must not move the checkpoint past the conflict it could not resolve.
+    await conflictingRemarks()
+    const locked = projectRepositories(three.deviceA, fixedClock('2026-08-20T11:00:00.000Z'), {
+      kind: 'locked',
+    }).watchConflicts()
+    await new Promise((resume) => setTimeout(resume, 100))
+    locked.cancel()
+    expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
+
+    const watch = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
+    try {
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      })
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('sweeps again what a failed start left', async () => {
+    await conflictingRemarks()
+    const failures: unknown[] = []
+    const failing = on(
+      watching(three.deviceA, {
+        onBulkDocs: () => {
+          throw new Error('the disk went away')
+        },
+      }),
+      '2026-08-20T11:00:00.000Z',
+    ).watchConflicts((error) => failures.push(error))
+    await eventually(async () => {
+      expect(failures.length).toBeGreaterThan(0)
+    })
+    await new Promise((resume) => setTimeout(resume, 50))
+    failing.cancel()
+
+    const watch = on(three.deviceA, '2026-08-20T11:00:00.000Z').watchConflicts()
+    try {
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      })
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('leaves alone a keyless conflict carrying ciphertext, as a read does (#333)', async () => {
+    // Device rows replicated in before the project's key wraps: keyless, yet one revision holds
+    // an `enc:` secret. The read path counts that as locked and does not resolve; nor may this.
+    const theirs = await three.deviceB.get(LAMP)
+    await three.deviceB.put({
+      ...theirs,
+      manualCode: 'enc:v1:ciphertext',
+      updatedAt: '2026-08-20T12:00:00.000Z',
+    })
+    await remark(
+      on(three.deviceA, '2026-08-20T10:00:00.000Z'),
+      'Anna wrote this',
+      'Anna',
+      '2026-08-20T10:00:00.000Z',
+    )
+    await reconnect(three)
+    expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
+
+    const watch = on(three.deviceA, '2026-08-20T13:00:00.000Z').watchConflicts()
+    try {
+      await new Promise((resume) => setTimeout(resume, 100))
+      expect((await stored(three.deviceA, LAMP))._conflicts).toHaveLength(1)
     } finally {
       watch.cancel()
     }
@@ -632,8 +836,9 @@ describe('the change feed', () => {
     const failures: unknown[] = []
     let feed: { emit(event: string, payload: unknown): void } | undefined
     const database = watching(three.deviceA, {
-      onChanges: (opened) => {
-        feed = opened
+      onChanges: (opened, options) => {
+        // The live feed, opened once the start-up sweep's pages are read.
+        if (options?.live === true) feed = opened
       },
     })
 
@@ -642,11 +847,98 @@ describe('the change feed', () => {
     })
 
     try {
+      await eventually(async () => {
+        expect(feed).toBeDefined()
+      })
       feed?.emit('error', new Error('the feed died'))
       expect(failures).toEqual([new Error('the feed died')])
     } finally {
       watch.cancel()
     }
+  })
+
+  /**
+   * The device's database with its sweep reads (the non-live `changes`) failing `failing` times,
+   * then working; the live feed is always the real one. Counts the live feeds opened.
+   */
+  function sweepFailing(failing: number) {
+    let failed = 0
+    const live: unknown[] = []
+    const database = new Proxy(three.deviceA, {
+      get(target, property, receiver): unknown {
+        if (property === 'changes') {
+          return (options?: { live?: boolean }) => {
+            if (options?.live === true) live.push(options)
+            else if (failed < failing) {
+              failed += 1
+              return Promise.reject(new Error('the log could not be read'))
+            }
+            return (target.changes as (...args: unknown[]) => unknown)(options)
+          }
+        }
+        const value = Reflect.get(target, property, receiver) as unknown
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    return { database, live }
+  }
+
+  it('reports a failure of the sweep, and retries it', async () => {
+    await conflictingRemarks()
+    const failures: unknown[] = []
+    const { database } = sweepFailing(1)
+
+    const watch = on(database, '2026-08-20T11:00:00.000Z').watchConflicts((error) => {
+      failures.push(error)
+    })
+
+    try {
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      }, 200)
+      expect(failures).toEqual([new Error('the log could not be read')])
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('starts the live feed anyway when the sweep keeps failing', async () => {
+    // A watch whose sweep never succeeds must not sit there "running" while dead: what arrives
+    // from now on is still resolved, and the backlog waits for the next start.
+    const failures: unknown[] = []
+    const { database, live } = sweepFailing(Number.POSITIVE_INFINITY)
+    const watch = on(database, '2026-08-20T11:00:00.000Z').watchConflicts((error) => {
+      failures.push(error)
+    })
+
+    try {
+      await eventually(async () => {
+        expect(live).toHaveLength(1)
+      }, 300)
+      expect(failures.length).toBeGreaterThan(1)
+      await conflictingRemarks()
+      await eventually(async () => {
+        expect((await stored(three.deviceA, LAMP))._conflicts).toBeUndefined()
+      })
+    } finally {
+      watch.cancel()
+    }
+  })
+
+  it('stops retrying a failed sweep once cancelled, and opens no feed', async () => {
+    const { database, live } = sweepFailing(Number.POSITIVE_INFINITY)
+    const failures: unknown[] = []
+    const watch = on(database, '2026-08-20T11:00:00.000Z').watchConflicts((error) => {
+      failures.push(error)
+    })
+    await eventually(async () => {
+      expect(failures).toHaveLength(1)
+    })
+    watch.cancel()
+
+    await new Promise((resume) => setTimeout(resume, 2000))
+    expect(failures).toHaveLength(1)
+    expect(live).toEqual([])
   })
 
   it('writes nothing for an ordinary change', async () => {

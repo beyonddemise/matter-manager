@@ -19,6 +19,7 @@ import {
   type Conflicted,
   type ConflictWatch,
   conflictResolver,
+  DEFERRED,
   type MergeStrategy,
   watchConflicts as watchDatabaseConflicts,
 } from './conflicts.js'
@@ -30,6 +31,7 @@ import {
   mergeReadableHeads,
 } from './layouts.js'
 import {
+  anyRevisionCarriesCiphertext,
   type KeyState,
   type KeyStateProvider,
   keyStateOf,
@@ -55,9 +57,12 @@ export interface ProjectRepositories {
    * revisions), and a drawing keeps CouchDB's winner. A layout head's deletion also deletes the
    * local drawing: the routine pull leaves drawings on the server, so the drawing's own deletion
    * never arrives, and without this the drawing would stay here with nothing pointing at it.
-   * Nothing in the application starts this watch yet (#457), so for now none of this runs there.
-   * And it reads the feed from `since: 'now'`: a deletion that arrived before it started, or
-   * while the project was locked, is not seen again.
+   *
+   * It starts with a sweep of what is already in the database (#457, see `watchConflicts` in
+   * `conflicts.ts`): a conflict or a head's deletion that arrived before the watch started, or
+   * while the project was locked, is found by the next watch to start. Locked or of a newer
+   * schema, the watch writes nothing; that is why the application starts a fresh one when a
+   * project's key state changes (`ui/db/project-database.ts`).
    *
    * @param onError called when a resolution fails; unhandled otherwise
    */
@@ -116,6 +121,17 @@ export function projectRepositories(
     (await keyStateOf(keyState))?.kind !== 'locked' && !(await newerSchema())
 
   /**
+   * Whether a conflict is in the state the read path treats as locked although the project has
+   * no key state yet: keyless, with an `enc:` secret on some revision (#333) — device documents
+   * that replicated in before their project's key wraps. A merge then would pick scalars by
+   * `updatedAt` across ciphertext it cannot read; it waits, and the watch the keys' arrival
+   * restarts resolves it.
+   */
+  const keylessCiphertext = async (document: Conflicted<Revision>): Promise<boolean> =>
+    (await keyStateOf(keyState)) === undefined &&
+    (await anyRevisionCarriesCiphertext(database, document))
+
+  /**
    * The strategy for a changed document, by id. The change feed reports every document down one
    * channel, so the id is what says which type it is — through `core`'s own prefix table rather
    * than a literal here, because a second copy of "what a device id looks like" is a copy that
@@ -145,11 +161,14 @@ export function projectRepositories(
       return watchDatabaseConflicts(database, {
         onConflicted: async (document: Conflicted<Revision>) => {
           const merge = strategyFor(document._id)
-          if (merge === undefined || !(await mayWrite())) return undefined
+          // Not ours to merge, ever: handled, so the sweep's checkpoint moves past it.
+          if (merge === undefined) return undefined
+          if (!(await mayWrite()) || (await keylessCiphertext(document))) return DEFERRED
           return resolver.resolve(document, merge)
         },
         onDeleted: async (id: string) => {
-          if (documentTypeOf(id) !== 'layout' || !(await mayWrite())) return undefined
+          if (documentTypeOf(id) !== 'layout') return undefined
+          if (!(await mayWrite())) return DEFERRED
           return layouts.dropDrawing(id)
         },
         ...(onError === undefined ? {} : { onError }),

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   type DrawingFetch,
+  type KeyState,
   ProjectLockedError,
   ProjectNeedsUpdateError,
   type ProjectRepositories,
@@ -890,6 +891,45 @@ describe('conflicts', () => {
     await syncOnce(three.deviceA, three.server)
     await routinePull(three.deviceB, three.server)
     expect(await stored(three.deviceB, LAYOUT)).toBeUndefined()
+
+    await eventually(async () => {
+      expect(await stored(three.deviceB, DRAWING)).toBeUndefined()
+    })
+  })
+
+  it('drops the drawing of a head deleted before the watch started, by its sweep', async () => {
+    // #457: the deletion replicated in while the app was closed, so no live feed ever reports
+    // it. The sweep on start is the only thing left that can.
+    const head = await on(three.deviceA).layouts.get(LAYOUT)
+    if (head === undefined) throw new Error('no head')
+    await on(three.deviceA).layouts.remove(head, noServer)
+    await syncOnce(three.deviceA, three.server)
+    await routinePull(three.deviceB, three.server)
+    expect(await stored(three.deviceB, DRAWING)).toBeDefined()
+
+    watches.push(on(three.deviceB).watchConflicts())
+
+    await eventually(async () => {
+      expect(await stored(three.deviceB, DRAWING)).toBeUndefined()
+    })
+  })
+
+  it('drops the drawing a locked project kept, once a watch starts unlocked', async () => {
+    // The deletion arrives while the project is locked, and the locked watch leaves it alone
+    // (every write is refused locked). The watch the unlock restarts sweeps it up.
+    let state: KeyState | undefined = { kind: 'locked' }
+    const repositories = projectRepositories(three.deviceB, fixedClock(T2), () => state)
+    watches.push(repositories.watchConflicts())
+    const head = await on(three.deviceA).layouts.get(LAYOUT)
+    if (head === undefined) throw new Error('no head')
+    await on(three.deviceA).layouts.remove(head, noServer)
+    await syncOnce(three.deviceA, three.server)
+    await routinePull(three.deviceB, three.server)
+    await new Promise((resume) => setTimeout(resume, 50))
+    expect(await stored(three.deviceB, DRAWING)).toBeDefined()
+
+    state = undefined
+    watches.push(repositories.watchConflicts())
 
     await eventually(async () => {
       expect(await stored(three.deviceB, DRAWING)).toBeUndefined()

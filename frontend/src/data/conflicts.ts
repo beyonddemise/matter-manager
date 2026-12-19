@@ -247,14 +247,22 @@ export interface ConflictWatch {
   cancel(): void
 }
 
+/**
+ * What a callback answers to say it **left** a document for later rather than handling it: the
+ * project is locked, of a newer schema, or keyless with ciphertext (#333). The sweep's checkpoint
+ * does not move past a document left this way, so the next watch to start offers it again. Any
+ * other answer, `undefined` included, means handled.
+ */
+export const DEFERRED = false
+
 /** What a watch reports. */
 export interface WatchOptions {
-  /** Called for each changed document that has conflicts. */
+  /** Called for each changed document that has conflicts. Answers {@link DEFERRED} to leave it. */
   readonly onConflicted: (document: Conflicted<Revision>) => Promise<unknown>
   /**
    * Called for each document whose deletion arrives (the winning revision deleted), by id. A
    * layout head's deletion is how a drawing, which the routine pull leaves on the server, learns
-   * it has nothing left pointing at it (#143).
+   * it has nothing left pointing at it (#143). Answers {@link DEFERRED} to leave it.
    */
   readonly onDeleted?: (id: string) => Promise<unknown>
   /** Called when a resolution fails, or the feed does. Unhandled otherwise. */
@@ -262,13 +270,65 @@ export interface WatchOptions {
 }
 
 /**
- * Resolves conflicts as replication delivers them.
+ * How many changes one page of the start-up sweep reads.
+ *
+ * The sweep reads revision ids only, never bodies, so a page is small; paging at all is so that
+ * a large project is walked in bounded steps a cancel can stop between, rather than in one
+ * answer the size of the database.
+ */
+const SWEEP_BATCH = 100
+
+/**
+ * How many times the sweep is tried before the watch goes live without it, and the pause before
+ * the first retry, doubled before each one after. A sweep that fails is usually storage having
+ * a bad moment; a sweep that keeps failing must not leave a watch that looks running and
+ * handles nothing, so after the last attempt the live feed starts anyway and the backlog waits
+ * for the next start.
+ */
+const SWEEP_ATTEMPTS = 3
+const SWEEP_RETRY_MS = 200
+
+/**
+ * Where a database's sweep checkpoint is kept: a `_local` document, so it never replicates and
+ * never appears in the change feed it describes.
+ */
+export const SWEEP_CHECKPOINT_ID = '_local/conflict-sweep'
+
+/**
+ * Resolves conflicts as replication delivers them, after one sweep of what arrived since the
+ * last watch had handled everything.
  *
  * ADR 0010: conflict resolution must run on **every** change event, not only on user-visible
  * edits. A conflict is created by replication, asynchronously, long after the write that caused
  * it — often on a device whose user is doing nothing at all. Resolving only on read would leave
  * the merge undone until somebody happened to open that device, and leave `_conflicts`
  * accumulating in the meantime.
+ *
+ * **The sweep (#457).** A live feed only reports what arrives while it runs, so what replicated
+ * in while the app was closed, while another project was open, or while this one was locked
+ * would never be looked at again: a conflict left for a read that may never come, and a deleted
+ * layout head whose drawing (megabytes of SVG) stays behind for good. So the watch first walks
+ * the change log, {@link SWEEP_BATCH} changes at a time, with `style: 'all_docs'` and **without
+ * bodies**. A document with one leaf is passed over for the cost of its id; one with several is
+ * read (with `conflicts: true`) and offered. A deleted winner is offered to `onDeleted`. The
+ * live feed then starts from the sequence the sweep ended on, so nothing written in between is
+ * missed.
+ *
+ * **The checkpoint.** `all_docs` lists deleted leaves too, and PouchDB says which leaves are
+ * deleted only by reading a body, so a document that was ever conflicted keeps "several leaves"
+ * for good. Swept from the beginning every time, each of them would be read on every open. So
+ * the walk starts from a checkpoint ({@link SWEEP_CHECKPOINT_ID}), and the checkpoint moves only
+ * past changes that were all **handled**: none failed and none was {@link DEFERRED}. A locked
+ * page, a newer schema or a failure leaves it where it is, so the next watch offers that
+ * document again — and nothing is skipped meanwhile either, because any later conflict or
+ * deletion is a later change. The live feed moves it too, each time its queue empties, so the
+ * merge this watch itself wrote is not read again by the next one.
+ *
+ * Documents are handled one at a time, in the sweep and the live feed alike, so the watch never
+ * runs more than one resolution beside the user's own work, and "everything up to here was
+ * handled" is a statement about an order. Resolution is idempotent, which is what makes offering
+ * a document twice harmless: one merged by somebody else meanwhile reads back unconflicted and
+ * writes nothing.
  *
  * It does **not** reach a deletion that lost. A deleted leaf loses to a live one whatever its
  * generation, and a deleted losing branch is reported in neither `_conflicts` nor the change
@@ -277,49 +337,198 @@ export interface WatchOptions {
  * "deleted here, edited there" always resolves as *the edit survives*, which loses the deletion
  * and loses nothing anybody wrote.
  *
- * `since: 'now'` rather than from the beginning — the existing backlog is what a read resolves,
- * and re-scanning the whole database on every start would cost most on the devices that can
- * afford it least.
+ * Every failure, of the sweep, the feed, the checkpoint or one resolution, goes to `onError`;
+ * one document's failure does not stop the watch, and nothing is left as an unhandled rejection.
+ * A sweep that fails is retried ({@link SWEEP_ATTEMPTS}) from the last page it finished; one that
+ * never succeeds is given up, and the live feed starts from `now` with the checkpoint held, so
+ * new changes are still resolved and the next start sweeps what this one could not.
  */
 export function watchConflicts(database: PouchDB.Database, options: WatchOptions): ConflictWatch {
-  const feed = database.changes({
-    live: true,
-    since: 'now',
-    include_docs: true,
-    conflicts: true,
-  })
+  let cancelled = false
+  let feed: PouchDB.Core.Changes<object> | undefined
+  /** False from the first change left unhandled: the checkpoint stays put for this watch. */
+  let advancing = true
+  let checkpointRev: string | undefined
+  /** How far the sweep got: the checkpoint once read, then each finished page's end. */
+  let progress: string | number | undefined
+  /** Ends a retry's pause early, on cancel. */
+  let wake: (() => void) | undefined
 
-  feed.on('change', (change) => {
-    if (change.deleted === true) {
+  const report = (error: unknown): void => {
+    options.onError?.(error)
+  }
+
+  /** Hands one change to its callback; answers whether it was handled. */
+  const dispatch = async (
+    id: string,
+    deleted: boolean,
+    document?: Conflicted<Revision>,
+  ): Promise<boolean> => {
+    if (deleted) {
       // A deleted winner carries no conflicts worth resolving (see above), so this is the whole
       // of what a deletion is reported for.
-      const onDeleted = options.onDeleted
-      if (onDeleted !== undefined) {
-        void Promise.resolve()
-          .then(() => onDeleted(change.id))
-          .catch((error: unknown) => {
-            options.onError?.(error)
-          })
-      }
-      return
+      return (await options.onDeleted?.(id)) !== DEFERRED
     }
-    const document = change.doc as Conflicted<Revision> | undefined
-    if (document === undefined || (document._conflicts ?? []).length === 0) return
-    void Promise.resolve(options.onConflicted(document)).catch((error: unknown) => {
-      options.onError?.(error)
-    })
-  })
+    if (document === undefined || (document._conflicts ?? []).length === 0) return true
+    return (await options.onConflicted(document)) !== DEFERRED
+  }
 
-  feed.on('error', (error: unknown) => {
-    options.onError?.(error)
-  })
+  /** Runs one document's work to the end: a failure is reported, never raised, and unhandled. */
+  const settle = async (work: () => Promise<boolean>): Promise<boolean> => {
+    try {
+      return await work()
+    } catch (error) {
+      report(error)
+      return false
+    }
+  }
+
+  /** The document with its conflicts, or `undefined` when it went away since it was listed. */
+  const conflicted = async (id: string): Promise<Conflicted<Revision> | undefined> => {
+    try {
+      return (await database.get(id, { conflicts: true })) as unknown as Conflicted<Revision>
+    } catch (error) {
+      if (isMissing(error)) return undefined
+      throw error
+    }
+  }
+
+  /** Where the last watch stopped having handled everything; the beginning if none did. */
+  const readCheckpoint = async (): Promise<string | number> => {
+    try {
+      const stored = await database.get<{ readonly seq: string | number }>(SWEEP_CHECKPOINT_ID)
+      checkpointRev = stored._rev
+      return stored.seq
+    } catch (error) {
+      if (isMissing(error)) return 0
+      throw error
+    }
+  }
+
+  /** Moves the checkpoint to `seq` if everything before it, and this, was handled. */
+  const advance = async (handled: boolean, seq: string | number): Promise<void> => {
+    advancing &&= handled
+    if (!advancing || cancelled) return
+    try {
+      const { rev } = await database.put({
+        _id: SWEEP_CHECKPOINT_ID,
+        seq,
+        ...(checkpointRev === undefined ? {} : { _rev: checkpointRev }),
+      })
+      checkpointRev = rev
+    } catch (error) {
+      // Another tab's watch moved it meanwhile (a 409), or storage failed. Either way this watch
+      // stops moving it; the next one re-reads it and offers at most a little twice.
+      advancing = false
+      if (!isConflict(error)) report(error)
+    }
+  }
+
+  /** Walks the change log from the checkpoint; answers the sequence the live feed starts from. */
+  const sweep = async (): Promise<string | number> => {
+    // A retry carries on from the last page finished rather than starting over.
+    progress ??= await readCheckpoint()
+    let since = progress
+    for (;;) {
+      const page: PouchDB.Core.ChangesResponse<object> = await database.changes({
+        since,
+        limit: SWEEP_BATCH,
+        style: 'all_docs',
+      })
+      let handled = true
+      for (const change of page.results) {
+        if (cancelled) return since
+        // One leaf is no conflict, and costs nothing more than its id. Several are read, as
+        // a deleted leaf beside a live one is listed too and only the read can tell.
+        if (change.deleted === true) {
+          handled = (await settle(() => dispatch(change.id, true))) && handled
+        } else if (change.changes.length > 1) {
+          handled =
+            (await settle(async () => dispatch(change.id, false, await conflicted(change.id)))) &&
+            handled
+        }
+      }
+      if (page.results.length > 0) await advance(handled, page.last_seq)
+      since = page.last_seq
+      progress = since
+      if (page.results.length < SWEEP_BATCH) return since
+    }
+  }
+
+  /** Follows the live feed, one change at a time, moving the checkpoint when it catches up. */
+  const listen = (since: string | number | 'now'): void => {
+    let queue = Promise.resolve()
+    let waiting = 0
+    let handled = true
+    feed = database.changes({ live: true, since, include_docs: true, conflicts: true })
+    feed.on('change', (change) => {
+      waiting += 1
+      queue = queue.then(async () => {
+        waiting -= 1
+        if (cancelled) return
+        handled =
+          (await settle(() =>
+            dispatch(
+              change.id,
+              change.deleted === true,
+              change.doc as unknown as Conflicted<Revision> | undefined,
+            ),
+          )) && handled
+        // Written once the queue is empty rather than per change: a pull of a hundred
+        // documents is one checkpoint write, not a hundred.
+        if (waiting === 0) {
+          await advance(handled, change.seq)
+          handled = true
+        }
+      })
+    })
+    feed.on('error', report)
+  }
+
+  /** A pause that {@link ConflictWatch.cancel} cuts short. */
+  const pause = (milliseconds: number): Promise<void> =>
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, milliseconds)
+      wake = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+
+  /** The sweep, retried, then the live feed — from where the sweep ended, or `now` without it. */
+  const start = async (): Promise<void> => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const since = await sweep()
+        if (!cancelled) listen(since)
+        return
+      } catch (error) {
+        report(error)
+        if (cancelled) return
+        if (attempt >= SWEEP_ATTEMPTS) {
+          // Given up: live from `now`, so the backlog is not read body by body through the feed,
+          // and the checkpoint held, so the next start still sweeps it.
+          advancing = false
+          listen('now')
+          return
+        }
+        await pause(SWEEP_RETRY_MS * 2 ** (attempt - 1))
+        if (cancelled) return
+      }
+    }
+  }
+
+  void start()
 
   return {
-    // Straight through to PouchDB, which tolerates being cancelled twice — asserted in
-    // `conflict-resolver.test.ts`, since a page teardown and a sign-out can both do it. A guard
-    // here would be a branch no test could distinguish from its absence.
+    // PouchDB tolerates a feed being cancelled twice — asserted in `conflict-resolver.test.ts`,
+    // since a page teardown and a sign-out can both do it. The flag stops a sweep or a queue
+    // still running at its next document, and stops the feed from being opened at all if the
+    // sweep has not finished yet.
     cancel: () => {
-      feed.cancel()
+      cancelled = true
+      wake?.()
+      feed?.cancel()
     },
   }
 }

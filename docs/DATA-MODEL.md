@@ -946,6 +946,18 @@ it.
 
 `core` owns the strategies; `data` applies them on every change event.
 
+Where they are applied: on every read, and by a watch on the open project's database
+([#457](https://github.com/beyonddemise/matter-manager-ui/issues/457)). The watch first sweeps
+the change log for what arrived while it was not running, then follows the live feed. It reads
+only revision ids and opens a document only when it has more than one leaf. The sweep starts
+from a checkpoint in `_local/conflict-sweep` (`{ seq }`). The checkpoint moves only past changes
+that were all handled, so a conflict the watch had to leave is offered again by the next start.
+A deleted layout head also drops its local drawing. The watch writes nothing while the project
+is locked, or keyless with an `enc:` secret on any revision (#333, as the read path). It is
+restarted when the key state becomes unlocked. A sweep that fails is retried twice with a
+backoff. After that the live feed starts from now and the checkpoint stays put, so the next
+start sweeps the backlog. A read-only member's project gets no watch.
+
 | Shape | Strategy |
 |---|---|
 | `remarks` | Union by `id`, sorted by `createdAt`. Nothing is discarded. |

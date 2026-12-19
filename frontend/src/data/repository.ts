@@ -189,6 +189,27 @@ function carriesCiphertext(revision: object): boolean {
 }
 
 /**
+ * Whether the winner or any losing revision of a document carries an `enc:` secret: what makes a
+ * keyless document read as locked (#333). Shared by the read path and the conflict watch, so the
+ * two cannot disagree about when a keyless project may be merged. A losing revision already gone
+ * is no evidence either way.
+ */
+export async function anyRevisionCarriesCiphertext(
+  database: PouchDB.Database,
+  document: Conflicted<object & { readonly _id: string }>,
+): Promise<boolean> {
+  if (carriesCiphertext(document)) return true
+  for (const rev of document._conflicts ?? []) {
+    try {
+      if (carriesCiphertext(await database.get(document._id, { rev }))) return true
+    } catch (error) {
+      if (!isMissing(error)) throw error
+    }
+  }
+  return false
+}
+
+/**
  * Whether a document must be read as locked under the key state in hand. The pure half of the
  * rule — the revision that was read; `repository` adds the losing revisions (see there).
  *
@@ -307,15 +328,7 @@ export function repository<T extends Revision>(
     state: KeyState | undefined,
   ): Promise<boolean> => {
     if (state !== undefined) return revisionReadsLocked(document, state)
-    if (carriesCiphertext(document)) return true
-    for (const rev of document._conflicts ?? []) {
-      try {
-        if (carriesCiphertext(await database.get(document._id, { rev }))) return true
-      } catch (error) {
-        if (!isMissing(error)) throw error
-      }
-    }
-    return false
+    return anyRevisionCarriesCiphertext(database, document)
   }
 
   /**

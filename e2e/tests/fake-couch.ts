@@ -41,6 +41,16 @@ export class FakeCouch {
   }
 
   /**
+   * The live leaves of one document: one when it has no conflict, more while it has. What a
+   * CouchDB `_conflicts` would list, plus the winner; deleted leaves are not counted.
+   */
+  liveLeaves(dbName: string, id: string): number {
+    const tree = this.database(dbName).docs.get(id)
+    if (tree === undefined) return 0
+    return [...tree.leaves].filter((rev) => tree.bodies.get(rev)?._deleted !== true).length
+  }
+
+  /**
    * Writes a new document as the server itself would — the escrow re-wrap the backend puts into
    * a project database. Generation 1, so only for an id nobody has written yet.
    */
