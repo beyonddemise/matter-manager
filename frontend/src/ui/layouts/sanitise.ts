@@ -45,9 +45,10 @@ export const PLAN_MAX_ELEMENTS = 100_000
 /**
  * Limits counted in the text, in one scan before it is parsed ({@link markupProblem}).
  *
- * **Why these three, and why before parsing.** WebKit's XML parser takes time proportional to
- * what it has already parsed for each new one of them, and none is an element, so the element
- * limit does not count them. Each one alone, in a plan under the 2 MiB limit, took seconds to
+ * **Why these four, and why before parsing.** WebKit's XML parser takes time proportional to
+ * what it has already parsed for each new one of them (for namespace declarations, to the
+ * declarations in scope for each element), and none is an element, so the element limit does
+ * not count them. Each one alone, in a plan under the 2 MiB limit, took seconds to
  * minutes to parse in Safari, on every render of every replica the plan reached; only the text,
  * before the parser sees it, can stop the cost. Elements, text, character references, long
  * values and nesting parse in linear time in both engines, which a test holds at 2 MiB in
@@ -56,14 +57,22 @@ export const PLAN_MAX_ELEMENTS = 100_000
  * | Construct | Limit | WebKit, before the limit |
  * |---|---|---|
  * | Comments and processing instructions, the XML declaration aside | 2,000 | 40,000 adjacent: 1.0 s; with whitespace between: 11.3 s |
- * | CDATA sections | 100 | 50,000: 2.0 s; 100,000: 7.8 s; 174,000: 19.7 s |
+ * | CDATA sections | 1,000 | 50,000: 2.0 s; 100,000: 7.8 s; 174,000: 19.7 s |
  * | Attributes on one start tag, `xmlns` declarations included | 1,000 | 80,000: 1.6 s; 238,000: 14.4 s; 134,000 declarations: 2.8 s |
+ * | Namespace declarations (`xmlns`, `xmlns:*`) in the whole document | 200 | 60 nested groups of 1,000, then 95,000 elements (1.3 MB): 1.8 s; then 270,000: 4.3 s |
  *
- * A drawing program writes a handful of comments, a CDATA section per stylesheet, and tens of
- * attributes on a tag. The scan can overcount (text inside a comment that looks like a CDATA
+ * A drawing program writes a handful of comments, tens of attributes on a tag, and 3 to 10
+ * namespace declarations (Inkscape 6 to 8, Illustrator about 10). Illustrator's "preserve
+ * editing capabilities" stores its `i:pgf` data as a CDATA section per 5.5 kB or so: 48 in
+ * 266 kB among 20 public files, so about 380 at 2 MiB, under the CDATA limit. The scan can overcount (text inside a comment that looks like a CDATA
  * section is not one) but never undercount, which costs a real plan nothing.
  */
-export const PLAN_MARKUP_LIMITS = { comments: 2_000, cdata: 100, attributes: 1_000 } as const
+export const PLAN_MARKUP_LIMITS = {
+  comments: 2_000,
+  cdata: 1_000,
+  attributes: 1_000,
+  namespaces: 200,
+} as const
 
 /** The deepest a plan may nest, counting the root as level 1. */
 export const PLAN_MAX_DEPTH = 64
@@ -95,6 +104,7 @@ export type PlanProblem =
   | { readonly kind: 'too-many-comments' }
   | { readonly kind: 'too-many-cdata' }
   | { readonly kind: 'too-many-attributes' }
+  | { readonly kind: 'too-many-namespaces' }
   | { readonly kind: 'too-deep'; readonly depth: number }
   | { readonly kind: 'no-geometry' }
   | { readonly kind: 'use-cycle' }
@@ -649,16 +659,23 @@ const refuse = (problem: PlanProblem): SanitisedPlan => ({ ok: false, problem })
 /**
  * The first of {@link PLAN_MARKUP_LIMITS} the text exceeds, or `undefined`. One pass: from each
  * `<` to the end of what it opens, a comment, processing instruction or CDATA section skipped
- * whole, a tag walked with its quoted values skipped, counting its `=` as attributes. Text
- * between is jumped with `indexOf`. Markup left unterminated ends the scan: the parser refuses
+ * whole, a tag walked with its quoted values skipped, counting its `=` as attributes and, when
+ * the name before it is `xmlns` or `xmlns:*`, as namespace declarations. Text between is jumped
+ * with `indexOf`. Markup left unterminated ends the scan: the parser refuses
  * it as malformed.
  */
 function markupProblem(
   text: string,
-): 'too-many-comments' | 'too-many-cdata' | 'too-many-attributes' | undefined {
+):
+  | 'too-many-comments'
+  | 'too-many-cdata'
+  | 'too-many-attributes'
+  | 'too-many-namespaces'
+  | undefined {
   const limits = PLAN_MARKUP_LIMITS
   let comments = /^\uFEFF?<\?xml\s/.test(text) ? -1 : 0
   let cdata = 0
+  let namespaces = 0
   for (let at = text.indexOf('<'); at !== -1; ) {
     let end: number
     if (text.startsWith('<!--', at)) {
@@ -680,6 +697,10 @@ function markupProblem(
           if (i === -1) break
         } else if (c === '=') {
           attributes += 1
+          if (isNamespaceDeclaration(text, at, i)) {
+            namespaces += 1
+            if (namespaces > limits.namespaces) return 'too-many-namespaces'
+          }
           if (attributes > limits.attributes) return 'too-many-attributes'
         } else if (c === '>') {
           end = i
@@ -693,6 +714,24 @@ function markupProblem(
     at = text.indexOf('<', end + 1)
   }
   return undefined
+}
+
+/**
+ * Whether the attribute whose `=` is at `equals`, in the tag opened at `tag`, is named `xmlns` or
+ * `xmlns:*`. Walks back over the spaces before the `=`, then the name, which stops at a space,
+ * quote or `=`. /why: those stops make the walks of one tag cover disjoint stretches of it, so
+ * the scan stays linear however many `=` a tag holds.
+ */
+function isNamespaceDeclaration(text: string, tag: number, equals: number): boolean {
+  let end = equals
+  while (end > tag + 1 && text.charCodeAt(end - 1) <= 0x20) end -= 1
+  let start = end
+  while (start > tag + 1) {
+    const c = text[start - 1]
+    if (c === '"' || c === "'" || c === '=' || text.charCodeAt(start - 1) <= 0x20) break
+    start -= 1
+  }
+  return text.startsWith('xmlns', start) && (end - start === 5 || text[start + 5] === ':')
 }
 
 const emptyCounts = (): RemovedCounts => ({

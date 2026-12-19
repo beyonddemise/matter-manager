@@ -554,12 +554,44 @@ describe('the security review of #367', () => {
       expect(markup).not.toMatch(/<!--|<\?x/)
     })
 
-    it('more than 100 CDATA sections', () => {
-      fast(plan(`<style>${'<![CDATA[]]>'.repeat(101)}</style>`), 'too-many-cdata')
+    it('more than 1,000 CDATA sections', () => {
+      fast(plan(`<style>${'<![CDATA[]]>'.repeat(1_001)}</style>`), 'too-many-cdata')
       fast(plan(`<g>${'<![CDATA[]]>'.repeat(170_000)}</g>`), 'too-many-cdata')
+      // Illustrator's `i:pgf` editing data is a CDATA section per 5.5 kB or so: 48 in a 266 kB
+      // file, so about 380 in a plan of the full 2 MiB.
       expect(
-        clean(plan(`<style>${'<![CDATA[.a{fill:red}]]>'.repeat(100)}</style>`)).svg,
+        clean(plan(`<style>${'<![CDATA[.a{fill:red}]]>'.repeat(1_000)}</style>`)).svg,
       ).toBeDefined()
+    })
+
+    /**
+     * The review of #477: WebKit's cost per element grows with the namespace declarations in
+     * scope, and nesting adds them up, so a per-tag limit does not bound them. 60 nested groups
+     * of 1,000 declarations each, then 95,000 elements: 1.3 MB, accepted after 1.8 s in WebKit.
+     * Inkscape declares 6 to 8, Illustrator about 10.
+     */
+    it('more than 200 namespace declarations in the document', () => {
+      const declarations = (n: number, from = 0) =>
+        Array.from({ length: n }, (_, i) => ` xmlns:n${from + i}="u"`).join('')
+      fast(
+        plan(Array.from({ length: 201 }, (_, i) => `<g${declarations(1, i)}/>`).join('')),
+        'too-many-namespaces',
+      )
+      fast(
+        plan(
+          `${Array.from({ length: 60 }, (_, i) => `<g${declarations(1_000, i * 1_000)}>`).join('')}` +
+            `${'<g/>'.repeat(95_000)}${'</g>'.repeat(60)}`,
+        ),
+        'too-many-namespaces',
+      )
+      fast(
+        plan(
+          `<g${Array.from({ length: 201 }, () => ' xmlns="http://www.w3.org/2000/svg"').join('')}/>`,
+        ),
+        'too-many-namespaces',
+      )
+      // The root's two and 198 more are fine; `xmlnsx` and `data-xmlns` are no declarations.
+      expect(clean(plan(`<g${declarations(198)} xmlnsx="1" data-xmlns = "1"/>`)).svg).toBeDefined()
     })
 
     it('more than 1,000 attributes on one start tag, namespace declarations included', () => {
@@ -567,7 +599,8 @@ describe('the security review of #367', () => {
         Array.from({ length: n }, (_, i) => ` ${name}${i}="1"`).join('')
       fast(plan(`<g${attributes(1_001)}/>`), 'too-many-attributes')
       fast(plan(`<g${attributes(150_000, 'a')}/>`), 'too-many-attributes')
-      fast(plan(`<g${attributes(1_001, 'xmlns:n')}/>`), 'too-many-attributes')
+      // Declarations are attributes too, though the document's limit on them comes first.
+      fast(plan(`<g${attributes(1_001, 'xmlns:n')}/>`), 'too-many-namespaces')
       // Quoted values are skipped: `=`, quotes and `>` inside them count for nothing.
       const quoted = Array.from({ length: 1_000 }, (_, i) => ` data-q${i}='a=b "c=d" > e'`)
       expect(clean(plan(`<g${quoted.join('')}/>`)).svg).toBeDefined()
@@ -609,10 +642,29 @@ describe('the security review of #367', () => {
       ['a long style attribute', filled('a', (inner) => plan(`<g style="fill: ${inner}"/>`))],
       ['a long stylesheet', filled('.a{fill:red}', (inner) => plan(`<style>${inner}</style>`))],
       ['deep nesting', nested(Math.floor(SIZE / 7))],
-      ['1,000 attributes on each of many tags', filled(`<g${' a="1"'.repeat(1_000)}/>`)],
       [
-        '100 CDATA sections and 2,000 comments among elements',
-        plan(`${'<![CDATA[x]]>'.repeat(100)}${'<!---->'.repeat(2_000)}${'<g/>'.repeat(400_000)}`),
+        '1,000 distinct attributes on each of many tags',
+        filled(`<g${Array.from({ length: 1_000 }, (_, i) => ` a${i}="1"`).join('')}/>`),
+      ],
+      [
+        '1,000 CDATA sections and 2,000 comments among elements',
+        plan(
+          `${'<![CDATA[x]]> '.repeat(1_000)}${'<!----> '.repeat(2_000)}${'<g/>'.repeat(400_000)}`,
+        ),
+      ],
+      [
+        'the 200 namespace declarations allowed, in scope of every element',
+        plan(
+          `${Array.from({ length: 18 }, (_, i) => `<g${Array.from({ length: 11 }, (_, j) => ` xmlns:n${i * 11 + j}="u"`).join('')}>`).join('')}` +
+            `${'<g/>'.repeat(450_000)}${'</g>'.repeat(18)}`,
+        ),
+      ],
+      [
+        'the review of #477: 60,000 declarations in scope (refused)',
+        plan(
+          `${Array.from({ length: 60 }, (_, i) => `<g${Array.from({ length: 1_000 }, (_, j) => ` xmlns:n${i * 1_000 + j}="u"`).join('')}>`).join('')}` +
+            `${'<g/>'.repeat(95_000)}${'</g>'.repeat(60)}`,
+        ),
       ],
     ])('%s', (_label, text) => {
       expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(PLAN_MAX_BYTES)
