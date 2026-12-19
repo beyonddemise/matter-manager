@@ -2644,6 +2644,76 @@
   <source>This project’s plans make the archive larger than <x id="0" equiv-text="${megabytes}"/> MB. Remove or simplify a large plan, then try again. Nothing was downloaded.</source>
   <target>Die Pläne dieses Projekts machen das Archiv größer als <x id="0" equiv-text="${megabytes}"/> MB. Entfernen oder vereinfachen Sie einen großen Plan und versuchen Sie es dann erneut. Es wurde nichts heruntergeladen.</target>
 </trans-unit>
+<trans-unit id="sc0bef59d836c7264">
+  <source>The room outlines you changed on this plan have not been saved. If you leave, the changes are lost.</source>
+  <target>Die Raumumrisse, die Sie auf diesem Plan geändert haben, sind nicht gespeichert. Wenn Sie die Seite verlassen, gehen die Änderungen verloren.</target>
+</trans-unit>
+<trans-unit id="sb5e5ef0a028774e8">
+  <source>The outlines were not saved.</source>
+  <target>Die Umrisse wurden nicht gespeichert.</target>
+</trans-unit>
+<trans-unit id="s481a152fe8b4a60c">
+  <source>There is no shape to outline a room with there.</source>
+  <target>Dort gibt es keine Form, die einen Raum umreißen kann.</target>
+</trans-unit>
+<trans-unit id="s712292e69625097f">
+  <source>The room outlines are saved.</source>
+  <target>Die Raumumrisse sind gespeichert.</target>
+</trans-unit>
+<trans-unit id="sc620bf9e0f383b99">
+  <source>Outline rooms</source>
+  <target>Räume umreißen</target>
+</trans-unit>
+<trans-unit id="sf28a3d0c0b74f992">
+  <source>Choose a room, then click its shape on the plan or choose the shape in the list. Choosing the room’s own shape again takes its outline off. Escape leaves without saving.</source>
+  <target>Wählen Sie einen Raum und klicken Sie dann auf seine Form im Plan, oder wählen Sie die Form in der Liste. Wählen Sie die Form des Raums erneut, wird sein Umriss entfernt. Escape beendet ohne Speichern.</target>
+</trans-unit>
+<trans-unit id="sa20e64a9d793bc25">
+  <source>The outlines were not saved. Try again.</source>
+  <target>Die Umrisse wurden nicht gespeichert. Versuchen Sie es erneut.</target>
+</trans-unit>
+<trans-unit id="sb79c9f5497116109">
+  <source>Room to outline</source>
+  <target>Raum, der umrissen wird</target>
+</trans-unit>
+<trans-unit id="s3a2b6363f2670757">
+  <source>Save outlines</source>
+  <target>Umrisse speichern</target>
+</trans-unit>
+<trans-unit id="s666536f6a0bc0a36">
+  <source>Shapes on the plan</source>
+  <target>Formen im Plan</target>
+</trans-unit>
+<trans-unit id="sa6ab97932d475c22">
+  <source>Shape <x id="0" equiv-text="${index + 1}"/>, <x id="1" equiv-text="${room}"/></source>
+  <target>Form <x id="0" equiv-text="${index + 1}"/>, <x id="1" equiv-text="${room}"/></target>
+  <note from="lit-localize">A shape of a plan, by number, and the room it outlines.</note>
+</trans-unit>
+<trans-unit id="s3bc96b1de09c9c44">
+  <source>Shape <x id="0" equiv-text="${index + 1}"/></source>
+  <target>Form <x id="0" equiv-text="${index + 1}"/></target>
+  <note from="lit-localize">A shape of a plan, by number.</note>
+</trans-unit>
+<trans-unit id="s409e99637cae1ff7">
+  <source><x id="0" equiv-text="${room}"/> is no longer outlined.</source>
+  <target><x id="0" equiv-text="${room}"/> ist nicht mehr umrissen.</target>
+  <note from="lit-localize">Announced when a room’s outline is taken off a plan.</note>
+</trans-unit>
+<trans-unit id="s13ea9b5def20ff97">
+  <source><x id="0" equiv-text="${room}"/> is outlined by shape <x id="1" equiv-text="${number}"/>.</source>
+  <target><x id="0" equiv-text="${room}"/> ist durch Form <x id="1" equiv-text="${number}"/> umrissen.</target>
+  <note from="lit-localize">Announced when a shape of a plan is chosen as a room’s outline.</note>
+</trans-unit>
+<trans-unit id="s67354ec4640ea67c">
+  <source><x id="0" equiv-text="${moved}"/>, in <x id="1" equiv-text="${roomName(room.room)}"/></source>
+  <target><x id="0" equiv-text="${moved}"/>, in <x id="1" equiv-text="${roomName(room.room)}"/></target>
+  <note from="lit-localize">Appended to a move while placing: the outlined room the marker is now in.</note>
+</trans-unit>
+<trans-unit id="s6682c53533c82529">
+  <source>Devices in <x id="0" equiv-text="${outline.room}"/></source>
+  <target>Geräte in <x id="0" equiv-text="${outline.room}"/></target>
+  <note from="lit-localize">The name of a room’s label on a plan, a link to the devices in it.</note>
+</trans-unit>
 </body>
 </file>
 </xliff>

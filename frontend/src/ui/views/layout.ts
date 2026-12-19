@@ -1,8 +1,11 @@
 import '@awesome.me/webawesome-pro/dist/components/dropdown/dropdown.js'
 import '@awesome.me/webawesome-pro/dist/components/dropdown-item/dropdown-item.js'
+import '@awesome.me/webawesome-pro/dist/components/option/option.js'
+import '@awesome.me/webawesome-pro/dist/components/select/select.js'
 import '../layouts/plan-canvas.js'
 import { msg, str, updateWhenLocaleChanges } from '@lit/localize'
-import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit'
+import { html, LitElement, nothing, type PropertyValues, svg, type TemplateResult } from 'lit'
+import { ifDefined } from 'lit/directives/if-defined.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from 'lit/directives/style-map.js'
 import type { DrawingFetch, ProjectRepositories, StoredDrawing } from '../../data/index.js'
@@ -10,14 +13,23 @@ import {
   documentId,
   drawingIdOf,
   isSafeUuid,
+  isWithinRoom,
   type LayoutHead,
   layoutDevices,
+  liveOutlines,
+  markerOffset,
+  outlinesAfter,
   type PlacedDevice,
   type PlanPosition,
   placementsAfter,
   planPercent,
   pointOnPlan,
+  type RoomOutline,
+  roomPathKey,
+  roomsOf,
+  type ShapePath,
   type StoredDevice,
+  splitRoomPath,
   uuidOf,
 } from '../../domain/index.js'
 import { drawingFetch } from '../composition.js'
@@ -35,6 +47,15 @@ import {
   type LayoutFile,
   offerSvgDownload,
 } from '../layouts/export.js'
+import { OutlineSession } from '../layouts/outline-session.js'
+import {
+  eligibleShapes,
+  outlineAt,
+  type ShapeOverlay,
+  shapeAtPoint,
+  shapeLabelPoint,
+  shapeOverlay,
+} from '../layouts/outline-shapes.js'
 import { PlacingSession } from '../layouts/placing-session.js'
 import type { PlanCanvas } from '../layouts/plan-canvas.js'
 import { deleteNeedsConnectionText } from '../layouts/plan-messages.js'
@@ -45,6 +66,7 @@ import type { LeaveDialog } from './leave-dialog.js'
 import './leave-dialog.js'
 import { projectLine } from './project-line.js'
 import { roomBreadcrumb } from './room-breadcrumb.js'
+import { devicesInRoomHref } from './room-filter.js'
 
 /**
  * Where the picture of a layout stands. The head is local, so the page itself never waits for
@@ -97,6 +119,14 @@ const DRAG_ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'] as const
  * **A stale woven copy is regenerated when a writer opens the layout** (spec, *Who writes
  * what*), never per move: a plan can be 1 MB and every revision stores it again.
  *
+ * **Room outlines** (#464, spec *Room outlines*): in view mode each outlined room is tinted on
+ * the plan, in an overlay outside the canvas's shadow root, and labelled with a link to its
+ * devices; tapping the outline follows the same link. **Outline rooms** is a mode for writers, not
+ * while placing: choose a room, then click a shape or activate it in the numbered list of eligible
+ * shapes (the keyboard path; focusing an entry highlights its shape). Escape leaves without
+ * saving; Save writes the drawing, then the head, as placing does. While placing, each
+ * announcement names the outlined room under the marker.
+ *
  * **Export** (spec, *Export*) is the ⋯ menu beside the title, for everyone who can see the plan,
  * locked projects included: the plan with devices, woven again in memory, and the original plan,
  * sanitised again. See `ui/layouts/export.ts`.
@@ -123,6 +153,8 @@ export class LayoutView extends LitElement implements LeaveGuard {
     busy: { state: true },
     refused: { state: true },
     session: { state: true },
+    outlining: { state: true },
+    highlighted: { state: true },
     announcement: { state: true },
     saving: { state: true },
     saveFailure: { state: true },
@@ -155,6 +187,10 @@ export class LayoutView extends LitElement implements LeaveGuard {
   declare refused: WriteRefusal | 'storage' | 'offline' | undefined
   /** The placing session, while the page is in placing mode; `undefined` in view mode. */
   declare session: PlacingSession | undefined
+  /** The outline session, while the page outlines rooms (#464); `undefined` otherwise. */
+  declare outlining: OutlineSession | undefined
+  /** The shape highlighted on the plan while outlining: the list entry with focus or pointer. */
+  declare highlighted: ShapePath | undefined
   /** What the placing live region says: the last move, in words. */
   declare announcement: string
   declare saving: boolean
@@ -184,6 +220,8 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.busy = false
     this.refused = undefined
     this.session = undefined
+    this.outlining = undefined
+    this.highlighted = undefined
     this.announcement = ''
     this.saving = false
     this.saveFailure = undefined
@@ -280,6 +318,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.refused = undefined
     this.exportFailure = undefined
     this.endPlacing()
+    this.endOutlining()
     void this.readHead(generation).then((found) => {
       if (found && generation === this.generation) void this.openPicture(generation)
     })
@@ -466,24 +505,30 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.session?.endDrag((event as PointerEvent).pointerId)
   }
 
-  /** Whether leaving now would lose a move that Save has not written. */
+  /** Whether leaving now would lose a move, or an outline, that Save has not written. */
   holdsInput(): boolean {
-    return this.session?.changed === true
+    return this.session?.changed === true || this.outlining?.changed === true
   }
 
   /** Asks whether to leave with unsaved moves: Stay has the focus, so nothing goes by reflex. */
   async confirmLeave(): Promise<boolean> {
     const dialog = this.querySelector<LeaveDialog>('leave-dialog')
     if (dialog === null) return true
-    dialog.message = msg(
-      'The devices you moved on this plan have not been saved. If you leave, the moves are lost.',
-    )
+    dialog.message =
+      this.outlining === undefined
+        ? msg(
+            'The devices you moved on this plan have not been saved. If you leave, the moves are lost.',
+          )
+        : msg(
+            'The room outlines you changed on this plan have not been saved. If you leave, the changes are lost.',
+          )
     return (await dialog.ask()) === 'discard'
   }
 
-  /** Lets the moves go, as the shell leaves the page. */
+  /** Lets the moves and outlines go, as the shell leaves the page. */
   release(): void {
     this.endPlacing()
+    this.endOutlining()
   }
 
   /** Nothing to restore: the page has no history entries of its own. */
@@ -545,10 +590,17 @@ export class LayoutView extends LitElement implements LeaveGuard {
     }
     const { across, down } = planPercent(head.viewBox, at)
     const percent = new Intl.NumberFormat(getLocale(), { style: 'percent' })
-    const where = msg(
+    const moved = msg(
       str`${name}, ${percent.format(across / 100)} across, ${percent.format(down / 100)} down`,
       { desc: 'Announced after each move while placing: how far across and down the plan.' },
     )
+    const room = this.outlineUnder(head, at)
+    const where =
+      room === undefined
+        ? moved
+        : msg(str`${moved}, in ${roomName(room.room)}`, {
+            desc: 'Appended to a move while placing: the outlined room the marker is now in.',
+          })
     // An arrow that cannot move the marker would otherwise leave the text unchanged, and a live
     // region says nothing when its text does not change: the key would seem to do nothing.
     this.announcement = atEdge
@@ -641,6 +693,10 @@ export class LayoutView extends LitElement implements LeaveGuard {
    * to dragging (WCAG 2.5.7), so placing never requires a drag.
    */
   private onPlanClick(head: LayoutHead, event: MouseEvent): void {
+    if (this.outlining !== undefined) {
+      this.onOutlineClick(head, event)
+      return
+    }
     const session = this.openSession()
     const uuid = session?.selected
     if (session === undefined || uuid === undefined) return
@@ -683,21 +739,29 @@ export class LayoutView extends LitElement implements LeaveGuard {
   }
 
   /**
-   * Saves the moves: the drawing, with `woven.svg` regenerated, then the head (spec, *Placing*).
+   * Writes a change of the head: the drawing, with `woven.svg` regenerated, then the head (spec,
+   * *Placing*). The one write behind Save positions and Save outlines.
    *
    * Drawing first, so a head is never newer than the copy woven from it: if the head's write then
    * fails, the copy is merely ahead, and the next open regenerates it. Both are written on top of
-   * a fresh read: the head and the devices may have changed by replication while placing, and a
-   * write with the revision read when placing began would be refused as a conflict.
+   * a fresh read: the head and the devices may have changed by replication meanwhile, and a write
+   * with the revision read when the mode began would be refused as a conflict.
    *
    * The drawing is fetched first when online, best effort, so the regenerated copy is written on
    * top of the server's latest revision rather than beside it (spec, *Fetching a drawing on
    * demand*).
+   *
+   * @param change the head to write, from the fresh head and devices and the save's moment
+   * @param done what the page does once both are written, with the head as saved
+   * @param said what the live region says then
    */
-  private async savePlacing(): Promise<void> {
-    const session = this.session
+  private async writeHead(
+    change: (fresh: LayoutHead, devices: readonly StoredDevice[], at: string) => LayoutHead,
+    done: () => void,
+    said: string,
+  ): Promise<void> {
     const id = this.layoutId()
-    if (session === undefined || id === undefined || this.saving) return
+    if (id === undefined || this.saving) return
     const generation = this.generation
     const layouts = this.repos().layouts
     this.saving = true
@@ -715,12 +779,9 @@ export class LayoutView extends LitElement implements LeaveGuard {
         layouts.drawing(id),
       ])
       if (generation !== this.generation) return
-      // Deleted on another device meanwhile: there is no head left to save the moves into.
+      // Deleted on another device meanwhile: there is no head left to save the change into.
       if (fresh === undefined) throw new Error('The layout is gone.')
-      const next: LayoutHead = {
-        ...fresh,
-        placements: placementsAfter(fresh, session.changes, new Date().toISOString(), devices),
-      }
+      const next = change(fresh, devices, new Date().toISOString())
       const copy = drawing === undefined ? undefined : await wovenCopy(drawing.plan, next, devices)
       if (drawing !== undefined && copy !== undefined && copy.wovenFrom !== drawing.wovenFrom) {
         await layouts.saveWoven(drawing, copy.woven, copy.wovenFrom)
@@ -729,13 +790,132 @@ export class LayoutView extends LitElement implements LeaveGuard {
       if (generation !== this.generation) return
       this.head = saved
       this.devices = devices
-      this.endPlacing()
-      this.announcement = msg('The positions are saved.')
+      done()
+      this.announcement = said
     } catch (error) {
       if (generation === this.generation) this.saveFailure = writeRefusalOf(error) ?? 'storage'
     } finally {
       this.saving = false
     }
+  }
+
+  /** Saves the moves of the placing session (spec, *Placing*). */
+  private savePlacing(): Promise<void> {
+    const session = this.session
+    if (session === undefined) return Promise.resolve()
+    return this.writeHead(
+      (fresh, devices, at) => ({
+        ...fresh,
+        placements: placementsAfter(fresh, session.changes, at, devices),
+      }),
+      () => this.endPlacing(),
+      msg('The positions are saved.'),
+    )
+  }
+
+  // ---- Room outlines (#464) -----------------------------------------------------------------
+
+  /** The plan as the canvas renders it, for geometry; `undefined` until it is shown. */
+  private shownPlan(): SVGSVGElement | undefined {
+    return this.plan === 'shown'
+      ? this.querySelector<PlanCanvas>('mm-plan-canvas')?.plan
+      : undefined
+  }
+
+  /** The outlined room a point of the plan lies in, the smallest where outlines nest. */
+  private outlineUnder(head: LayoutHead, at: PlanPosition): RoomOutline | undefined {
+    const root = this.shownPlan()
+    return root === undefined ? undefined : outlineAt(root, liveOutlines(head), at.x, at.y)
+  }
+
+  /**
+   * The rooms a writer may outline on this plan: the rooms inside the plan's room (`roomsOf`, one
+   * spelling each), and any room already outlined that no device or plan is filed in any more.
+   */
+  private outlineRooms(head: LayoutHead): readonly string[] {
+    const rooms = roomsOf(this.devices, displayOrder(), [head])
+      .map((room) => room.spellings[0])
+      .filter((room) => isWithinRoom(room, head.room))
+    const keys = new Set(rooms.map(roomPathKey))
+    const outlined = liveOutlines(head)
+      .map((outline) => outline.room)
+      .filter((room) => !keys.has(roomPathKey(room)))
+    return [...rooms, ...outlined]
+  }
+
+  private startOutlining(head: LayoutHead): void {
+    const [first] = this.outlineRooms(head)
+    if (first === undefined) return
+    this.outlining = new OutlineSession(first)
+    this.highlighted = undefined
+    this.announcement = ''
+    this.saveFailure = undefined
+  }
+
+  /** Back to view mode, every unsaved outline dropped, the leave question withdrawn. */
+  private endOutlining(): void {
+    if (this.outlining === undefined) return
+    this.querySelector<LeaveDialog>('leave-dialog')?.withdraw()
+    this.outlining = undefined
+    this.highlighted = undefined
+    this.saveFailure = undefined
+  }
+
+  /** Escape leaves the mode without saving, unless it is closing the room picker. */
+  private onOutlineKey(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || this.outlining === undefined) return
+    if ((event.target as Element).closest('wa-select') !== null) return
+    event.preventDefault()
+    this.endOutlining()
+    this.announcement = msg('The outlines were not saved.')
+    void this.updateComplete.then(() =>
+      this.querySelector<HTMLElement>('[data-outline-rooms]')?.focus(),
+    )
+  }
+
+  /** Outlines the chosen room with a shape, or takes its outline off; says which. */
+  private chooseShape(head: LayoutHead, shape: ShapePath, number: number): void {
+    const outlining = this.saving ? undefined : this.outlining
+    if (outlining === undefined) return
+    const room = outlining.room
+    this.announcement =
+      outlining.choose(head, shape) === 'cleared'
+        ? msg(str`${room} is no longer outlined.`, {
+            desc: 'Announced when a room’s outline is taken off a plan.',
+          })
+        : msg(str`${room} is outlined by shape ${number}.`, {
+            desc: 'Announced when a shape of a plan is chosen as a room’s outline.',
+          })
+    this.requestUpdate()
+  }
+
+  /** A click on the plan while outlining: the smallest eligible shape under it. */
+  private onOutlineClick(head: LayoutHead, event: MouseEvent): void {
+    const root = this.shownPlan()
+    const at = this.pointerPosition(head, event)
+    if (root === undefined || at === undefined) return
+    const shape = shapeAtPoint(root, at.x, at.y)
+    if (shape === undefined) {
+      this.announcement = msg('There is no shape to outline a room with there.')
+      return
+    }
+    const key = shape.join('/')
+    const number = eligibleShapes(root).findIndex(({ path }) => path.join('/') === key) + 1
+    this.chooseShape(head, shape, number)
+  }
+
+  /** Saves the outlines of the session: the drawing, with `data-mm-room` woven, then the head. */
+  private saveOutlines(): Promise<void> {
+    const outlining = this.outlining
+    if (outlining === undefined) return Promise.resolve()
+    return this.writeHead(
+      (fresh, _devices, at) => ({
+        ...fresh,
+        outlines: outlinesAfter(fresh, outlining.changes, at),
+      }),
+      () => this.endOutlining(),
+      msg('The room outlines are saved.'),
+    )
   }
 
   override render(): TemplateResult {
@@ -762,7 +942,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
     const { placed, unplaced } = layoutDevices(shown, this.devices, displayOrder())
 
     return html`
-      <div class="wa-stack wa-gap-l">
+      <div class="wa-stack wa-gap-l" @keydown=${(event: KeyboardEvent) => this.onOutlineKey(event)}>
         <div class="wa-stack wa-gap-3xs">
           <a class="app-back" href="#/rooms">${msg('Back to rooms')}</a>
           <div class="wa-split wa-align-items-center wa-gap-s">
@@ -793,7 +973,9 @@ export class LayoutView extends LitElement implements LeaveGuard {
    * the file would not show the moves yet to be saved. The icon names the menu (WCAG 4.1.2).
    */
   private renderActions(): TemplateResult | typeof nothing {
-    if (this.plan !== 'shown' || this.session !== undefined) return nothing
+    if (this.plan !== 'shown' || this.session !== undefined || this.outlining !== undefined) {
+      return nothing
+    }
     return html`
       <wa-dropdown
         data-layout-actions
@@ -841,13 +1023,26 @@ export class LayoutView extends LitElement implements LeaveGuard {
    * how to place, in placing mode.
    */
   private renderPlacingBar(head: LayoutHead): TemplateResult | typeof nothing {
+    if (this.outlining !== undefined) return this.renderOutlineBar(head)
     if (this.session === undefined) {
       return this.plan === 'shown' && projectIsEditable()
-        ? html`<div class="wa-cluster">
+        ? html`<div class="wa-cluster wa-gap-s">
             <wa-button data-place-devices appearance="outlined" @click=${() => this.startPlacing(head)}>
               <wa-icon slot="start" name="map"></wa-icon>
               ${msg('Place devices')}
             </wa-button>
+            ${
+              this.outlineRooms(head).length === 0
+                ? nothing
+                : html`<wa-button
+                    data-outline-rooms
+                    appearance="outlined"
+                    @click=${() => this.startOutlining(head)}
+                  >
+                    <wa-icon slot="start" name="draw-polygon"></wa-icon>
+                    ${msg('Outline rooms')}
+                  </wa-button>`
+            }
           </div>`
         : nothing
     }
@@ -907,7 +1102,11 @@ export class LayoutView extends LitElement implements LeaveGuard {
                 @click=${(event: MouseEvent) => this.onPlanClick(head, event)}
               >
                 <mm-plan-canvas .label=${head.title}></mm-plan-canvas>
-                <div class="app-plan-markers" ?hidden=${this.plan !== 'shown'}>
+                ${this.renderOutlines(head)}
+                <div
+                  class="app-plan-markers"
+                  ?hidden=${this.plan !== 'shown' || this.outlining !== undefined}
+                >
                   ${repeat(
                     placed,
                     // Keyed by device: a rename or deletion arriving mid-drag reorders the
@@ -1030,6 +1229,177 @@ export class LayoutView extends LitElement implements LeaveGuard {
   }
 
   /**
+   * The outlined rooms over the plan (#464): an `<svg>` with the plan's `viewBox`, outside the
+   * canvas's shadow root so the plan's CSS cannot hide or fake it, drawing a copy of each outline's
+   * geometry; and a label per room.
+   *
+   * In view mode the label is a link to the room's devices and a tap on the outline follows it.
+   * The drawing is `aria-hidden`: the label is the room's one entry for assistive technology and
+   * the keyboard. While placing or outlining nothing here takes a pointer, so a click reaches the
+   * plan. While outlining, the shape whose list entry has focus is highlighted.
+   */
+  private renderOutlines(head: LayoutHead): TemplateResult | typeof nothing {
+    const root = this.shownPlan()
+    if (root === undefined) return nothing
+    const outlines = this.outlining?.outlines(head) ?? liveOutlines(head)
+    const drawn = outlines.flatMap((outline) => {
+      const overlay = shapeOverlay(root, outline.shape)
+      const centre = shapeLabelPoint(root, outline.shape)
+      return overlay === undefined || centre === undefined ? [] : [{ outline, overlay, centre }]
+    })
+    const highlight =
+      this.outlining === undefined || this.highlighted === undefined
+        ? undefined
+        : shapeOverlay(root, this.highlighted)
+    if (drawn.length === 0 && highlight === undefined) return nothing
+    const linked = this.session === undefined && this.outlining === undefined
+    return html`<div class="app-plan-outlines" ?data-linked=${linked}>
+      <svg
+        viewBox=${head.viewBox.join(' ')}
+        preserveAspectRatio="xMidYMid meet"
+        aria-hidden="true"
+        @click=${(event: MouseEvent) => {
+          const room = (event.target as Element).closest('[data-outline-room]')
+          if (linked && room !== null) {
+            window.location.hash = devicesInRoomHref(room.getAttribute('data-outline-room') ?? '')
+          }
+        }}
+      >
+        ${drawn.map(({ outline, overlay }) => outlineShape(overlay, outline.room))}
+        ${highlight === undefined ? nothing : outlineShape(highlight, undefined)}
+      </svg>
+      ${drawn.map(({ outline, centre }) => {
+        const { left, top } = markerOffset(head.viewBox, centre.x, centre.y)
+        const place = styleMap({ left: `${left}%`, top: `${top}%` })
+        return linked
+          ? html`<a
+              class="app-plan-outline-label"
+              data-outline-label
+              href=${devicesInRoomHref(outline.room)}
+              aria-label=${msg(str`Devices in ${outline.room}`, {
+                desc: 'The name of a room’s label on a plan, a link to the devices in it.',
+              })}
+              title=${outline.room}
+              style=${place}
+            >${roomName(outline.room)}</a>`
+          : html`<span class="app-plan-outline-label" aria-hidden="true" style=${place}
+              >${roomName(outline.room)}</span
+            >`
+      })}
+    </div>`
+  }
+
+  /**
+   * Outline rooms, in place of Place devices: how it works, the room to outline, Save and Cancel.
+   */
+  private renderOutlineBar(head: LayoutHead): TemplateResult {
+    const outlining = this.outlining as OutlineSession
+    const rooms = this.outlineRooms(head)
+    return html`
+      <div class="wa-stack wa-gap-s" data-outline-bar>
+        <p class="app-empty">
+          ${msg('Choose a room, then click its shape on the plan or choose the shape in the list. Choosing the room’s own shape again takes its outline off. Escape leaves without saving.')}
+        </p>
+        ${
+          this.saveFailure === undefined
+            ? nothing
+            : html`<wa-callout variant="danger" data-placing-failure>
+                <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+                ${
+                  this.saveFailure === 'storage'
+                    ? msg('The outlines were not saved. Try again.')
+                    : refusedChangeMessage(this.saveFailure)
+                }
+              </wa-callout>`
+        }
+        <wa-select
+          class="app-outline-room"
+          data-outline-room-picker
+          label=${msg('Room to outline')}
+          value=${String(Math.max(0, rooms.indexOf(outlining.room)))}
+          @change=${(event: Event) => {
+            const chosen = rooms[Number((event.target as HTMLInputElement).value)]
+            if (chosen !== undefined) outlining.room = chosen
+            this.requestUpdate()
+          }}
+        >
+          ${rooms.map((room, index) => html`<wa-option value=${String(index)}>${room}</wa-option>`)}
+        </wa-select>
+        <div class="wa-cluster wa-gap-s">
+          <wa-button
+            data-save-outlines
+            variant="brand"
+            ?loading=${this.saving}
+            ?disabled=${!outlining.changed}
+            @click=${() => void this.saveOutlines()}
+          >
+            <wa-icon slot="start" name="check"></wa-icon>
+            ${msg('Save outlines')}
+          </wa-button>
+          <wa-button
+            data-cancel-outlines
+            appearance="outlined"
+            ?disabled=${this.saving}
+            @click=${() => this.endOutlining()}
+          >
+            <wa-icon slot="start" name="xmark"></wa-icon>
+            ${msg('Cancel')}
+          </wa-button>
+        </div>
+      </div>
+    `
+  }
+
+  /**
+   * The keyboard's way to outline (#464): every eligible shape of the plan, numbered in document
+   * order, as a button saying which room it outlines. Shapes have no names, so a number and a
+   * highlight on the plan while the entry has focus or the pointer stand in for one.
+   */
+  private renderShapeList(head: LayoutHead): TemplateResult {
+    const root = this.shownPlan()
+    const outlines = this.outlining?.outlines(head) ?? []
+    const shapes = root === undefined ? [] : eligibleShapes(root)
+    const roomOf = (path: ShapePath) =>
+      outlines.find((outline) => outline.shape.join('/') === path.join('/'))?.room
+    return html`
+      <aside class="wa-stack wa-gap-m app-layout-devices">
+        <section class="wa-stack wa-gap-xs" data-outline-shapes>
+          <h2 class="app-layout-heading">${msg('Shapes on the plan')}</h2>
+          <ol
+            class="app-plain-list wa-stack wa-gap-2xs app-outline-shapes"
+            @pointerleave=${() => {
+              this.highlighted = undefined
+            }}
+          >
+            ${shapes.map(({ path }, index) => {
+              const room = roomOf(path)
+              const show = () => {
+                this.highlighted = path
+              }
+              return html`<li @focusin=${show} @pointerenter=${show}>
+                <wa-button
+                  size="s"
+                  appearance=${room === undefined ? 'plain' : 'outlined'}
+                  data-shape=${path.join('/')}
+                  @click=${() => this.chooseShape(head, path, index + 1)}
+                >
+                  ${
+                    room === undefined
+                      ? msg(str`Shape ${index + 1}`, { desc: 'A shape of a plan, by number.' })
+                      : msg(str`Shape ${index + 1}, ${room}`, {
+                          desc: 'A shape of a plan, by number, and the room it outlines.',
+                        })
+                  }
+                </wa-button>
+              </li>`
+            })}
+          </ol>
+        </section>
+      </aside>
+    `
+  }
+
+  /**
    * The same devices as ordinary links, so anyone who cannot use the picture loses nothing. While
    * placing, each is a Place or Move button instead: the keyboard's way onto the plan.
    */
@@ -1038,6 +1408,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
     placed: readonly PlacedDevice[],
     unplaced: readonly StoredDevice[],
   ): TemplateResult {
+    if (this.outlining !== undefined) return this.renderShapeList(head)
     const entry = (device: StoredDevice, onPlan: boolean) => {
       const uuid = uuidOf(device._id) ?? ''
       const name = shownName(device)
@@ -1133,6 +1504,33 @@ export class LayoutView extends LitElement implements LeaveGuard {
       </wa-dialog>
     `
   }
+}
+
+/** The last segment of a room's path: what a plan labels the room with ("Kitchen"). */
+function roomName(room: string): string {
+  return splitRoomPath(room).at(-1) ?? room
+}
+
+/**
+ * One outline's shape in the overlay: a copy of its geometry, by name, inside a group carrying
+ * its transform. Attribute bindings, so a value is never markup. Tagged with its room, or as the
+ * highlight when `room` is `undefined`.
+ */
+function outlineShape({ tag, geometry, transform }: ShapeOverlay, room: string | undefined) {
+  const at = (name: string) => ifDefined(geometry[name])
+  const tagged = ifDefined(room)
+  const highlight = room === undefined
+  const shape =
+    tag === 'rect'
+      ? svg`<rect x=${at('x')} y=${at('y')} width=${at('width')} height=${at('height')} rx=${at('rx')} ry=${at('ry')} data-outline-room=${tagged} ?data-outline-highlight=${highlight}></rect>`
+      : tag === 'circle'
+        ? svg`<circle cx=${at('cx')} cy=${at('cy')} r=${at('r')} data-outline-room=${tagged} ?data-outline-highlight=${highlight}></circle>`
+        : tag === 'ellipse'
+          ? svg`<ellipse cx=${at('cx')} cy=${at('cy')} rx=${at('rx')} ry=${at('ry')} data-outline-room=${tagged} ?data-outline-highlight=${highlight}></ellipse>`
+          : tag === 'polygon'
+            ? svg`<polygon points=${at('points')} data-outline-room=${tagged} ?data-outline-highlight=${highlight}></polygon>`
+            : svg`<path d=${at('d')} data-outline-room=${tagged} ?data-outline-highlight=${highlight}></path>`
+  return svg`<g transform=${transform}>${shape}</g>`
 }
 
 customElements.define('layout-view', LayoutView)

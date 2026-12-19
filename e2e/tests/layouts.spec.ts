@@ -3,8 +3,8 @@ import type { Page } from '@playwright/test'
 import { expect, goOffline, openSignedIn, PAYLOAD, recordDevice, test } from './fixtures'
 
 /**
- * Plans (#143, spec *Test plan*, E2E): importing one, placing devices on it by keyboard, opening
- * it again offline, and exporting it.
+ * Plans (#143, spec *Test plan*, E2E): importing one, placing devices on it by keyboard, outlining
+ * a room on it (#464), opening it again offline, and exporting it.
  *
  * What this proves is the part no unit test can: the shipped bundle imports a plan and saves a
  * placement, and an installed application draws both again with the network gone. That needs the
@@ -132,6 +132,32 @@ test('devices placed by keyboard stay on the plan offline, and export with it', 
   await page.locator('[data-save-placing]').click()
   await expect(page.locator('[data-place-devices]')).toBeVisible()
 
+  // Outline the kitchen (#464): its room from the picker, its shape from the numbered list, the
+  // keyboard's way. The kitchen is the plan's first rect, shape 1.
+  await page.locator('[data-outline-rooms]').click()
+  await expect(page.locator('[data-outline-bar]')).toBeVisible()
+  await page.locator('[data-outline-room-picker]').click()
+  await page.getByRole('option', { name: 'Ground Floor/Kitchen' }).click()
+  await page.getByRole('button', { name: 'Shape 1', exact: true }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-placing-status]')).toHaveText(
+    'Ground Floor/Kitchen is outlined by shape 1.',
+  )
+  await page.locator('[data-save-outlines]').click()
+  await expect(page.locator('[data-outline-bar]')).toBeHidden()
+  await expect(page.getByRole('link', { name: 'Devices in Ground Floor/Kitchen' })).toBeVisible()
+
+  // A move inside the outline is announced with its room; Cancel keeps the saved position.
+  await page.locator('[data-place-devices]').click()
+  await page.getByRole('button', { name: /^Move ?: Kitchen light$/ }).focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.locator('[data-placing-status]')).toHaveText(
+    'Kitchen light, 39% across, 40% down, in Kitchen',
+  )
+  await page.locator('[data-cancel-placing]').click()
+  await expect(page.locator('[data-place-devices]')).toBeVisible()
+
   await goOffline(context)
   await page.reload()
 
@@ -150,6 +176,9 @@ test('devices placed by keyboard stay on the plan offline, and export with it', 
   expect(woven.text).toContain('<title>Kitchen light</title>')
   expect(woven.text).toContain('<title>Hall sensor</title>')
   expect(woven.text).toContain('id="e2e-wall"')
+  // The outlined shape names its room, and only that shape (#464).
+  expect(woven.text).toMatch(/<rect [^>]*data-mm-room="Ground Floor\/Kitchen"/)
+  expect(woven.text.match(/<rect [^>]*data-mm-room=/g)).toHaveLength(1)
   // No setup code in any form: neither the QR payload nor an 11-digit manual code.
   expect(woven.text).not.toContain(PAYLOAD)
   expect(woven.text).not.toMatch(/\d{11}/)

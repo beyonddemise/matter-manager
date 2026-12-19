@@ -101,6 +101,15 @@ export class PlanCanvas extends HTMLElement {
     return result
   }
 
+  /**
+   * The plan shown, as rendered, or `undefined` when none is: for geometry the page asks of the
+   * drawing itself (room outlines, #464), never to change it.
+   */
+  get plan(): SVGSVGElement | undefined {
+    const root = this.#root.firstElementChild
+    return root instanceof SVGSVGElement ? root : undefined
+  }
+
   /** Shows nothing. */
   clear(): void {
     this.#root.replaceChildren()
