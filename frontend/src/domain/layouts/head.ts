@@ -97,6 +97,14 @@ const isOutline = (value: unknown): value is Outline =>
     : value.removed === undefined && isShapePath(value.shape))
 
 /**
+ * The most outline entries, tombstones included, a head is read with (review of #472). A plan
+ * has one per room, and no house has a thousand rooms on one plan; without a bound, an archive
+ * or a replica could drive unbounded work through every read, merge and export. Past it the
+ * entries first by code point are kept, so every replica keeps the same ones.
+ */
+const MAX_OUTLINES = 1_000
+
+/**
  * The outlines of a head as read: `undefined` when it has none, or none that is a map, and
  * otherwise only the entries keyed by a usable room path and of a usable form.
  *
@@ -106,11 +114,14 @@ const isOutline = (value: unknown): value is Outline =>
  */
 function readOutlines(value: unknown): Readonly<Record<string, Outline>> | undefined {
   if (!isRecord(value)) return undefined
-  return Object.fromEntries(
-    Object.entries(value).filter(
-      ([room, entry]) => roomPathProblem(room) === null && isOutline(entry),
-    ),
-  ) as Readonly<Record<string, Outline>>
+  const usable = Object.entries(value).filter(
+    ([room, entry]) => roomPathProblem(room) === null && isOutline(entry),
+  )
+  const kept =
+    usable.length <= MAX_OUTLINES
+      ? usable
+      : usable.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, MAX_OUTLINES)
+  return Object.fromEntries(kept) as Readonly<Record<string, Outline>>
 }
 
 /**

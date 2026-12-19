@@ -165,8 +165,12 @@ const ANIMATIONS = new Set([
   'discard',
 ])
 
-/** Elements that put something on the screen. A plan with none of them is refused. */
-const DRAWABLE = 'path, rect, circle, ellipse, line, polyline, polygon, text, image, use'
+/**
+ * Elements that put something on the screen. A plan with none of them is refused. A `<use>`
+ * counts only while it has a reference: one that reached nothing is kept, emptied, for stable
+ * child indexes (#464), and draws nothing (CodeRabbit on #472).
+ */
+const DRAWABLE = 'path, rect, circle, ellipse, line, polyline, polygon, text, image, use[*|href]'
 
 /**
  * The DOMPurify configuration, on top of its SVG and SVG-filter profiles.
@@ -455,8 +459,13 @@ const PRESENTATION_ATTRIBUTES = new Set([
  * as CSS: shapes need a size and a `transform=`, while the root's size is its holder's business
  * and a transformed root leaves its box (re-review of #367: `transform="scale(50)"` on the root
  * covered the page). Inside the root, a transform moves content within a box that clips it.
+ *
+ * `transform-origin` is not kept at all (CodeRabbit on #472): with it, a shape's matrix is no
+ * longer its transforms alone, and a room outline is drawn and hit from that matrix. Resolving
+ * a percentage or keyword origin needs the reference box; drawing programs bake the origin into
+ * `transform` instead.
  */
-const INNER_ONLY_ATTRIBUTES = new Set(['transform', 'transform-origin'])
+const INNER_ONLY_ATTRIBUTES = new Set(['transform'])
 
 /**
  * Whether a presentation attribute may stay: the CSS property allow-list, the same one
@@ -494,6 +503,16 @@ const VIEWPORT_UNIT = /\d(?:[sld]?v(?:w|h|i|b|min|max))\b/i
 
 /** Selectors that reach out of the plan's shadow root, onto its host or beyond. */
 const ESCAPING_SELECTOR = /:host|::slotted|::part/i
+
+/**
+ * Selectors naming one of our `data-mm-` attributes (CodeRabbit on #472). The woven copy tags
+ * an outlined shape with `data-mm-room`, an attribute the plan never had, so such a rule would
+ * restyle that shape there alone: hide it, recolour it. The plan's own `data-mm-*` attributes
+ * are stripped, so the rule matches nothing in the plan, and dropping it costs the drawing
+ * nothing. Read from the parser's serialisation, which writes escapes (`d\61ta-mm-`) plainly.
+ * Only a selector naming the attribute can start matching because the attribute was added.
+ */
+const RESERVED_SELECTOR = /data-mm-/i
 
 /**
  * Selectors whose answer for the root changes after the sanitiser has asked (#375): a
@@ -1218,7 +1237,11 @@ function filterStyles(svg: SVGSVGElement, removed: RemovedCounts): void {
       // Every at-rule goes: `@font-face` and `@import` fetch, `@namespace` and `@media` are not
       // worth an argument for a floor plan, and the list of at-rules keeps growing.
       // A selector reaching the shadow host restyles the application around the plan.
-      if (!(rule instanceof CSSStyleRule) || ESCAPING_SELECTOR.test(rule.selectorText)) {
+      if (
+        !(rule instanceof CSSStyleRule) ||
+        ESCAPING_SELECTOR.test(rule.selectorText) ||
+        RESERVED_SELECTOR.test(rule.selectorText)
+      ) {
         removed.styleRules += 1
         continue
       }

@@ -140,13 +140,21 @@ export function eligibleShapes(root: Element): readonly EligibleShape[] {
   return found
 }
 
-/** The `transform` attribute of one element as a matrix: identity when it has none. */
+/**
+ * The `transform` attribute of one element as a matrix: identity when it has none.
+ *
+ * The list's items multiplied in order, never `consolidate()`d: that rewrites the live list and
+ * the attribute with it, so reading a shape would change the drawing (a selector such as
+ * `[transform^="translate"]` would stop matching; CodeRabbit on #472).
+ */
 function ownTransform(element: Element): DOMMatrix {
   const list = (element as SVGGraphicsElement).transform?.baseVal
-  const matrix = list?.consolidate()?.matrix
-  return matrix === undefined
-    ? new DOMMatrix()
-    : new DOMMatrix([matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f])
+  let result = new DOMMatrix()
+  for (let i = 0; i < (list?.numberOfItems ?? 0); i += 1) {
+    const { a, b, c, d, e, f } = (list as SVGTransformList).getItem(i).matrix
+    result = result.multiply(new DOMMatrix([a, b, c, d, e, f]))
+  }
+  return result
 }
 
 /**
@@ -166,8 +174,11 @@ function shapeMatrix(root: Element, shape: Element): DOMMatrix {
   return chain.reduce((matrix, element) => matrix.multiply(ownTransform(element)), new DOMMatrix())
 }
 
-/** A matrix's component, written short and without float noise. */
-const component = (value: number): string => String(Number(value.toFixed(6)) || 0)
+/**
+ * A matrix's component, without float noise: twelve significant digits, not a fixed number of
+ * decimals, which would round a tiny scale (`scale(0.0000001)`) to a singular matrix.
+ */
+const component = (value: number): string => String(Number(value.toPrecision(12)) || 0)
 
 /**
  * What an overlay outside the canvas draws for a shape: its element name, its geometry

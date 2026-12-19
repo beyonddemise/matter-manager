@@ -547,6 +547,27 @@ describe('outlines in a rename (#464)', () => {
     })
   })
 
+  it('moves the outline that shows when two spellings of the room rename to one (CodeRabbit)', () => {
+    // `Ground Floor/Kitchen` sorts first and is the newer; the older spelling must not win.
+    const T1 = '2026-12-02T09:00:00.000Z'
+    const [renamed] = renameRoomLayouts(
+      [
+        layout('Ground Floor', {
+          'Ground Floor/Kitchen': { shape: [2], at: T1 },
+          'ground floor/kitchen': { shape: [1], at: T0 },
+        }),
+      ],
+      'Ground Floor/Kitchen',
+      'Ground Floor/Cuisine',
+      RENAMED_AT,
+    )
+    expect(renamed?.outlines).toEqual({
+      'Ground Floor/Cuisine': { shape: [2], at: RENAMED_AT },
+      'Ground Floor/Kitchen': { removed: true, at: RENAMED_AT },
+      'ground floor/kitchen': { removed: true, at: RENAMED_AT },
+    })
+  })
+
   it('drops the outline of a room moved out of the plan’s room', () => {
     const [renamed] = renameRoomLayouts(
       [layout('Ground Floor', { 'Ground Floor/Kitchen': { shape: [1], at: T0 } })],

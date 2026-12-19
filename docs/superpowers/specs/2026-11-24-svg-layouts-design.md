@@ -809,6 +809,16 @@ drawn if nothing moves the shape away from its attributes. So:
   dropped as CSS declarations, so the rendered shape, the overlay's copy, the hit-test, the label
   and the shape the woven copy tags all have the attributes' geometry. (`width`, `height` and
   `transform` were never allowed as CSS.)
+- `transform-origin` is dropped too, so a shape's matrix is its `transform` attributes alone,
+  read item by item (never `consolidate()`d, which rewrites the attribute in WebKit).
+- Plan CSS whose selector names a `data-mm-` attribute is dropped: the woven copy adds
+  `data-mm-room`, and such a rule would restyle the outlined shape there alone.
+- An emptied `<use>` is not drawable, so a plan of nothing else is still refused.
+- A head is read with at most 1,000 outline entries, tombstones included, the first by code
+  point, so no archive or replica can drive unbounded work. Which outlines an archive holds is
+  one set lookup per outline (the filed rooms and their ancestors, by `roomPathKey`).
+- A rename that folds spellings of a room into one moves the outline that showed (the order
+  `liveOutlines` uses) and leaves a tombstone under every spelling.
 
 ## Test plan
 
