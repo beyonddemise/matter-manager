@@ -859,6 +859,43 @@ describe('adopting the legacy catalogue keys and encrypts it (#331)', () => {
     )
     expect((await stored('device:plain')).payload).toMatch(/^enc:v1:/)
   })
+
+  it('finishes when the open catalogue seals the same devices first (the CI 409)', async () => {
+    // The catalogue is the open project, so its handle keys and seals it on its own the moment
+    // adoption drops the key memo (#336, and eagerly while the conflict watch runs on it). Here
+    // that rewrite lands between adoption's read of a device and its put — deterministically,
+    // where in CI it only sometimes did — so adoption's put meets a newer revision.
+    const database = rawDatabase(PROJECT_DATABASE_NAME)
+    await database.bulkDocs([legacy('device:a'), legacy('device:b')])
+    let raced = false
+    const racing = Object.create(database) as PouchDB.Database
+    racing.put = (async (doc: { _id: string }) => {
+      if (!raced && doc._id.startsWith('device:')) {
+        raced = true
+        await projectDatabase().devices.list()
+        for (const id of ['device:a', 'device:b']) sealedByHandle.set(id, (await stored(id))._rev)
+      }
+      return database.put(doc as never)
+    }) as never
+    const sealedByHandle = new Map<string, string>()
+
+    await adoptLegacyCatalogue('Home', { ...localProjectDefaults, database: () => racing })
+
+    expect(raced).toBe(true)
+    // What the other writer sealed is left as it sealed it: no second revision for either.
+    for (const [id, rev] of sealedByHandle) expect((await stored(id))._rev).toBe(rev)
+    // Sealed once, by whichever writer won: one layer of ciphertext, never two.
+    const dek = await catalogueDek()
+    for (const id of ['device:a', 'device:b']) {
+      const raw = await stored(id)
+      expect(await decryptField(dek, id, 'payload', raw.payload ?? '')).toBe(PAYLOAD)
+      expect(await decryptField(dek, id, 'manualCode', raw.manualCode ?? '')).toBe('34970112332')
+      expect(raw.updatedAt).toBe('2026-08-26T09:00:00.000Z')
+    }
+    expect(await localProfileCache().readLocalProjects()).toMatchObject([
+      { dbName: PROJECT_DATABASE_NAME, name: 'Home' },
+    ])
+  })
 })
 
 // #336: a project repository whose key state resolves to nothing refuses every plaintext secret.

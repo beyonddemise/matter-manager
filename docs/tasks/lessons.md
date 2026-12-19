@@ -1661,3 +1661,22 @@ to any generated or structured file.
   another rule (L49).
 - Merge only what you verified. A merge you did not make is reported to the owner, not
   explained away.
+
+## L53: every PR gets its test report, and UI PRs their screenshots, through the artifact skill
+
+- **What happened:** test results went into PR descriptions, and screenshots were attached with
+  the `gh pr-artifact` CLI without loading the skill. The owner set the rule: use the
+  gh-pr-artifact skill when submitting a PR, and screenshots too.
+- **Rule:** when opening or updating a PR, load the `gh-pr-artifact` skill. Publish a "Test
+  report" artifact covering the checks run, the tests seen failing first and the review
+  outcome. For any UI change, also publish light and dark screenshots. After review fixes,
+  republish under the same name. The PR description says what changes and why.
+
+## L54: check commit order with git, not from memory
+
+- **What happened:** a flaky test failed on main at 62664be. I told the owner the failure
+  predated the conflict watcher (#467), reasoning from the order I remembered merging the PRs.
+  #467 was in fact already in 62664be, and the watcher was what made the race likely.
+- **Rule:** before claiming that a failure predates or postdates a change, run
+  `git merge-base --is-ancestor <change> <commit>`. Correct the claim with the owner as soon as
+  it turns out wrong.
