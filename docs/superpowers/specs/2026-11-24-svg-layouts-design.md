@@ -70,7 +70,8 @@ both needed the product owner's yes before the first implementation PR.
 - Replacing a layout's drawing in place. To change the drawing, import a new layout and delete
   the old one. This keeps the plan attachment immutable, so it can never conflict.
 - Tagging shapes in the drawing as room outlines. Inline rendering makes it possible, and it is
-  the last PR in the sequence, but nothing before it depends on it.
+  the last PR in the sequence, but nothing before it depends on it (landed in PR 10; see *Room
+  outlines*).
 - Placements in the PDF inventory or the label sheet.
 - `.svgz`, PDF, DWG or raster plans. SVG only, as UTF-8 text.
 
@@ -293,7 +294,7 @@ judges the selector whenever the source is a local database (corrected in PR 2; 
 | Device renamed, moved within the subtree, made a draft or completed | Nothing | Stale; regenerated lazily (below) |
 | Device moved out of the subtree | Nothing | Stale; the marker disappears from the view at once, the entry is pruned at the next save |
 | Device deleted | Nothing | Stale; the marker disappears at once. The entry is kept by a save, since a deleted device cannot be told from one not yet replicated (corrected in PR 7) |
-| Room renamed or merged | `room` rewritten and `roomAt` stamped, as part of the rename | Not touched; the room is not in the woven ids |
+| Room renamed or merged | `room` rewritten and `roomAt` stamped, as part of the rename; outlines of renamed rooms re-keyed (#464) | Stale when an outline was re-keyed (its `data-mm-room`); regenerated lazily |
 | Layout deleted | Deleted | The drawing is fetched, then deleted, first |
 
 **Nobody rewrites a 1 MB attachment because a device changed.** A device edit happens on
@@ -606,8 +607,8 @@ Keyboard (WCAG 2.1.1, 2.4.7, 2.4.11):
 - **Every move is announced** in a polite live region (WCAG 4.1.3): "Kitchen ceiling light,
   40% across, 25% down", the percentages whole and formatted by the interface's locale ("40 %"
   in German); a drag is announced once, where it lands; a removal as "Kitchen ceiling light,
-  removed from the plan" (PR 7). When the room-outline PR has landed, the announcement also names the
-  outline under the marker ("in Kitchen").
+  removed from the plan" (PR 7). Since PR 10 (#464) the announcement also names the outline under
+  the marker ("in Kitchen").
 - Markers in placing mode are `<button>`s with the same 24 px minimum target, so Tab, Enter and
   Space behave as people expect.
 - Zoom in v1 is the browser's own. Pan and zoom controls are a later issue, not part of this
@@ -703,6 +704,94 @@ Both are built as a `Blob` and downloaded through an object URL, as the existing
 - **`probe:runtime`** gains a step that opens a fixture layout. The layout view must make zero
   cross-origin requests.
 
+### Room outlines (PR 10, #464)
+
+A writer tags a shape of the plan as a room's outline. The view then highlights and labels the
+room, a tap on it opens the room's devices, and a placing announcement says which room a marker
+is in ("Kitchen light, 40% across, 25% down, in Kitchen").
+
+**How an outline names a shape: a structural path.** The index of each element among its
+parent's element children, from the plan's root down, in the tree `sanitisePlan` answers
+(`[2, 0, 5]`). Plans often have no ids, and the sanitiser removes some (`mm-` names), so an id
+would not do. No digest is stored beside the path: `plan.svg` never changes after import and the
+head's `plan.digest` already pins it, and sanitising is deterministic, so the path names the same
+shape on every replica. If a later sanitiser removed something new, a path could shift; it would
+then land on another eligible shape or on none, never outside the plan, and the writer re-tags.
+
+**Eligible shapes** (`ui/layouts/outline-shapes.ts`, `shapeAt`): a `rect`, `polygon`, `path`,
+`circle` or `ellipse` in the SVG namespace, **whose ancestors up to the root are all `<g>`**, and
+with an area read from its attributes (a positive width and height, radius or radii; a polygon
+whose points enclose something; a path that is closed with `Z` and draws something). The ancestor
+rule leaves out everything in `<defs>`, `<clipPath>`, `<mask>` and `<pattern>`, and also in
+`<symbol>`, `<marker>`, `<switch>` and nested `<svg>`, which are drawn elsewhere or in another
+viewport. Attributes rather than `getBBox`, so the weave, which never renders, agrees with the
+view. A path is resolved by walking element children only, so it cannot name anything outside the
+plan; a path that names no eligible shape is ignored, never thrown.
+
+**The head** gains an optional `outlines` map, keyed by room path (rooms have no ids; ADR 0021):
+
+```jsonc
+"outlines": {
+  "Ground Floor/Kitchen": { "shape": [2, 0, 5], "at": "2026-12-19T10:00:00.000Z" },
+  "Ground Floor/Hall":    { "removed": true,    "at": "2026-12-19T10:05:00.000Z" }
+}
+```
+
+- **Read** (`readLayoutHead`): each key must pass `roomPathProblem`, each entry is a removal or a
+  shape path of 1 to 64 whole indexes below 100,000 (`isShapePath`), with an `at`. An invalid
+  entry is dropped and the head kept, as for placements. `outlines` that is not a map is read as
+  none rather than making the head unreadable: it is newer than the head, and one bad field a later
+  feature added must not hide a plan. A head from before #464 has none, and keeps none.
+- **Merge** (`mergeLayoutHead`): exactly as `placements`. A union by room, each entry
+  last-write-wins by its own `at`; a removal tombstone beats an outline at the same `at`; between
+  two outlines the larger shape path (index by index, as numbers) wins. A merge of heads that
+  have no `outlines` writes none.
+- **What shows** (`liveOutlines`): the merge may leave what no writer meant (two replicas
+  outlining one shape for two rooms, two spellings of one room). The read decides, by rules on the
+  map alone so every replica agrees: only rooms inside the layout's room (`isWithinRoom`, the
+  room itself included); **at most one outline per room** (spellings fold by `roomPathKey`; the
+  latest `at` wins, then the larger path text); **at most one room per shape** (the latest wins,
+  then the larger room path).
+- **Save** (`outlinesAfter`): as `placementsAfter`. Changes are stamped, every other entry keeps
+  its `at`, and entries for rooms no longer inside the layout's room are pruned. Tagging a room
+  also takes the outline off any other room on that shape and off the room's other spellings.
+- **Rename** (`renameRoomLayouts`): an outline of a renamed room is re-keyed: a tombstone under
+  the old path, the outline under the new one, both stamped with the rename. A room renamed out of
+  the layout's room keeps only the tombstone. A head whose own room is outside the rename is still
+  rewritten when a room inside it is renamed, without touching `roomAt`.
+- **There is still no room delete.** A room whose last device leaves keeps its outline, as a
+  plan keeps a room; a writer takes it off in outline mode.
+- **Archive v3** writes and reads `outlines` field by field like placements, and keeps only
+  outlines of rooms the archive holds: a room that an archived device or plan is filed in, or
+  below. No version bump: a reader from before #464 keeps the field as an unknown one.
+
+**The woven copy** (`WEAVE_FORMAT` 3): each live outline whose path resolves sets
+`data-mm-room="<room path>"` on its shape in the plan part, cleaned as names are and set with
+`setAttribute`. `checkWovenOutlines`, the sibling of `checkWovenGroup`, throws if any `data-mm-`
+attribute outside the device group is anything but `data-mm-room` on a shape the weave tagged,
+or sits on the root. The sanitiser still strips the plan's own `data-mm-*`, so a plan cannot forge
+an outline, and `sanitisePlan(weave(p))` still equals `sanitisePlan(p)`. The outlines (room and
+shape, by room) are inputs of `wovenFrom` (`wovenFromHead`).
+
+**The view.** Outlines are drawn in an overlay `<svg>` beside the markers, outside the canvas's
+shadow root, so the plan's CSS cannot hide or fake them. The overlay copies only the shape's
+geometry attributes, by name, and its transform as a `matrix()` composed from the `transform`
+attributes down the tree (`shapeOverlay`).
+
+- **View mode:** each outlined room gets a quiet tint and a label, a link to the device list
+  filtered to that room (`#/devices?room=…`). **Tapping the outline follows the same link.** The
+  label is the keyboard and screen-reader path; the shape itself is `aria-hidden`, so the room is
+  announced once.
+- **Outline rooms** (writers, not while placing): pick a room, then click a shape (the smallest
+  eligible shape under the pointer), or move through the shapes with the keyboard. Shapes are
+  hard to name, so the keyboard path is a numbered list of the eligible shapes: focusing one
+  highlights it on the plan, activating it outlines the chosen room with it, or takes the outline
+  off when it already is that room's. Every change is announced in the live region, Escape leaves
+  the mode without saving, and Save writes the drawing (woven copy regenerated), then the head.
+- **Placing:** the announcement ends with ", in Kitchen" when the marker's point lies inside an
+  outline, the smallest where outlines nest. Asked with `isPointInFill` of the rendered shape in
+  the canvas, the point mapped into the shape's user space through the same composed matrix.
+
 ## Test plan
 
 | Layer | What | Where |
@@ -722,6 +811,8 @@ Both are built as a `Blob` and downloaded through an object URL, as the existing
 | Browser | Coordinate maps both ways, at three container sizes and a non-zero `viewBox` origin | `test/ui/layouts/geometry.browser.test.ts` |
 | Browser | Placing by keyboard: select, arrows, Shift+arrows, Enter, Escape, Delete; live-region text; Tab order is name order | `test/ui/views/layout.browser.test.ts` |
 | Browser | Draft marker: dashed, labelled, listed with a tag | same |
+| Domain | Outlines (#464): read drops each malformed entry; merge per room with tombstones, commutative and associative; `liveOutlines` one per room and one room per shape; `outlinesAfter`; rename re-keys; archive keeps only held rooms | `test/domain/layouts/outlines.test.ts`, `head`, `merge`, `rooms/list`, `archive` tests |
+| Browser | `shapeAt` refuses `<defs>`, clip paths, masks, zero areas, open paths and out-of-range paths without throwing; hit-testing through transforms; `data-mm-room` on outlined shapes only, hostile room names, `checkWovenOutlines` | `test/ui/layouts/outline-shapes.browser.test.ts`, `weave.browser.test.ts` |
 | Probe | `probe:svg` five modes; `probe:runtime` with a layout | CI |
 | E2E | Import a fixture plan → place two devices by keyboard → save → reload offline → markers still there → export → the downloaded file has two `<a>` with `#/devices/` links and no code | `e2e/layouts.spec.ts` |
 | Manual, once per PR 6 and PR 7 | VoiceOver on iOS Safari and NVDA on Firefox: open a plan, find a device, place one, hear the announcement | PR description |
@@ -761,7 +852,8 @@ Each PR leaves `main` releasable and is verifiable on its own.
 9. **Project archive with layouts** (archive version 3, #463).
 10. **Room outlines.** Tag a shape in the plan as a room's outline (an `outlines` map in the
     head, `data-mm-room` in the woven copy), select a room by tapping it, name the outline in
-    placing announcements. A separate issue, opened when 8 merges.
+    placing announcements. #464; see *Room outlines*. Split in two: the data, merge and weave
+    first, then the view.
 
 ## Left to the builder
 
