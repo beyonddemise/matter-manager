@@ -836,7 +836,8 @@ or read.
 manifest.json          { "format": "matter-manager-project", "version": 1, "exportedAt": "…", "devices": 2 }
 project.json           { "name": "Hillside", "client": "…" }
 devices/<uuid>.json    one device document each, without _rev, _conflicts, _attachments or updatedAt
-layouts/<uuid>.json    one layout head each (version 3, #463), only the fields a head has
+layouts/<uuid>.json    one layout head each (version 3, #463), only the fields a head has,
+                       placements only for the devices in the archive
 layouts/<uuid>/plan.svg  that layout's plan, sanitised again and through the plan import checks
 ```
 

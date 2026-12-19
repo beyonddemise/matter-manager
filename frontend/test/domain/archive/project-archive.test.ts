@@ -498,6 +498,21 @@ describe('plans (#463, archive version 3)', () => {
     expect(text).not.toContain(MANUAL)
   })
 
+  it('writes placements only for devices in the archive, as the import keeps them', () => {
+    // A device and its placement can arrive by sync between the export's two reads.
+    const ghost = '1f0e4d1a-0000-4000-8000-000000000001'
+    const crowded = head(PLAN_UUID, {
+      placements: {
+        [LAMP]: { x: 1, y: 2, at: '2026-11-24T10:00:00.000Z' },
+        [ghost]: { x: 3, y: 4, at: '2026-11-24T10:00:00.000Z' },
+      },
+    })
+
+    const written = json(withPlans({ head: crowded, plan: PLAN })[3]) as LayoutHead
+
+    expect(Object.keys(written.placements)).toEqual([LAMP])
+  })
+
   it('refuses to write a head whose id would make a path outside layouts/', () => {
     expect(() => withPlans({ head: head('../../evil'), plan: PLAN })).toThrow(RangeError)
   })

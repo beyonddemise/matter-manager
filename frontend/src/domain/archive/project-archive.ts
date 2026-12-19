@@ -205,12 +205,35 @@ function headFields(head: LayoutHead | Unsaved<LayoutHead>): Unsaved<LayoutHead>
 }
 
 /**
+ * A head keeping only the placements of devices in `devices`, both ways.
+ *
+ * On export, the devices and the heads are separate reads, and sync may add a device and its
+ * placement between them; a head also keeps entries for devices not yet replicated here. On
+ * import, a placement for a device the archive lacks could never be shown, and an archive could
+ * make every head carry thousands. Neither is a reason to refuse: the archive is a projection of
+ * the project, and a placement without its device is not part of it.
+ */
+function placedOnly(head: Unsaved<LayoutHead>, devices: ReadonlySet<string>): Unsaved<LayoutHead> {
+  return {
+    ...head,
+    placements: Object.fromEntries(
+      Object.entries(head.placements).filter(([device]) => devices.has(device)),
+    ),
+  }
+}
+
+/** The uuids of a set of devices, as placements key them. */
+const deviceUuids = (devices: readonly { readonly _id: string }[]): ReadonlySet<string> =>
+  new Set(devices.map((device) => uuidOf(device._id) ?? device._id))
+
+/**
  * The files of an export.
  *
  * @param project the project's name and client
  * @param devices every device, as stored
  * @param exportedAt ISO 8601, recorded in the manifest
- * @param layouts every layout, each plan already through the plan import checks (lesson L46)
+ * @param layouts every layout, each plan already through the plan import checks (lesson L46);
+ *   each head keeps only the placements of `devices` ({@link placedOnly})
  * @throws {RangeError} for a head whose uuid is not safe in a path: written, it would name a file
  *   outside `layouts/`, which a zip tool might extract there and the import refuses
  */
@@ -220,12 +243,16 @@ export function projectArchiveEntries(
   exportedAt: string,
   layouts: readonly ArchivedLayout[] = [],
 ): ZipEntry[] {
+  const exported = deviceUuids(devices)
   const layoutFiles = layouts.flatMap(({ head, plan }) => {
     const uuid = uuidOf(head._id)
     if (documentTypeOf(head._id) !== 'layout' || uuid === undefined || !isSafeUuid(uuid)) {
       throw new RangeError('A layout id is not safe to name a file with.')
     }
-    return [file(headFile(uuid), headFields(head)), { name: planFile(uuid), data: plan }]
+    return [
+      file(headFile(uuid), placedOnly(headFields(head), exported)),
+      { name: planFile(uuid), data: plan },
+    ]
   })
   return [
     file(MANIFEST, {
@@ -470,8 +497,7 @@ function readDevice(entry: ZipEntry): {
  * each refuse the whole archive. A head's revision and stamp are not in the file, and the
  * repository writes its own; the read is given stand-ins so it can check the rest.
  *
- * Placements are kept only for devices the archive holds: one for any other device could never
- * be shown, and an archive could otherwise make every head carry thousands of them.
+ * Placements are kept only for devices the archive holds ({@link placedOnly}).
  *
  * @param devices the uuids of the archive's devices
  * @throws {ArchiveError} `badLayout`, naming the file; `tooManyLayouts` past
@@ -508,11 +534,7 @@ function readLayouts(entries: readonly ZipEntry[], devices: ReadonlySet<string>)
     if (value._id !== `layout:${uuid}`) return refuse(entry.name, 'the id is not its file name.')
     const read = readLayoutHead({ ...value, _rev: '0-archive', updatedAt: 'archive' })
     if (read === undefined) return refuse(entry.name, 'not a usable plan head.')
-    const fields = headFields(read)
-    const placements = Object.fromEntries(
-      Object.entries(fields.placements).filter(([device]) => devices.has(device)),
-    )
-    layouts.push({ head: { ...fields, placements }, plan: plan.data, file: plan.name })
+    layouts.push({ head: placedOnly(headFields(read), devices), plan: plan.data, file: plan.name })
   }
   for (const [uuid, entry] of plans) {
     if (!heads.has(uuid)) refuse(entry.name, 'a plan without its head.')
@@ -579,9 +601,6 @@ export function readProjectArchive(entries: readonly ZipEntry[]): ImportedProjec
     project: { name, ...(client === undefined ? {} : { client }) },
     devices,
     refiled,
-    layouts: readLayouts(
-      entries,
-      new Set(devices.map((device) => uuidOf(device._id) ?? device._id)),
-    ),
+    layouts: readLayouts(entries, deviceUuids(devices)),
   }
 }
