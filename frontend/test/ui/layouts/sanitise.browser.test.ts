@@ -522,31 +522,104 @@ describe('the security review of #367', () => {
   })
 
   it('CodeRabbit: unwraps a link holding more children than an argument list can', () => {
-    // 198,000 children, half of them CDATA sections: comments would be refused (below).
-    const children = '<g/><![CDATA[ ]]>'.repeat(99_000)
+    // 198,000 children, half of them text: comments and CDATA would be refused (below).
+    const children = '<g/>x'.repeat(99_000)
     const { svg, removed } = clean(plan(`<a>${children}<rect id="in"/></a>`))
     expect(svg.querySelector('#in')).not.toBeNull()
     expect(removed.links).toBe(1)
   })
 
   /**
-   * WebKit's XML parser takes time proportional to the comments and processing instructions
-   * already parsed for each new one, so 240,000 of them, which the element limit does not
-   * count, took a minute to sanitise in Safari, on every render of every replica a plan
-   * reached. A plan needs a handful; past 2,000 it is refused before it is parsed.
+   * WebKit's XML parser is quadratic in three constructs, none of which the element limit
+   * counts: comments and processing instructions, CDATA sections, and attributes on one start
+   * tag (namespace declarations included). A plan of each took seconds to minutes to parse in
+   * Safari, on every render of every replica it reached. One scan of the text, before parsing,
+   * limits all three (`PLAN_MARKUP_LIMITS`); each case here took more than a second in WebKit
+   * before it, and must be refused at once.
    */
-  it('refuses more than 2,000 comments and processing instructions, before parsing', () => {
-    const started = performance.now()
-    expect(problemOf(plan('<!---->'.repeat(1_001) + '<?x?>'.repeat(1_000)))).toBe(
-      'too-many-comments',
-    )
-    expect(problemOf(plan(`<a>${'<!---->'.repeat(80_000)}</a>`))).toBe('too-many-comments')
-    expect(performance.now() - started).toBeLessThan(1000)
-    // 2,000 are kept, and the XML declaration is not one of them.
-    const { markup } = clean(
-      `<?xml version="1.0" encoding="UTF-8"?>${plan(`<a>${'<!---->'.repeat(1_000)}</a>${'<?x?>'.repeat(1_000)}`)}`,
-    )
-    expect(markup).not.toMatch(/<!--|<\?x/)
+  describe('limits counted in the text before parsing (WebKit is quadratic in them)', () => {
+    const fast = (text: string, kind: PlanProblem['kind']) => {
+      const started = performance.now()
+      expect(problemOf(text)).toBe(kind)
+      expect(performance.now() - started).toBeLessThan(1000)
+    }
+
+    it('more than 2,000 comments and processing instructions', () => {
+      fast(plan('<!---->'.repeat(1_001) + '<?x?>'.repeat(1_000)), 'too-many-comments')
+      fast(plan(`<a>${'<!---->'.repeat(80_000)}</a>`), 'too-many-comments')
+      // 2,000 are kept, and the XML declaration is not one of them.
+      const { markup } = clean(
+        `<?xml version="1.0" encoding="UTF-8"?>${plan(`<a>${'<!---->'.repeat(1_000)}</a>${'<?x?>'.repeat(1_000)}`)}`,
+      )
+      expect(markup).not.toMatch(/<!--|<\?x/)
+    })
+
+    it('more than 100 CDATA sections', () => {
+      fast(plan(`<style>${'<![CDATA[]]>'.repeat(101)}</style>`), 'too-many-cdata')
+      fast(plan(`<g>${'<![CDATA[]]>'.repeat(170_000)}</g>`), 'too-many-cdata')
+      expect(
+        clean(plan(`<style>${'<![CDATA[.a{fill:red}]]>'.repeat(100)}</style>`)).svg,
+      ).toBeDefined()
+    })
+
+    it('more than 1,000 attributes on one start tag, namespace declarations included', () => {
+      const attributes = (n: number, name = 'data-a') =>
+        Array.from({ length: n }, (_, i) => ` ${name}${i}="1"`).join('')
+      fast(plan(`<g${attributes(1_001)}/>`), 'too-many-attributes')
+      fast(plan(`<g${attributes(150_000, 'a')}/>`), 'too-many-attributes')
+      fast(plan(`<g${attributes(1_001, 'xmlns:n')}/>`), 'too-many-attributes')
+      // Quoted values are skipped: `=`, quotes and `>` inside them count for nothing.
+      const quoted = Array.from({ length: 1_000 }, (_, i) => ` data-q${i}='a=b "c=d" > e'`)
+      expect(clean(plan(`<g${quoted.join('')}/>`)).svg).toBeDefined()
+      // A thousand on each of many tags is fine: the limit is per tag.
+      expect(clean(plan(`<g${attributes(1_000)}/><g${attributes(1_000)}/>`)).svg).toBeDefined()
+    })
+  })
+
+  /**
+   * The guard for the next quadratic construct: every construct the scan does not limit, as a
+   * plan of nearly the 2 MiB a plan may be, sanitised (or refused) within a second. Run in
+   * WebKit by `npm run test:webkit`, where the three above were found; a construct WebKit
+   * parses in quadratic time fails here instead of reaching Safari.
+   */
+  describe('parse time for the constructs not limited, at 2 MiB', () => {
+    const SIZE = PLAN_MAX_BYTES - 4_096
+    const filled = (unit: string, around: (inner: string) => string = plan) =>
+      around(unit.repeat(Math.floor(SIZE / unit.length)))
+    const nested = (depth: number) =>
+      plan(`${'<g>'.repeat(depth)}<rect width="1" height="1"/>${'</g>'.repeat(depth)}`)
+
+    it.each<[string, string]>([
+      ['elements', filled('<g/>')],
+      ['elements with text between', filled('<g>x</g>')],
+      ['text', filled('x', (inner) => plan(`<text>${inner}</text>`))],
+      ['character references in text', filled('&amp;', (inner) => plan(`<text>${inner}</text>`))],
+      ['numeric references in text', filled('&#60;', (inner) => plan(`<text>${inner}</text>`))],
+      ['a long attribute value', filled('a', (inner) => plan(`<g data-a="${inner}"/>`))],
+      [
+        'references in an attribute value',
+        filled('&#38;', (inner) => plan(`<g data-a="${inner}"/>`)),
+      ],
+      [
+        'spaces in a value, then a letter',
+        filled(' ', (inner) => plan(`<use href="${inner}#x"/>`)),
+      ],
+      ['parentheses in a value', filled('a(', (inner) => plan(`<g fill="${inner}"/>`))],
+      ['url() calls in a value', filled('url(#a) ', (inner) => plan(`<g fill="${inner}"/>`))],
+      ['a long style attribute', filled('a', (inner) => plan(`<g style="fill: ${inner}"/>`))],
+      ['a long stylesheet', filled('.a{fill:red}', (inner) => plan(`<style>${inner}</style>`))],
+      ['deep nesting', nested(Math.floor(SIZE / 7))],
+      ['1,000 attributes on each of many tags', filled(`<g${' a="1"'.repeat(1_000)}/>`)],
+      [
+        '100 CDATA sections and 2,000 comments among elements',
+        plan(`${'<![CDATA[x]]>'.repeat(100)}${'<!---->'.repeat(2_000)}${'<g/>'.repeat(400_000)}`),
+      ],
+    ])('%s', (_label, text) => {
+      expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(PLAN_MAX_BYTES)
+      const started = performance.now()
+      sanitise(text)
+      expect(performance.now() - started).toBeLessThan(1000)
+    })
   })
 
   it('6. removes xml:id, so mm- names cannot arrive that way', () => {
