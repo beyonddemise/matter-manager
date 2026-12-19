@@ -4,12 +4,18 @@ import {
   AVERY_5160,
   AVERY_L7160,
   AVERY_L7163,
+  BROTHER_DK11209,
   FIRST_LABEL,
+  isSingleLabel,
+  LABEL_ROLLS,
+  LABEL_SAFE_INSET,
+  LABEL_SHEETS,
   LABEL_STOCKS,
   type LabelStock,
   type LabelSubject,
   layoutLabels,
   MM,
+  TAPE_24MM,
 } from '../../../src/domain/pdf/labels.js'
 
 const device = (name: string): DeviceDocument => ({
@@ -50,7 +56,7 @@ describe('the label stocks', () => {
     expect(mm(stock.top)).toBeCloseTo(expected.top, 2)
   })
 
-  it.each(LABEL_STOCKS)('fits $code inside its own sheet', (stock: LabelStock) => {
+  it.each(LABEL_SHEETS)('fits $code inside its own sheet', (stock: LabelStock) => {
     // The arithmetic the acceptance criterion rests on. A grid that overruns the sheet cannot
     // align with it however carefully the rest is drawn.
     const right = stock.left + (stock.columns - 1) * stock.pitchX + stock.labelWidth
@@ -62,7 +68,7 @@ describe('the label stocks', () => {
     expect(stock.top).toBeGreaterThan(0)
   })
 
-  it.each(LABEL_STOCKS)('leaves no overlap between labels on $code', (stock: LabelStock) => {
+  it.each(LABEL_SHEETS)('leaves no overlap between labels on $code', (stock: LabelStock) => {
     // Pitch below label width would print each label across the die-cut into its neighbour.
     expect(stock.pitchX).toBeGreaterThanOrEqual(stock.labelWidth)
     expect(stock.pitchY).toBeGreaterThanOrEqual(stock.labelHeight)
@@ -187,5 +193,73 @@ describe('starting part-way down a used sheet', () => {
         expect(label.y + label.height).toBeLessThanOrEqual(AVERY_L7160.pageHeight + 0.01)
       }
     }
+  })
+})
+
+/**
+ * #469: label printers. A roll label or a length of tape is printed one label per page through
+ * the OS print dialog, so the page *is* the label, and the driver is told its size by the page.
+ */
+describe('single labels for label printers', () => {
+  it('offers every sheet and every roll, sheets first', () => {
+    expect(LABEL_STOCKS).toEqual([...LABEL_SHEETS, ...LABEL_ROLLS])
+    expect(LABEL_ROLLS).toContain(BROTHER_DK11209)
+    expect(LABEL_ROLLS).toContain(TAPE_24MM)
+  })
+
+  it.each([
+    [BROTHER_DK11209, { width: 62, height: 29 }],
+    [TAPE_24MM, { width: 62, height: 24 }],
+  ])('makes $code a page exactly the size of the label', (stock, expected) => {
+    expect(mm(stock.pageWidth)).toBeCloseTo(expected.width, 3)
+    expect(mm(stock.pageHeight)).toBeCloseTo(expected.height, 3)
+    expect(stock.labelWidth).toBeCloseTo(stock.pageWidth, 6)
+    expect(stock.labelHeight).toBeCloseTo(stock.pageHeight, 6)
+    expect(stock.columns * stock.rows).toBe(1)
+    expect(stock.left).toBe(0)
+    expect(stock.top).toBe(0)
+  })
+
+  it('keeps ink inside what a Brother QL prints on DK-11209', () => {
+    // brother_ql's label table: 62x29 prints 696 × 271 dots at 300 dpi, so 22.94mm of the
+    // 29mm height. The sheets' 2mm inset would leave 25mm and lose the code's edges.
+    const printableHeight = (271 / 300) * 25.4
+    const printableWidth = (696 / 300) * 25.4
+    expect(mm(BROTHER_DK11209.labelHeight - 2 * BROTHER_DK11209.inset)).toBeLessThanOrEqual(
+      printableHeight,
+    )
+    expect(mm(BROTHER_DK11209.labelWidth - 2 * BROTHER_DK11209.inset)).toBeLessThanOrEqual(
+      printableWidth,
+    )
+  })
+
+  it('keeps ink inside what a 128-pin P-touch prints on 24mm tape', () => {
+    // 128 pins at 180 dpi on 24mm TZe, per Brother's raster command reference.
+    expect(mm(TAPE_24MM.labelHeight - 2 * TAPE_24MM.inset)).toBeLessThanOrEqual((128 / 180) * 25.4)
+  })
+
+  it('keeps the sheets at the conventional inset', () => {
+    for (const stock of LABEL_SHEETS) expect(stock.inset).toBe(LABEL_SAFE_INSET)
+  })
+
+  it('puts each label on its own page, at the page origin', () => {
+    const pages = layoutLabels(subjects(3), BROTHER_DK11209)
+
+    expect(pages).toHaveLength(3)
+    for (const page of pages) {
+      expect(page.labels).toHaveLength(1)
+      expect(page.labels[0]?.x).toBe(0)
+      expect(page.labels[0]?.y).toBe(0)
+    }
+  })
+
+  it('tells a roll from a sheet', () => {
+    expect(LABEL_ROLLS.every(isSingleLabel)).toBe(true)
+    expect(LABEL_SHEETS.some(isSingleLabel)).toBe(false)
+  })
+
+  it('ignores a start position, which a roll does not have', () => {
+    const pages = layoutLabels(subjects(2), TAPE_24MM, { row: 3, column: 2 })
+    expect(pages.map((page) => page.labels.length)).toEqual([1, 1])
   })
 })

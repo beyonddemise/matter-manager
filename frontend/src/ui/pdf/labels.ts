@@ -86,15 +86,18 @@ const TEXT_GAP = 3 * MM
  *
  * @param labelWidth the label's width, die-cut to die-cut
  * @param labelHeight the label's height, die-cut to die-cut
+ * @param inset the ink-free margin on every side, the stock's own (#469); the sheets' 2mm when
+ *   not given
  * @returns `qrSize`, the square code's side, and `textWidth`, the width every text line is
  *   fitted to
  */
 export function labelColumns(
   labelWidth: number,
   labelHeight: number,
+  inset: number = LABEL_SAFE_INSET,
 ): { readonly qrSize: number; readonly textWidth: number } {
-  const width = labelWidth - LABEL_SAFE_INSET * 2
-  const height = labelHeight - LABEL_SAFE_INSET * 2
+  const width = labelWidth - inset * 2
+  const height = labelHeight - inset * 2
   // Square, and as tall as the label allows: the code is the reason the label exists, and a
   // code shrunk to leave room for text is a code that does not scan off a fuse box.
   const qrSize = Math.min(height, labelWidth * 0.4)
@@ -164,12 +167,12 @@ function drawLabel(
   const device = label.device
 
   // Ink stays clear of the die-cut edge. Sheet-feed registration drifts by more than any
-  // arithmetic here can account for, so a design printed to the edge lands over it often
-  // enough to matter.
-  const inset = LABEL_SAFE_INSET
+  // arithmetic here can account for, and a label printer's head does not reach the edge of
+  // its tape at all, so each stock says how far in to stay (#469).
+  const inset = options.stock.inset
   const left = label.x + inset
   const top = label.y + inset
-  const { qrSize, textWidth } = labelColumns(label.width, label.height)
+  const { qrSize, textWidth } = labelColumns(label.width, label.height, inset)
 
   if (device.payload !== undefined) {
     drawQr(page, device.payload, { x: left, top: yOf(top), size: qrSize })

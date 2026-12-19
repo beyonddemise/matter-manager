@@ -13,10 +13,14 @@ import '@awesome.me/webawesome-pro/dist/components/select/select.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import '@awesome.me/webawesome-pro/dist/components/tag/tag.js'
 import { fixture, fixtureCleanup, html, waitUntil } from '@open-wc/testing-helpers'
+import { PDFDocument } from 'pdf-lib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import {
+  BROTHER_DK11209,
   type DeviceDocument,
+  LABEL_STOCKS,
+  MM,
   type StoredDevice,
   TEST_VENDOR_NAME,
   type Unsaved,
@@ -1031,6 +1035,70 @@ describe('printing labels', () => {
     await waitUntil(() => saved.length === 1, 'the label sheet never finished', { timeout: 10000 })
 
     expect(new TextDecoder('latin1').decode(saved[0]).startsWith('%PDF-')).toBe(true)
+  })
+
+  it('stays open when the stock chooser closes its list', async () => {
+    // wa-select fires its own wa-after-hide when its listbox closes, and it bubbles. Read by the
+    // dialog's handler, choosing a stock closed the whole dialog (found during #469).
+    await seed()
+    const { element } = await sheetList()
+
+    ;(element.querySelector('[data-labels]') as HTMLElement).click()
+    await element.updateComplete
+    element
+      .querySelector('[data-label-stock]')
+      ?.dispatchEvent(new Event('wa-after-hide', { bubbles: true, composed: true }))
+    await element.updateComplete
+
+    expect(element.labelsOpen).toBe(true)
+  })
+
+  it('offers label-printer sizes beside the sheets (#469)', async () => {
+    await seed()
+    const { element } = await sheetList()
+
+    ;(element.querySelector('[data-labels]') as HTMLElement).click()
+    await element.updateComplete
+
+    const values = [...element.querySelectorAll('[data-label-stock] wa-option')].map((option) =>
+      option.getAttribute('value'),
+    )
+    expect(values).toEqual(LABEL_STOCKS.map((stock) => stock.code))
+    expect(element.querySelector('[data-label-stock]')?.textContent).toContain('62 × 29 mm')
+  })
+
+  it('asks for no start position on a label printer, and says to match the size', async () => {
+    // A roll has no used labels to skip. What can go wrong instead is the driver's media size,
+    // which only the user can set in the print dialog.
+    await seed()
+    const { element } = await sheetList()
+
+    ;(element.querySelector('[data-labels]') as HTMLElement).click()
+    element.labelStock = BROTHER_DK11209
+    await element.updateComplete
+
+    expect(element.querySelector('[data-label-row]')).toBeNull()
+    expect(element.querySelector('[data-label-column]')).toBeNull()
+    expect(element.querySelector('[data-label-dialog]')?.textContent).toContain('100%')
+    expect(element.querySelector('[data-label-dialog]')?.textContent).toContain('62 × 29 mm')
+  })
+
+  it('produces one label-sized page per device on a label printer', async () => {
+    await seed()
+    const { element, saved } = await sheetList()
+
+    ;(element.querySelector('[data-labels]') as HTMLElement).click()
+    element.labelStock = BROTHER_DK11209
+    await element.updateComplete
+    ;(element.querySelector('[data-print-labels]') as HTMLElement).click()
+    await waitUntil(() => saved.length === 1, 'the labels never finished', { timeout: 10000 })
+
+    const pdf = await PDFDocument.load(saved[0] as Uint8Array)
+    expect(pdf.getPageCount()).toBeGreaterThan(1)
+    for (const pdfPage of pdf.getPages()) {
+      expect(pdfPage.getWidth() / MM).toBeCloseTo(62, 2)
+      expect(pdfPage.getHeight() / MM).toBeCloseTo(29, 2)
+    }
   })
 
   it('closes the dialog once it starts', async () => {
