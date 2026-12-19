@@ -19,7 +19,6 @@ import {
   pointOnPlan,
   type StoredDevice,
   uuidOf,
-  wovenPlacements,
 } from '../../domain/index.js'
 import { drawingFetch } from '../composition.js'
 import { PROJECT_CHANGED, PROJECT_DATA_CHANGED } from '../current-project.js'
@@ -39,7 +38,7 @@ import {
 import { PlacingSession } from '../layouts/placing-session.js'
 import type { PlanCanvas } from '../layouts/plan-canvas.js'
 import { deleteNeedsConnectionText } from '../layouts/plan-messages.js'
-import { wovenCopy, wovenFromOf } from '../layouts/weave.js'
+import { wovenCopy, wovenFromHead } from '../layouts/weave.js'
 import { LEAVE_GUARD, type LeaveGuard } from '../leave-guard.js'
 import { draftTag, shownName } from './draft-marker.js'
 import type { LeaveDialog } from './leave-dialog.js'
@@ -370,7 +369,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
     if (head === undefined) return
     try {
       const devices = this.devices
-      const wovenFrom = await wovenFromOf(head.plan.digest, wovenPlacements(head, devices))
+      const wovenFrom = await wovenFromHead(head, devices)
       if (wovenFrom === drawing.wovenFrom) return
       const copy = await wovenCopy(drawing.plan, head, devices)
       if (copy === undefined || generation !== this.generation) return

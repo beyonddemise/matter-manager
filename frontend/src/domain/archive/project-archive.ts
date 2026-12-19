@@ -33,8 +33,8 @@ import { planNewDevice } from '../documents/new-device.js'
 import { schemaVersionOf } from '../documents/schema.js'
 import type { CatalogSource, DeviceDocument, StoredDevice, Unsaved } from '../documents/types.js'
 import { type LayoutHead, readLayoutHead } from '../layouts/head.js'
-import { isValidRoomPath } from '../rooms/path.js'
-import type { Placement, Remark } from '../sync/merge.js'
+import { isValidRoomPath, ROOM_PATH_SEPARATOR, roomPathKey, splitRoomPath } from '../rooms/path.js'
+import type { Outline, Placement, Remark } from '../sync/merge.js'
 import { decodeUtf8, encodeUtf8 } from '../text/utf8.js'
 import type { ZipEntry, ZipLimits } from './zip.js'
 
@@ -181,6 +181,13 @@ function placementOf(entry: Placement): Placement {
     : { x: entry.x as number, y: entry.y as number, at: entry.at }
 }
 
+/** One outline (#464) with only the fields an outline has: a shape path or a removal, and `at`. */
+function outlineOf(entry: Outline): Outline {
+  return entry.removed === true
+    ? { removed: true, at: entry.at }
+    : { shape: [...entry.shape], at: entry.at }
+}
+
 /**
  * A head with exactly the fields a head has, and its placements likewise.
  *
@@ -200,33 +207,79 @@ function headFields(head: LayoutHead | Unsaved<LayoutHead>): Unsaved<LayoutHead>
     placements: Object.fromEntries(
       Object.entries(head.placements).map(([device, entry]) => [device, placementOf(entry)]),
     ),
+    ...(head.outlines === undefined
+      ? {}
+      : {
+          outlines: Object.fromEntries(
+            Object.entries(head.outlines).map(([room, entry]) => [room, outlineOf(entry)]),
+          ),
+        }),
     roomAt: head.roomAt,
     titleAt: head.titleAt,
     createdAt: head.createdAt,
   }
 }
 
+/** What of the project an archived head may refer to: its devices, and the rooms they are in. */
+interface ArchiveContents {
+  /** The uuids of the archive's devices, as placements key them. */
+  readonly devices: ReadonlySet<string>
+  /**
+   * The {@link roomPathKey} of every room the archive's devices and layouts are filed in, and of
+   * each room above one: the rooms an outline may name. A set, so asking is one lookup rather
+   * than a scan of every filed room for every outline (CodeRabbit on #472).
+   */
+  readonly held: ReadonlySet<string>
+}
+
 /**
- * A head keeping only the placements of devices in `devices`, both ways.
+ * A head keeping only the placements of devices in the archive, and only the outlines (#464) of
+ * rooms in it, both ways.
  *
  * On export, the devices and the heads are separate reads, and sync may add a device and its
  * placement between them; a head also keeps entries for devices not yet replicated here. On
  * import, a placement for a device the archive lacks could never be shown, and an archive could
  * make every head carry thousands. Neither is a reason to refuse: the archive is a projection of
  * the project, and a placement without its device is not part of it.
+ *
+ * An outline's room is in the archive when a device or a plan of the archive is filed in it or
+ * below it: a floor outlined on a site plan exists through the rooms on that floor.
  */
-function placedOnly(head: Unsaved<LayoutHead>, devices: ReadonlySet<string>): Unsaved<LayoutHead> {
+function placedOnly(head: Unsaved<LayoutHead>, contents: ArchiveContents): Unsaved<LayoutHead> {
+  const roomHeld = (room: string): boolean => contents.held.has(roomPathKey(room))
   return {
     ...head,
     placements: Object.fromEntries(
-      Object.entries(head.placements).filter(([device]) => devices.has(device)),
+      Object.entries(head.placements).filter(([device]) => contents.devices.has(device)),
     ),
+    ...(head.outlines === undefined
+      ? {}
+      : {
+          outlines: Object.fromEntries(
+            Object.entries(head.outlines).filter(([room]) => roomHeld(room)),
+          ),
+        }),
   }
 }
 
-/** The uuids of a set of devices, as placements key them. */
-const deviceUuids = (devices: readonly { readonly _id: string }[]): ReadonlySet<string> =>
-  new Set(devices.map((device) => uuidOf(device._id) ?? device._id))
+/**
+ * What an archive of these devices and heads holds, for {@link placedOnly}: the devices' uuids,
+ * as placements key them, and the rooms the devices and the heads are filed in.
+ */
+const contentsOf = (
+  devices: readonly { readonly _id: string; readonly room?: string }[],
+  heads: readonly { readonly room: string }[],
+): ArchiveContents => ({
+  devices: new Set(devices.map((device) => uuidOf(device._id) ?? device._id)),
+  held: new Set(
+    [...devices.flatMap((device) => device.room ?? []), ...heads.map((head) => head.room)].flatMap(
+      (room) => {
+        const segments = splitRoomPath(roomPathKey(room))
+        return segments.map((_, i) => segments.slice(0, i + 1).join(ROOM_PATH_SEPARATOR))
+      },
+    ),
+  ),
+})
 
 /**
  * The files of an export.
@@ -235,7 +288,8 @@ const deviceUuids = (devices: readonly { readonly _id: string }[]): ReadonlySet<
  * @param devices every device, as stored
  * @param exportedAt ISO 8601, recorded in the manifest
  * @param layouts every layout, each plan already through the plan import checks (lesson L46);
- *   each head keeps only the placements of `devices` ({@link placedOnly})
+ *   each head keeps only the placements of `devices`, and the outlines of rooms the devices and
+ *   layouts are filed in ({@link placedOnly})
  * @throws {RangeError} for a head whose uuid is not safe in a path: written, it would name a file
  *   outside `layouts/`, which a zip tool might extract there and the import refuses
  */
@@ -245,7 +299,10 @@ export function projectArchiveEntries(
   exportedAt: string,
   layouts: readonly ArchivedLayout[] = [],
 ): ZipEntry[] {
-  const exported = deviceUuids(devices)
+  const exported = contentsOf(
+    devices,
+    layouts.map(({ head }) => head),
+  )
   const layoutFiles = layouts.flatMap(({ head, plan }) => {
     const uuid = uuidOf(head._id)
     if (documentTypeOf(head._id) !== 'layout' || uuid === undefined || !isSafeUuid(uuid)) {
@@ -499,13 +556,17 @@ function readDevice(entry: ZipEntry): {
  * each refuse the whole archive. A head's revision and stamp are not in the file, and the
  * repository writes its own; the read is given stand-ins so it can check the rest.
  *
- * Placements are kept only for devices the archive holds ({@link placedOnly}).
+ * Placements are kept only for devices the archive holds, outlines only for its rooms
+ * ({@link placedOnly}).
  *
- * @param devices the uuids of the archive's devices
+ * @param devices the archive's devices
  * @throws {ArchiveError} `badLayout`, naming the file; `tooManyLayouts` past
  *   {@link ARCHIVE_MAX_LAYOUTS}
  */
-function readLayouts(entries: readonly ZipEntry[], devices: ReadonlySet<string>): ImportedLayout[] {
+function readLayouts(
+  entries: readonly ZipEntry[],
+  devices: readonly Unsaved<StoredDevice>[],
+): ImportedLayout[] {
   const refuse = (name: string, why: string): never => {
     throw new ArchiveError('badLayout', `${name}: ${why}`, name)
   }
@@ -527,21 +588,30 @@ function readLayouts(entries: readonly ZipEntry[], devices: ReadonlySet<string>)
     )
   }
 
-  const layouts: ImportedLayout[] = []
+  const read: { head: Unsaved<LayoutHead>; plan: ZipEntry }[] = []
   for (const [uuid, entry] of heads) {
     const plan = plans.get(uuid)
     if (plan === undefined) return refuse(entry.name, 'a plan head without its plan.')
     const value = parsed(entry)
     if (!isRecord(value)) return refuse(entry.name, 'not a JSON object.')
     if (value._id !== `layout:${uuid}`) return refuse(entry.name, 'the id is not its file name.')
-    const read = readLayoutHead({ ...value, _rev: '0-archive', updatedAt: 'archive' })
-    if (read === undefined) return refuse(entry.name, 'not a usable plan head.')
-    layouts.push({ head: placedOnly(headFields(read), devices), plan: plan.data, file: plan.name })
+    const head = readLayoutHead({ ...value, _rev: '0-archive', updatedAt: 'archive' })
+    if (head === undefined) return refuse(entry.name, 'not a usable plan head.')
+    read.push({ head: headFields(head), plan })
   }
   for (const [uuid, entry] of plans) {
     if (!heads.has(uuid)) refuse(entry.name, 'a plan without its head.')
   }
-  return layouts
+  // After every head is read, since a room exists through any plan filed in it, not only its own.
+  const contents = contentsOf(
+    devices,
+    read.map(({ head }) => head),
+  )
+  return read.map(({ head, plan }) => ({
+    head: placedOnly(head, contents),
+    plan: plan.data,
+    file: plan.name,
+  }))
 }
 
 /**
@@ -603,6 +673,6 @@ export function readProjectArchive(entries: readonly ZipEntry[]): ImportedProjec
     project: { name, ...(client === undefined ? {} : { client }) },
     devices,
     refiled,
-    layouts: readLayouts(entries, deviceUuids(devices)),
+    layouts: readLayouts(entries, devices),
   }
 }

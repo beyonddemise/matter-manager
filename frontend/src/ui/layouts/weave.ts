@@ -25,6 +25,8 @@
 import {
   isSafeUuid,
   type LayoutHead,
+  liveOutlines,
+  type RoomOutline,
   type StoredDevice,
   uuidOf,
   type ViewBox,
@@ -32,6 +34,7 @@ import {
   type WovenPlacement,
   wovenPlacements,
 } from '../../domain/index.js'
+import { shapeAt } from './outline-shapes.js'
 
 /**
  * The version of the group's format: `data-mm-format`, and an input of `wovenFrom`, so a change
@@ -39,8 +42,9 @@ import {
  *
  * 2: forced clipping, effects and geometry (#461's security review), and marker sizes that keep
  * their precision on plans measured in tiny units.
+ * 3: room outlines (#464): `data-mm-room` on each outlined shape of the plan.
  */
-export const WEAVE_FORMAT = 2
+export const WEAVE_FORMAT = 3
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -204,22 +208,45 @@ function link(
 }
 
 /**
- * Generates the woven SVG: the plan, and as its last child (so it paints on top) the device
- * group, serialised with `XMLSerializer`.
+ * Tags each outlined shape of the plan with `data-mm-room`, its room's path cleaned as a name
+ * is (#464), and answers the shapes tagged.
+ *
+ * The path is resolved with `shapeAt`, so only an eligible shape of this plan is ever tagged; an
+ * outline whose path names none is left out. `setAttribute`, so the serialiser escapes the
+ * value: a room name can never be markup.
+ */
+function tagOutlines(root: Element, outlines: readonly RoomOutline[]): ReadonlySet<Element> {
+  const tagged = new Set<Element>()
+  for (const { room, shape } of outlines) {
+    const element = shapeAt(root, shape)
+    if (element === undefined || tagged.has(element)) continue
+    element.setAttribute('data-mm-room', cleaned(room))
+    tagged.add(element)
+  }
+  return tagged
+}
+
+/**
+ * Generates the woven SVG: the plan, with its outlined shapes tagged by room (#464), and as its
+ * last child (so it paints on top) the device group, serialised with `XMLSerializer`.
  *
  * @param plan the plan as `sanitisePlan` answered it; cloned, never changed
  * @param layout the layout's uuid, for `data-mm-layout`, and its `viewBox`, for the marker size
  * @param placements what to weave, from `wovenPlacements`: sorted, visible, projected
- * @throws {Error} If the group fails {@link checkWovenGroup}: a generator bug, never input.
+ * @param outlines the rooms outlined on the plan, from `liveOutlines`; none for a new plan
+ * @throws {Error} If the group fails {@link checkWovenGroup}, or the plan
+ *   {@link checkWovenOutlines}: a generator bug, never input.
  */
 export function weave(
   plan: SVGSVGElement,
   layout: WovenLayout,
   placements: readonly WovenPlacement[],
+  outlines: readonly RoomOutline[] = [],
 ): string {
   const document = window.document.implementation.createDocument(SVG_NS, null) as XMLDocument
   const root = document.importNode(plan, true)
   document.append(root)
+  checkWovenOutlines(root, tagOutlines(root, outlines))
   // 1 % of the shorter side, so markers scale with the plan whatever its units.
   const radius = Math.min(layout.viewBox[2], layout.viewBox[3]) / 100
   const group = element(document, 'g', {
@@ -284,11 +311,37 @@ export function checkWovenGroup(group: Element): void {
 }
 
 /**
+ * Checks the plan part of a woven copy (#464), the sibling of {@link checkWovenGroup}: outside
+ * the device group, the only `data-mm-` attribute is `data-mm-room`, and only on the shapes the
+ * weave tagged as outlines, never on the root. The sanitiser has already removed every `data-mm-` the plan brought,
+ * so anything else is a generator bug, and it throws rather than writing a file that says a shape
+ * is a room nobody outlined.
+ *
+ * Call it before the device group is appended: the group's own attributes are its check's.
+ *
+ * @param root the woven plan's root
+ * @param outlined the shapes the weave tagged
+ * @throws {Error} Naming the first attribute out of place.
+ */
+export function checkWovenOutlines(root: Element, outlined: ReadonlySet<Element>): void {
+  for (const node of [root, ...root.querySelectorAll('*')]) {
+    for (const attribute of node.attributes) {
+      if (!attribute.name.toLowerCase().startsWith('data-mm-')) continue
+      // Never on the root: it is the plan, not a shape of it, whatever the caller passed.
+      if (attribute.name !== 'data-mm-room' || node === root || !outlined.has(node)) {
+        throw new Error(`The woven plan's <${node.localName}> has a ${attribute.name}.`)
+      }
+    }
+  }
+}
+
+/**
  * `wovenFrom`: the SHA-256 of everything a woven copy is generated from (spec, *Who writes
  * what*), as `sha256-<base64>`.
  *
- * The weave format, the plan's digest, and per placement, in the order given (by device id), the
- * position and every woven device field. The layout's uuid is left out: one drawing only ever
+ * The weave format, the plan's digest, per placement, in the order given (by device id), the
+ * position and every woven device field, and per outline (#464), in the order given (by room),
+ * the room and the shape path. The layout's uuid is left out: one drawing only ever
  * belongs to one layout. The marker size is left out too: it follows from the plan, which the
  * digest covers. So a copy is stale exactly when one of these changed, and two writers with the
  * same data compute the same value and stop rewriting the attachment.
@@ -296,6 +349,7 @@ export function checkWovenGroup(group: Element): void {
 export async function wovenFromOf(
   planDigest: string,
   placements: readonly WovenPlacement[],
+  outlines: readonly RoomOutline[],
 ): Promise<string> {
   // Arrays, not objects, so the text does not depend on the order fields were set in; `null` for
   // an absent field, so "absent" and "empty" differ.
@@ -312,11 +366,21 @@ export async function wovenFromOf(
       device.productName ?? null,
       device.draft,
     ]),
+    outlines.map(({ room, shape }) => [room, shape]),
   ])
   const hash = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(inputs)),
   )
   return `sha256-${btoa(String.fromCharCode(...hash))}`
+}
+
+/**
+ * `wovenFrom` for a head and the project's devices: what a copy woven from them now would carry.
+ * The one way the app computes it from a head, so the placements and the outlines are always both
+ * inputs, picked as {@link wovenCopy} picks them.
+ */
+export function wovenFromHead(head: LayoutHead, devices: readonly StoredDevice[]): Promise<string> {
+  return wovenFromOf(head.plan.digest, wovenPlacements(head, devices), liveOutlines(head))
 }
 
 /** A woven copy ready to store: its bytes and the hash of what it was made from. */
@@ -326,7 +390,8 @@ export interface WovenCopy {
 }
 
 /**
- * Weaves a layout's copy from its stored plan: `weave(sanitisePlan(plan.svg), head, devices)`.
+ * Weaves a layout's copy from its stored plan: `weave(sanitisePlan(plan.svg), head, devices)`,
+ * the outlines (`liveOutlines`) included.
  *
  * The stored plan is sanitised again, because a drawing that arrived by replication was written
  * by *some* client; the stored `woven.svg` is never read at all. Answers `undefined` when the
@@ -345,13 +410,15 @@ export async function wovenCopy(
   const result = sanitisePlan(plan)
   if (!result.ok) return undefined
   const placements = wovenPlacements(head, devices)
+  const outlines = liveOutlines(head)
   const text = weave(
     result.svg,
     { uuid: uuidOf(head._id) ?? '', viewBox: head.viewBox },
     placements,
+    outlines,
   )
   return {
     woven: new TextEncoder().encode(text),
-    wovenFrom: await wovenFromOf(head.plan.digest, placements),
+    wovenFrom: await wovenFromOf(head.plan.digest, placements, outlines),
   }
 }

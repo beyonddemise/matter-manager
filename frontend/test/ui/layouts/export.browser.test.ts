@@ -11,7 +11,6 @@ import {
   drawingIdOf,
   type LayoutHead,
   type Unsaved,
-  wovenPlacements,
 } from '../../../src/domain/index.js'
 import {
   exportLayout,
@@ -19,7 +18,7 @@ import {
   layoutFilename,
   offerSvgDownload,
 } from '../../../src/ui/layouts/export.js'
-import { wovenFromOf } from '../../../src/ui/layouts/weave.js'
+import { wovenFromHead } from '../../../src/ui/layouts/weave.js'
 import { lockedDatabase } from '../support/locked-database.js'
 
 /**
@@ -111,7 +110,7 @@ const deps = (
 /** What `wovenFrom` a writer computes now, from the stored head and devices. */
 const current = async (from: ProjectRepositories = repos): Promise<string> => {
   const stored = ((await from.layouts.get(LAYOUT)) ?? head()) as LayoutHead
-  return wovenFromOf(stored.plan.digest, wovenPlacements(stored, await from.devices.list()))
+  return wovenFromHead(stored, await from.devices.list())
 }
 
 describe('the plan with devices', () => {

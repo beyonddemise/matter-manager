@@ -12,6 +12,10 @@ Design: spec 2026-11-24, "SVG layouts". Issue #143, spike #155.
 documents (`layout:<uuid>` and `drawing:<uuid>`), and positions are data in the head with the
 woven SVG derived from them.
 
+2026-12-19 (#464): the head gains an optional `outlines` map, room path to a shape's structural
+path into the sanitised plan, merged like `placements` (decision 5), and the woven copy carries
+`data-mm-room` on outlined shapes (decision 6). See the spec's *Room outlines*.
+
 ## Context
 
 #143 lets a writer import an SVG floor plan for a room path and place devices on it. The
@@ -38,7 +42,8 @@ ADR 0013 admits only when the platform is genuinely insufficient.
 
 1. **A layout is two documents sharing a UUID.** `layout:<uuid>` is the head: `room`, `title`,
    `viewBox`, the plan's size and digest, and an embedded `placements` map in SVG user units.
-   It replicates like a device. `drawing:<uuid>` holds two attachments: `plan.svg`, the
+   It replicates like a device. Since #464 it may also hold `outlines`, room path to the shape of
+   the plan that outlines the room, named by its child-index path into the sanitised tree. `drawing:<uuid>` holds two attachments: `plan.svg`, the
    original as sanitised at import and never rewritten, and `woven.svg`, generated from the
    plan and the head.
 2. **The room is a field, not part of the id**, exactly as on a device. Several layouts may
@@ -53,12 +58,14 @@ ADR 0013 admits only when the platform is genuinely insufficient.
    unfiltered. A client fetches a drawing by `doc_ids` when a layout is opened, or all of a
    project's drawings on request, and keeps it.
 5. **Placements merge like remarks** (ADR 0010): a union by device, last-write-wins per entry,
-   with removal tombstones. `room` and `title` are last-write-wins by their own timestamps, so
+   with removal tombstones. Outlines (#464) merge the same way, by room. `room` and `title` are last-write-wins by their own timestamps, so
    a placement save cannot undo an offline rename. `woven.svg` is derived. A writer regenerates it at save, and lazily
    when its input hash (`wovenFrom`) is stale. It is never rewritten because a device changed,
    and a conflict over it is resolved by regenerating.
 6. **The woven copy carries only non-secret identity**: the device UUID, name, room, type, draft
-   status, position, and a `#/devices/<uuid>` link built by one validating function. Never a
+   status, position, and a `#/devices/<uuid>` link built by one validating function; and, since
+   #464, `data-mm-room` on each outlined shape of the plan, and no other `data-mm-` outside the
+   device group. Never a
    setup code. It is built through DOM APIs and `XMLSerializer`, never by string concatenation.
    **A stored woven copy is never trusted:** the sanitiser removes any device group, and every
    view or download weaves again in memory from the sanitised plan, the head and live devices.

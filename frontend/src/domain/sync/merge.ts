@@ -16,8 +16,8 @@
  * disagree permanently, and no amount of further replication repairs it. That is strictly
  * worse than picking the "wrong" winner, because there is no longer a single answer to
  * converge on. Scalars order by `(updatedAt, _rev)`, remarks by `(createdAt, id)`, a layout's
- * placements by `(at, removed, x, y)` and its room and title by `(roomAt, room)` and
- * `(titleAt, title)`.
+ * placements by `(at, removed, x, y)`, its outlines by `(at, removed, shape)`, and its room and
+ * title by `(roomAt, room)` and `(titleAt, title)`.
  *
  * **Nothing outside the documents may be consulted.** Not the clock, not arrival order, not
  * which replica is running. Every replica must compute the same result independently, with no
@@ -236,6 +236,27 @@ export interface RemovedEntry {
 export type Placement = PlacedEntry | RemovedEntry
 
 /**
+ * A shape of a plan as a room's outline (#464): its structural path into the sanitised plan, the
+ * index of each element among its parent's element children from the root down (`[2, 0, 5]`).
+ */
+export interface OutlinedEntry {
+  readonly shape: readonly number[]
+  /** When this outline was set. ISO-8601 UTC; the entry's own clock, as a placement's. */
+  readonly at: string
+  readonly removed?: never
+}
+
+/** A room whose outline was taken off: kept, for the reason a placement's removal is. */
+export interface ClearedEntry {
+  readonly removed: true
+  readonly at: string
+  readonly shape?: never
+}
+
+/** One entry of a layout's `outlines` map, keyed by the room's path. */
+export type Outline = OutlinedEntry | ClearedEntry
+
+/**
  * What the merge needs from a layout head (`layouts/head.ts`).
  *
  * Declared here, as {@link RemarkBearing} is, so that the head type extends the merge's input
@@ -250,6 +271,11 @@ export interface LayoutRevision extends Revision {
   /** When `title` was last set. Orders `title`, for the same reason. */
   readonly titleAt: string
   readonly placements: Readonly<Record<string, Placement>>
+  /**
+   * Which shape of the plan outlines which room (#464), keyed by room path. Absent on every head
+   * written before #464, and kept absent by a merge of such heads.
+   */
+  readonly outlines?: Readonly<Record<string, Outline>>
 }
 
 /**
@@ -296,6 +322,51 @@ function mergePlacements(
   return Object.fromEntries([...byDevice].sort(([a], [b]) => compareText(a, b)))
 }
 
+/** Orders two shape paths index by index, as numbers; a path after every path it starts. */
+function compareShapes(a: readonly number[], b: readonly number[]): number {
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+    const difference = (a[index] as number) - (b[index] as number)
+    if (difference !== 0) return difference
+  }
+  return a.length - b.length
+}
+
+/**
+ * Orders two outlines of one room as {@link comparePlacements} orders placements: `at`, then a
+ * removal over an outline, then the larger shape path. Every key is the entry's own.
+ */
+function compareOutlines(a: Outline, b: Outline): number {
+  const byTime = compareText(a.at, b.at)
+  if (byTime !== 0) return byTime
+  if (a.removed === true || b.removed === true) {
+    return (a.removed === true ? 1 : 0) - (b.removed === true ? 1 : 0)
+  }
+  return compareShapes(a.shape, b.shape)
+}
+
+/**
+ * Unions every revision's outlines by room, keeping the greatest entry of each by
+ * {@link compareOutlines}, keys in code-point order. `undefined` when no revision has any, so a
+ * merge of heads from before #464 writes none. A `Map` and `Object.fromEntries`, for the
+ * `__proto__` reason {@link mergePlacements} gives.
+ *
+ * Two rooms may end up on one shape (two replicas outlined it for different rooms). The merge
+ * keeps both, since every replica must reach the same map; `liveOutlines` decides which shows.
+ */
+function mergeOutlines(
+  revisions: readonly LayoutRevision[],
+): Readonly<Record<string, Outline>> | undefined {
+  if (revisions.every((revision) => revision.outlines === undefined)) return undefined
+  const byRoom = new Map<string, Outline>()
+  for (const revision of revisions) {
+    for (const [room, entry] of Object.entries(revision.outlines ?? {})) {
+      const existing = byRoom.get(room)
+      if (existing === undefined || compareOutlines(entry, existing) > 0) byRoom.set(room, entry)
+    }
+  }
+  return Object.fromEntries([...byRoom].sort(([a], [b]) => compareText(a, b)))
+}
+
 /**
  * The revision whose value of one field wins: the latest by the field's own timestamp, a tie
  * going to the larger value in code-point order. Both keys are the field's, so the answer does
@@ -318,6 +389,8 @@ function latestBy<T>(
  *
  * - `placements` is a union by device, each entry last-write-wins by its own `at`, removals
  *   included (see {@link comparePlacements} for ties).
+ * - `outlines` (#464) merges like `placements`: a union by room, each entry last-write-wins by
+ *   its own `at`, removals included (see {@link compareOutlines}).
  * - `room` and `title` are last-write-wins **per field**, by `roomAt` and `titleAt`, not by
  *   `updatedAt`. A placement save touches neither stamp, so a save made on a replica that still
  *   had the old room carries a newer `updatedAt` than an offline rename and would otherwise move
@@ -342,6 +415,7 @@ export function mergeLayoutHead<T extends LayoutRevision>(winner: T, conflicts: 
     (revision) => revision.titleAt,
     (revision) => revision.title,
   )
+  const outlines = mergeOutlines(revisions)
   return {
     ...latest,
     room: room.room,
@@ -349,5 +423,6 @@ export function mergeLayoutHead<T extends LayoutRevision>(winner: T, conflicts: 
     title: title.title,
     titleAt: title.titleAt,
     placements: mergePlacements(revisions),
+    ...(outlines === undefined ? {} : { outlines }),
   }
 }

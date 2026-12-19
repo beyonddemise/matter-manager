@@ -22,7 +22,7 @@ import {
 import { PROJECT_DATA_CHANGED } from '../../../src/ui/current-project.js'
 import { useProjectDatabase } from '../../../src/ui/db/project-database.js'
 import { PlanCanvas } from '../../../src/ui/layouts/plan-canvas.js'
-import { wovenFromOf } from '../../../src/ui/layouts/weave.js'
+import { wovenFromHead } from '../../../src/ui/layouts/weave.js'
 import type { LayoutView } from '../../../src/ui/views/layout.js'
 import '@awesome.me/webawesome-pro/dist/styles/webawesome.css'
 import '@awesome.me/webawesome-pro/dist/styles/themes/glossy.css'
@@ -855,11 +855,7 @@ describe('regenerating a stale woven copy', () => {
 
   const current = async (): Promise<string> => {
     const head = await repos.layouts.get(LAYOUT)
-    const { wovenPlacements } = await import('../../../src/domain/index.js')
-    return wovenFromOf(
-      head?.plan.digest ?? '',
-      wovenPlacements(head as LayoutHead, await repos.devices.list()),
-    )
+    return wovenFromHead(head as LayoutHead, await repos.devices.list())
   }
 
   it('is regenerated when a writer opens the layout', async () => {

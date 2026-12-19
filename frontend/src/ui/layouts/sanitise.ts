@@ -165,8 +165,12 @@ const ANIMATIONS = new Set([
   'discard',
 ])
 
-/** Elements that put something on the screen. A plan with none of them is refused. */
-const DRAWABLE = 'path, rect, circle, ellipse, line, polyline, polygon, text, image, use'
+/**
+ * Elements that put something on the screen. A plan with none of them is refused. A `<use>`
+ * counts only while it has a reference: one that reached nothing is kept, emptied, for stable
+ * child indexes (#464), and draws nothing (CodeRabbit on #472).
+ */
+const DRAWABLE = 'path, rect, circle, ellipse, line, polyline, polygon, text, image, use[*|href]'
 
 /**
  * The DOMPurify configuration, on top of its SVG and SVG-filter profiles.
@@ -309,8 +313,8 @@ function safeValue(value: string): boolean {
  * CSS properties a plan may set, as the longhands the browser reports. An allow-list, because
  * the danger is not only fetching: `position`, `z-index`, `inset`, `width` and `overflow` let a
  * plan's CSS leave its box and lay itself over the application, where it could draw markers
- * that are not ours (found by the review of #367). What a drawing needs is paint, text and
- * geometry inside its own coordinate system.
+ * that are not ours (found by the review of #367). What a drawing's CSS needs is paint and
+ * text; its geometry stays in attributes (`GEOMETRY_ATTRIBUTES`).
  */
 const ALLOWED_PROPERTIES = new Set([
   'opacity',
@@ -339,15 +343,16 @@ const ALLOWED_PROPERTIES = new Set([
   'color-rendering',
   'background-color',
   'pointer-events',
-  'cx',
-  'cy',
-  'r',
-  'rx',
-  'ry',
-  'x',
-  'y',
-  'd',
 ])
+
+/**
+ * Geometry properties: kept as attributes, which is where a drawing puts its geometry, and
+ * dropped as CSS declarations (security review of #464). A room outline is drawn, hit-tested
+ * and labelled from its shape's attributes, and the woven copy tags that same element, so CSS
+ * that moved a shape would draw it in one place and outline it in another. `d` as a property is
+ * not even read by every engine.
+ */
+const GEOMETRY_ATTRIBUTES = new Set(['cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'd'])
 
 /** Families allowed by prefix: `fill-opacity`, `stroke-dasharray`, `font-variant-caps` and so on. */
 const ALLOWED_PREFIXES = [
@@ -454,8 +459,13 @@ const PRESENTATION_ATTRIBUTES = new Set([
  * as CSS: shapes need a size and a `transform=`, while the root's size is its holder's business
  * and a transformed root leaves its box (re-review of #367: `transform="scale(50)"` on the root
  * covered the page). Inside the root, a transform moves content within a box that clips it.
+ *
+ * `transform-origin` is not kept at all (CodeRabbit on #472): with it, a shape's matrix is no
+ * longer its transforms alone, and a room outline is drawn and hit from that matrix. Resolving
+ * a percentage or keyword origin needs the reference box; drawing programs bake the origin into
+ * `transform` instead.
  */
-const INNER_ONLY_ATTRIBUTES = new Set(['transform', 'transform-origin'])
+const INNER_ONLY_ATTRIBUTES = new Set(['transform'])
 
 /**
  * Whether a presentation attribute may stay: the CSS property allow-list, the same one
@@ -472,6 +482,7 @@ const presentationAllowed = (name: string, root: boolean, inMarker: boolean) => 
   if (MARKER_ATTRIBUTES.includes(name)) return !inMarker
   return (
     allowedProperty(name) ||
+    GEOMETRY_ATTRIBUTES.has(name) ||
     name === 'width' ||
     name === 'height' ||
     (!root && INNER_ONLY_ATTRIBUTES.has(name))
@@ -492,6 +503,16 @@ const VIEWPORT_UNIT = /\d(?:[sld]?v(?:w|h|i|b|min|max))\b/i
 
 /** Selectors that reach out of the plan's shadow root, onto its host or beyond. */
 const ESCAPING_SELECTOR = /:host|::slotted|::part/i
+
+/**
+ * Selectors naming one of our `data-mm-` attributes (CodeRabbit on #472). The woven copy tags
+ * an outlined shape with `data-mm-room`, an attribute the plan never had, so such a rule would
+ * restyle that shape there alone: hide it, recolour it. The plan's own `data-mm-*` attributes
+ * are stripped, so the rule matches nothing in the plan, and dropping it costs the drawing
+ * nothing. Read from the parser's serialisation, which writes escapes (`d\61ta-mm-`) plainly.
+ * Only a selector naming the attribute can start matching because the attribute was added.
+ */
+const RESERVED_SELECTOR = /data-mm-/i
 
 /**
  * Selectors whose answer for the root changes after the sanitiser has asked (#375): a
@@ -651,13 +672,18 @@ function referenceTargets(href: string, byId: ReadonlyMap<string, Element>): Ele
 }
 
 /**
- * Resolves every `<use>`, removes the ones that reach nothing, and returns what the rest reach.
+ * Resolves every `<use>`, empties the ones that reach nothing, and returns what the rest reach.
  *
- * **Why remove rather than count as zero.** A reference this function cannot resolve is one it
+ * **Why disarm rather than count as zero.** A reference this function cannot resolve is one it
  * cannot vouch for: if the browser resolves it some other way, an uncounted `<use>` is exactly
- * how the bomb got through. A `<use>` that reaches nothing draws nothing, so removing it costs
- * the drawing nothing. Removing one can strand another that pointed at it, so the removals
- * follow the references rather than rescanning the tree.
+ * how the bomb got through. A `<use>` that reaches nothing draws nothing, so taking its
+ * reference and its content costs the drawing nothing. Emptying one can strand another that
+ * pointed into it, so the emptying follows the references rather than rescanning the tree.
+ *
+ * **Why empty rather than remove** (security review of #464). Whether a reference resolves
+ * passes through the URL parser, which engines need not agree on to the last escape. A room
+ * outline names its shape by child indexes, so a removal decided by the parser would shift
+ * every later sibling on one engine and not another. The `<use>` stays where it was, inert.
  */
 function resolveUses(svg: SVGSVGElement, removed: RemovedCounts): Map<Element, Element[]> {
   const byId = new Map<string, Element>()
@@ -680,13 +706,18 @@ function resolveUses(svg: SVGSVGElement, removed: RemovedCounts): Map<Element, E
   const dangling = (use: Element) =>
     (targets.get(use) ?? []).every((target) => !svg.contains(target))
   const queue = [...targets.keys()].filter(dangling)
+  const emptied = new Set<Element>()
   for (let use = queue.pop(); use !== undefined; use = queue.pop()) {
-    if (!svg.contains(use)) continue
-    const gone = [use, ...use.querySelectorAll('*')]
+    if (!svg.contains(use) || emptied.has(use)) continue
+    emptied.add(use)
+    const gone = [...use.querySelectorAll('*')]
     // An href still present is an unresolvable reference; an absent one was already removed,
     // and counted, by the reference rule.
     if (use.hasAttribute('href') || use.hasAttribute('xlink:href')) removed.externalReferences += 1
-    use.remove()
+    for (const attribute of [...use.attributes])
+      if (attribute.localName === 'href') use.removeAttributeNode(attribute)
+    use.replaceChildren()
+    targets.set(use, [])
     for (const element of gone)
       for (const other of pointingAt.get(element) ?? []) if (dangling(other)) queue.push(other)
   }
@@ -1206,7 +1237,11 @@ function filterStyles(svg: SVGSVGElement, removed: RemovedCounts): void {
       // Every at-rule goes: `@font-face` and `@import` fetch, `@namespace` and `@media` are not
       // worth an argument for a floor plan, and the list of at-rules keeps growing.
       // A selector reaching the shadow host restyles the application around the plan.
-      if (!(rule instanceof CSSStyleRule) || ESCAPING_SELECTOR.test(rule.selectorText)) {
+      if (
+        !(rule instanceof CSSStyleRule) ||
+        ESCAPING_SELECTOR.test(rule.selectorText) ||
+        RESERVED_SELECTOR.test(rule.selectorText)
+      ) {
         removed.styleRules += 1
         continue
       }
@@ -1218,8 +1253,10 @@ function filterStyles(svg: SVGSVGElement, removed: RemovedCounts): void {
       removed.styleRules += filterDeclarations(rule.style, reachesRoot(rule.selectorText))
       kept.push(rule.cssText)
     }
-    if (kept.length > 0) element.textContent = kept.join('\n')
-    else element.remove()
+    // Emptied, never removed, even with no rule left (security review of #464): which rules
+    // the parser keeps is the engine's call, and a room outline names its shape by child
+    // indexes, so a removal here would move every later shape on one engine and not another.
+    element.textContent = kept.join('\n')
   }
   parent?.appendChild(svg)
 

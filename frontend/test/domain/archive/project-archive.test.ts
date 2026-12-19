@@ -573,6 +573,88 @@ describe('plans (#463, archive version 3)', () => {
     expect(Object.keys(imported.layouts[0]?.head.placements ?? {})).toEqual([LAMP])
   })
 
+  describe('room outlines (#464)', () => {
+    const AT = '2026-12-19T10:00:00.000Z'
+    const outlined = (outlines: unknown) => head(PLAN_UUID, { outlines })
+    const headIn = (entries: ZipEntry[]) =>
+      json(entries.find((e) => e.name === `layouts/${PLAN_UUID}.json`)) as LayoutHead
+
+    it('writes each outline with only the fields an outline has', () => {
+      const written = headIn(
+        withPlans({
+          head: outlined({
+            'Ground Floor/Kitchen': { shape: [2, 0], at: AT, code: MANUAL },
+            'Ground Floor': { removed: true, at: AT, payload: PAYLOAD },
+          }),
+          plan: PLAN,
+        }),
+      )
+      expect(written.outlines).toEqual({
+        'Ground Floor': { removed: true, at: AT },
+        'Ground Floor/Kitchen': { shape: [2, 0], at: AT },
+      })
+    })
+
+    it('writes no outlines for a head that has none', () => {
+      expect(headIn(withPlans({ head: head(), plan: PLAN }))).not.toHaveProperty('outlines')
+    })
+
+    it('drops the outline of a room the archive does not hold, both ways', () => {
+      // The lamp is in Ground Floor/Kitchen, so Ground Floor and its Kitchen are in the archive.
+      const crowded = outlined({
+        'Ground Floor/Kitchen': { shape: [1], at: AT },
+        'Ground Floor': { shape: [0], at: AT },
+        'Ground Floor/Cellar': { shape: [2], at: AT },
+      })
+      const kept = ['Ground Floor', 'Ground Floor/Kitchen']
+
+      const entries = withPlans({ head: crowded, plan: PLAN })
+      expect(Object.keys(headIn(entries).outlines ?? {}).sort()).toEqual(kept)
+
+      const name = `layouts/${PLAN_UUID}.json`
+      const forged = entry(name, { ...headIn(entries), outlines: crowded.outlines })
+      const imported = readProjectArchive(edited(entries, name, forged))
+      expect(Object.keys(imported.layouts[0]?.head.outlines ?? {}).sort()).toEqual(kept)
+    })
+
+    /**
+     * CodeRabbit on #472: whether an outline's room is held was asked of every filed room, for
+     * every outline. Asked of a set of the held rooms and their ancestors, it is one lookup.
+     */
+    it('decides which outlines are held in time linear in outlines and rooms', () => {
+      const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+      const devices = Array.from({ length: 20_000 }, (_, i) =>
+        device(uuid(i), { room: `Annex/Room ${i}` }),
+      )
+      const outlines = Object.fromEntries(
+        Array.from({ length: 1_000 }, (_, i) => [`Ground Floor/Room ${i}`, { shape: [i], at: AT }]),
+      )
+      const started = performance.now()
+      const entries = projectArchiveEntries({ name: 'Hillside' }, devices, EXPORTED_AT, [
+        { head: outlined({ ...outlines, 'Annex/Room 7': { shape: [5], at: AT } }), plan: PLAN },
+      ])
+      expect(performance.now() - started).toBeLessThan(1000)
+      expect(Object.keys(headIn(entries).outlines ?? {})).toEqual(['Annex/Room 7'])
+    })
+
+    it('drops a malformed outline on import, as any read of a head does', () => {
+      const entries = withPlans({ head: head(), plan: PLAN })
+      const name = `layouts/${PLAN_UUID}.json`
+      const value = json(entries.find((e) => e.name === name)) as Record<string, unknown>
+      const broken = {
+        ...value,
+        outlines: {
+          'Ground Floor/Kitchen': { shape: ['../x'], at: AT },
+          'Ground Floor': { shape: [0], at: AT },
+        },
+      }
+
+      const imported = readProjectArchive(edited(entries, name, entry(name, broken)))
+
+      expect(imported.layouts[0]?.head.outlines).toEqual({ 'Ground Floor': { shape: [0], at: AT } })
+    })
+  })
+
   it(`refuses more than ${50} plans, so a small zip cannot make a huge import`, () => {
     expect(ARCHIVE_MAX_LAYOUTS).toBe(50)
     const many = (n: number) =>
