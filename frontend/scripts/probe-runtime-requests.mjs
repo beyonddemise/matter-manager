@@ -18,18 +18,34 @@
  * application needs is invisible until it reaches a user: locally everything is `file:` or
  * `localhost` and nothing enforces it.
  *
- * Usage:  node scripts/probe-runtime-requests.mjs [--scan <dist directory>]
+ * `--browser=webkit` runs it in WebKit, the engine of iOS Safari, where the application is used
+ * in the field (#458). Chromium is the default.
+ *
+ * Usage:  node scripts/probe-runtime-requests.mjs [--browser=chromium|webkit] [--scan <dist directory>]
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import { dirname, extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const scanIndex = process.argv.indexOf('--scan')
 const dist = scanIndex === -1 ? join(root, 'dist') : process.argv[scanIndex + 1]
+
+const ENGINES = { chromium, webkit }
+const engineName = (() => {
+  const option = process.argv.find((a) => a.startsWith('--browser='))
+  return option === undefined ? 'chromium' : option.slice('--browser='.length)
+})()
+if (!Object.hasOwn(ENGINES, engineName)) {
+  console.error(
+    `Unknown --browser=${engineName}: expected one of ${Object.keys(ENGINES).join(', ')}`,
+  )
+  process.exit(2)
+}
 
 if (!existsSync(join(dist, 'index.html'))) {
   console.error(`No built site in ${dist}. Run: npm --workspace @matter-manager/web run build`)
@@ -105,8 +121,18 @@ const server = createServer((request, response) => {
 await new Promise((resolve) => server.listen(0, resolve))
 const origin = `http://localhost:${server.address().port}`
 
-const browser = await chromium.launch()
-const page = await browser.newPage()
+/**
+ * A persistent context, not `browser.newPage()`. Playwright's plain page is an ephemeral
+ * session, the kind a private window uses, and in WebKit an ephemeral session cannot store a
+ * Blob in IndexedDB ("Error preparing Blob/File data to be stored in object store"). PouchDB
+ * stores one when it opens a database, to detect Blob support, and the failed write leaves
+ * WebKit's transaction neither completing nor aborting, so `mm-local` never opens and startup
+ * waits on it for ever (#458). A Safari tab outside Private Browsing has a persistent store, so
+ * this is the session the probe has to model. Both engines get one, so they run the same way.
+ */
+const profile = mkdtempSync(join(tmpdir(), 'probe-runtime-'))
+const context = await ENGINES[engineName].launchPersistentContext(profile)
+const page = context.pages()[0] ?? (await context.newPage())
 
 const external = new Set()
 const violations = []
@@ -173,7 +199,8 @@ const FIXTURE_PLAN = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http:
 
 /** Fails the probe with a reason, closing what it opened. */
 const fail = async (reason) => {
-  await browser.close()
+  await context.close()
+  rmSync(profile, { recursive: true, force: true })
   server.close()
   console.error(`The layout step failed: ${reason}`)
   process.exit(1)
@@ -211,7 +238,8 @@ try {
   await fail(error instanceof Error ? error.message : String(error))
 }
 
-await browser.close()
+await context.close()
+rmSync(profile, { recursive: true, force: true })
 server.close()
 
 if (external.size > 0) {
@@ -235,5 +263,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  'runtime requests: ok (nothing left the origin, and the policy blocked nothing, a fixture layout included)',
+  `runtime requests (${engineName}): ok (nothing left the origin, and the policy blocked nothing, a fixture layout included)`,
 )

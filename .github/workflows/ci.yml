@@ -264,6 +264,12 @@ jobs:
         run: npm run probe:runtime
         working-directory: frontend
 
+      # The same in WebKit, the engine of iOS Safari, where the application is used in the field
+      # (#458). WebKit is already installed for the SVG probe below.
+      - name: The running site makes no cross-origin request in WebKit too
+        run: npm run probe:runtime -- --browser=webkit
+        working-directory: frontend
+
       # #143 renders plans as inline SVG, which only two things keep inert: `script-src` without
       # 'unsafe-inline', and the plan sanitiser. This renders a hostile SVG five ways, under the
       # deployed policy and under none, and fails unless each holds without the other: nothing
