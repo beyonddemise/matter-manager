@@ -33,7 +33,7 @@ import { planNewDevice } from '../documents/new-device.js'
 import { schemaVersionOf } from '../documents/schema.js'
 import type { CatalogSource, DeviceDocument, StoredDevice, Unsaved } from '../documents/types.js'
 import { type LayoutHead, readLayoutHead } from '../layouts/head.js'
-import { isValidRoomPath, isWithinRoom } from '../rooms/path.js'
+import { isValidRoomPath, ROOM_PATH_SEPARATOR, roomPathKey, splitRoomPath } from '../rooms/path.js'
 import type { Outline, Placement, Remark } from '../sync/merge.js'
 import { decodeUtf8, encodeUtf8 } from '../text/utf8.js'
 import type { ZipEntry, ZipLimits } from './zip.js'
@@ -224,8 +224,12 @@ function headFields(head: LayoutHead | Unsaved<LayoutHead>): Unsaved<LayoutHead>
 interface ArchiveContents {
   /** The uuids of the archive's devices, as placements key them. */
   readonly devices: ReadonlySet<string>
-  /** Every room path the archive's devices and layouts are filed under. */
-  readonly rooms: readonly string[]
+  /**
+   * The {@link roomPathKey} of every room the archive's devices and layouts are filed in, and of
+   * each room above one: the rooms an outline may name. A set, so asking is one lookup rather
+   * than a scan of every filed room for every outline (CodeRabbit on #472).
+   */
+  readonly held: ReadonlySet<string>
 }
 
 /**
@@ -242,8 +246,7 @@ interface ArchiveContents {
  * below it: a floor outlined on a site plan exists through the rooms on that floor.
  */
 function placedOnly(head: Unsaved<LayoutHead>, contents: ArchiveContents): Unsaved<LayoutHead> {
-  const roomHeld = (room: string): boolean =>
-    contents.rooms.some((filed) => isWithinRoom(filed, room))
+  const roomHeld = (room: string): boolean => contents.held.has(roomPathKey(room))
   return {
     ...head,
     placements: Object.fromEntries(
@@ -268,7 +271,14 @@ const contentsOf = (
   heads: readonly { readonly room: string }[],
 ): ArchiveContents => ({
   devices: new Set(devices.map((device) => uuidOf(device._id) ?? device._id)),
-  rooms: [...devices.flatMap((device) => device.room ?? []), ...heads.map((head) => head.room)],
+  held: new Set(
+    [...devices.flatMap((device) => device.room ?? []), ...heads.map((head) => head.room)].flatMap(
+      (room) => {
+        const segments = splitRoomPath(roomPathKey(room))
+        return segments.map((_, i) => segments.slice(0, i + 1).join(ROOM_PATH_SEPARATOR))
+      },
+    ),
+  ),
 })
 
 /**

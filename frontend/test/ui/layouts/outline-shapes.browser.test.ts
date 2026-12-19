@@ -180,6 +180,33 @@ describe('shapeAtPoint and outlineAt (in the rendered plan)', () => {
   })
 })
 
+describe('reading a shape’s transform (CodeRabbit on #472)', () => {
+  it('leaves the transform attributes as they were written', () => {
+    const svg = rendered(
+      `<svg xmlns="${SVG_NS}" viewBox="0 0 400 200"><g transform="translate(10 0) scale(2)">` +
+        '<rect transform="rotate(0) translate(1 1)" width="10" height="10"/></g></svg>',
+    )
+    shapeOverlay(svg, [0, 0])
+    shapeAtPoint(svg, 15, 5)
+    // WebKit rewrites the attribute on `consolidate()`; Chromium collapses the live list.
+    expect(svg.querySelector('g')?.getAttribute('transform')).toBe('translate(10 0) scale(2)')
+    expect((svg.querySelector('g') as SVGGElement).transform.baseVal.numberOfItems).toBe(2)
+    expect(svg.querySelector('rect')?.getAttribute('transform')).toBe('rotate(0) translate(1 1)')
+  })
+
+  it('keeps a tiny scale, rather than rounding it to nothing', () => {
+    const svg = sanitised(
+      `<svg xmlns="${SVG_NS}" viewBox="0 0 400 200">` +
+        '<rect transform="scale(0.0000001)" width="100000000" height="100000000"/></svg>',
+    )
+    const numbers = shapeOverlay(svg, [0])
+      ?.transform.match(/[-\d.e]+/g)
+      ?.map(Number)
+    expect(numbers?.[0]).toBeCloseTo(1e-7, 12)
+    expect(numbers?.[3]).toBeCloseTo(1e-7, 12)
+  })
+})
+
 describe('shapeOverlay', () => {
   it('copies only the geometry, and the shape’s transform as a matrix', () => {
     const plan = sanitised(`<svg xmlns="${SVG_NS}" viewBox="0 0 10 10">

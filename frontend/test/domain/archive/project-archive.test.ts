@@ -617,6 +617,26 @@ describe('plans (#463, archive version 3)', () => {
       expect(Object.keys(imported.layouts[0]?.head.outlines ?? {}).sort()).toEqual(kept)
     })
 
+    /**
+     * CodeRabbit on #472: whether an outline's room is held was asked of every filed room, for
+     * every outline. Asked of a set of the held rooms and their ancestors, it is one lookup.
+     */
+    it('decides which outlines are held in time linear in outlines and rooms', () => {
+      const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+      const devices = Array.from({ length: 20_000 }, (_, i) =>
+        device(uuid(i), { room: `Annex/Room ${i}` }),
+      )
+      const outlines = Object.fromEntries(
+        Array.from({ length: 1_000 }, (_, i) => [`Ground Floor/Room ${i}`, { shape: [i], at: AT }]),
+      )
+      const started = performance.now()
+      const entries = projectArchiveEntries({ name: 'Hillside' }, devices, EXPORTED_AT, [
+        { head: outlined({ ...outlines, 'Annex/Room 7': { shape: [5], at: AT } }), plan: PLAN },
+      ])
+      expect(performance.now() - started).toBeLessThan(1000)
+      expect(Object.keys(headIn(entries).outlines ?? {})).toEqual(['Annex/Room 7'])
+    })
+
     it('drops a malformed outline on import, as any read of a head does', () => {
       const entries = withPlans({ head: head(), plan: PLAN })
       const name = `layouts/${PLAN_UUID}.json`

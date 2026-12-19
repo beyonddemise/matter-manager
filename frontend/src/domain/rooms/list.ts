@@ -17,6 +17,7 @@
 
 import type { StoredDevice, Unsaved } from '../documents/types.js'
 import type { LayoutHead } from '../layouts/head.js'
+import type { ShapePath } from '../layouts/outlines.js'
 import type { Outline } from '../sync/merge.js'
 import {
   compareRoomPaths,
@@ -191,15 +192,33 @@ function renamedOutlines(
 ): Readonly<Record<string, Outline>> | undefined {
   if (outlines === undefined) return undefined
   const byRoom = new Map(Object.entries(outlines))
-  let changed = false
+  // Spellings of one room rename to one room, so of the outlines moving to it the one that
+  // showed moves: the latest, then the larger path, then the larger shape, as `liveOutlines`
+  // chooses. Every source keeps a tombstone.
+  type Moved = {
+    readonly path: string
+    readonly renamed: string
+    readonly shape: ShapePath
+    readonly at: string
+  }
+  const moving = new Map<string, Moved>()
+  const shows = (a: Moved, b: Moved): boolean =>
+    (compareText(a.at, b.at) ||
+      compareText(a.path, b.path) ||
+      compareText(a.shape.join('/'), b.shape.join('/'))) > 0
   for (const [path, entry] of Object.entries(outlines)) {
     if (entry.removed === true) continue
     const renamed = renamedPath(path, from, to)
     if (renamed === path) continue
-    changed = true
     byRoom.set(path, { removed: true, at })
-    if (isWithinRoom(renamed, room)) byRoom.set(renamed, { shape: entry.shape, at })
+    const moved = { path, renamed, shape: entry.shape, at: entry.at }
+    const key = roomPathKey(renamed)
+    const rival = moving.get(key)
+    if (rival === undefined || shows(moved, rival)) moving.set(key, moved)
   }
+  const changed = moving.size > 0
+  for (const { renamed, shape } of moving.values())
+    if (isWithinRoom(renamed, room)) byRoom.set(renamed, { shape, at })
   // `Object.fromEntries` and code-point order, as the merge writes the map.
   return changed ? Object.fromEntries([...byRoom].sort(([a], [b]) => compareText(a, b))) : undefined
 }

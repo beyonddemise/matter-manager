@@ -862,6 +862,17 @@ describe('a structure that does not depend on the engine (#464 review)', () => {
     }
   })
 
+  it('counts an emptied <use> as nothing to draw (CodeRabbit)', () => {
+    const only = (inner: string) =>
+      `<svg xmlns="${SVG_NS}" ${XLINK} viewBox="0 0 100 100">${inner}</svg>`
+    expect(problemOf(only('<use href="#missing"/>'))).toBe('nothing-drawable')
+    expect(problemOf(only('<use xlink:href="#missing"/>'))).toBe('nothing-drawable')
+    // A <use> that resolves still draws.
+    expect(
+      clean(only('<defs><path id="p" d="M0 0h1v1z"/></defs><use xlink:href="#p"/>')).svg,
+    ).toBeDefined()
+  })
+
   it('resolves no reference through an emptied <use>', () => {
     // `#a` reaches nothing and is emptied; `#b` points at `#a`, which now draws nothing.
     const { svg } = clean(
@@ -878,6 +889,17 @@ describe('a structure that does not depend on the engine (#464 review)', () => {
  * `<style>` and in a `style` attribute alike, and what renders is what the attributes say.
  */
 describe('geometry only from attributes (#464 review)', () => {
+  it('drops transform-origin, so a shape’s matrix is its transforms alone (CodeRabbit)', () => {
+    const { markup, removed } = clean(
+      plan(
+        '<g transform="scale(2)" transform-origin="10 10"><rect transform="scale(2)" transform-origin="50% 50%" width="4" height="4"/></g>',
+      ),
+    )
+    expect(markup).not.toContain('transform-origin')
+    expect(markup).toContain('transform="scale(2)"')
+    expect(removed.styleRules).toBe(2)
+  })
+
   it('drops geometry properties from CSS, so the shape renders where its attributes put it', () => {
     const { svg, markup, removed } = clean(
       `<svg xmlns="${SVG_NS}" viewBox="0 0 1000 100">` +

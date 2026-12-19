@@ -427,6 +427,32 @@ describe('room outlines in the woven copy (#464)', () => {
     expect(WEAVE_FORMAT).toBe(3)
   })
 
+  /**
+   * CodeRabbit on #472: the tag is an attribute the plan never had, so plan CSS selecting it
+   * would restyle the outlined shape in the woven copy alone. Such rules go when the plan is
+   * sanitised: the plan's own `data-mm-*` attributes are stripped, so they match nothing there.
+   */
+  it('keeps plan CSS from restyling a shape because it is outlined', () => {
+    const hostile = PLAN.replace(
+      '<style>',
+      '<style>[data-mm-room] { display: none !important } rect:is([data-mm-room]) { opacity: 0 } ' +
+        '[d\\61ta-mm-room="Ground Floor/Kitchen"] { fill: red } ',
+    )
+    const text = weave(sanitised(hostile), layout, [], [KITCHEN])
+    expect(text).not.toMatch(/\[[^\]]*data-mm-/)
+    const host = document.createElement('div')
+    document.body.append(host)
+    try {
+      const root = host.attachShadow({ mode: 'open' })
+      root.append(document.importNode(parse(text).documentElement, true))
+      const kitchen = root.querySelector('[data-mm-room]') as SVGRectElement
+      const style = getComputedStyle(kitchen)
+      expect([style.display, style.opacity]).toEqual(['inline', '1'])
+    } finally {
+      host.remove()
+    }
+  })
+
   it('ignores an outline whose path names no eligible shape, never throwing', () => {
     for (const shape of [[0], [3], [99], [0, 0], [1, 0]]) {
       const text = weave(sanitised(PLAN), layout, [], [{ room: 'Ground Floor/Hall', shape }])

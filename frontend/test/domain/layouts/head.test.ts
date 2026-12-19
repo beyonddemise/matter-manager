@@ -154,6 +154,22 @@ describe('reading the outlines of a layout head (#464)', () => {
     expect(readLayoutHead(valid)).toEqual(valid)
   })
 
+  /**
+   * An archive or a replica must not be able to drive unbounded work through outlines (review
+   * of #472): a plan has one per room, and no house has a thousand rooms on one floor plan.
+   * Past the bound the entries first by code point are kept, so every replica keeps the same.
+   */
+  it('reads at most 1,000 outlines, the first by room path, whatever order they come in', () => {
+    const room = (i: number) => `Ground Floor/Room ${String(i).padStart(4, '0')}`
+    const entries = Array.from({ length: 1_500 }, (_, i) => [room(i), { shape: [i], at: AT }])
+    const read = readLayoutHead(head({ outlines: Object.fromEntries([...entries].reverse()) }))
+    expect(Object.keys(read?.outlines ?? {})).toEqual(
+      Array.from({ length: 1_000 }, (_, i) => room(i)),
+    )
+    const full = head({ outlines: Object.fromEntries(entries.slice(0, 1_000)) })
+    expect(readLayoutHead(full)).toBe(full)
+  })
+
   it('reads a head without outlines, as every head before #464 is', () => {
     expect(readLayoutHead(head())).not.toHaveProperty('outlines')
   })
