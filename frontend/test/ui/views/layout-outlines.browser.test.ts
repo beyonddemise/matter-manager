@@ -382,6 +382,54 @@ describe('outlining rooms', () => {
     expect(woven).toMatch(/<rect [^>]*data-mm-room="Ground Floor\/Kitchen"/)
     expect(element.querySelector('a[data-outline-label]')).not.toBeNull()
   })
+
+  /**
+   * CI flake on #478: a writer opening a plan whose woven copy is stale rewrites it in the
+   * background. A save that read the drawing before that rewrite landed wrote on the old
+   * revision, was refused as a conflict and kept the bar up. Here the rewrite is held until the
+   * save has read the drawing, which is the interleaving CI hit by chance; a save that waits for
+   * the rewrite first never reads before it, and the fallback release lets the rewrite land.
+   */
+  it('saves when the stale woven copy is still being rewritten from opening the plan', async () => {
+    await importWith()
+    let releaseRewrite!: () => void
+    const rewriteHeld = new Promise<void>((resolve) => {
+      releaseRewrite = resolve
+    })
+    let rewriteLanded!: Promise<unknown>
+    let writes = 0
+    const { saveWoven, drawing } = repos.layouts
+    repos.layouts.saveWoven = (...args) => {
+      writes += 1
+      if (writes > 1) return saveWoven(...args)
+      rewriteLanded = rewriteHeld.then(() => saveWoven(...args))
+      return rewriteLanded as ReturnType<typeof saveWoven>
+    }
+    const element = await outlining()
+    expect(writes).toBe(1)
+    await pick(element, 'Ground Floor/Kitchen')
+    shapeButton(element, 0).click()
+    await element.updateComplete
+    repos.layouts.drawing = async (...args) => {
+      const read = await drawing(...args)
+      releaseRewrite()
+      await rewriteLanded.catch(() => undefined)
+      return read
+    }
+    ;(element.querySelector('[data-save-outlines]') as HTMLElement).click()
+    setTimeout(releaseRewrite, 100)
+    await waitUntil(
+      () =>
+        element.querySelector('[data-outline-bar]') === null ||
+        element.querySelector('[data-placing-failure]') !== null,
+      'neither saved nor refused',
+    )
+
+    expect(element.querySelector('[data-outline-bar]')).toBeNull()
+    expect(announced(element)).toBe('The room outlines are saved.')
+    const woven = new TextDecoder().decode((await drawing(LAYOUT))?.woven)
+    expect(woven).toMatch(/<rect [^>]*data-mm-room="Ground Floor\/Kitchen"/)
+  })
 })
 
 describe('placing over outlines', () => {

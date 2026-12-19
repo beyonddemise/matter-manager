@@ -390,8 +390,15 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.planBytes = drawing.plan
     this.plan = 'rendering'
     this.requestUpdate()
-    if (projectIsEditable()) void this.regenerateIfStale(drawing, generation)
+    if (projectIsEditable()) this.regeneration = this.regenerateIfStale(drawing, generation)
   }
+
+  /**
+   * The rewrite of a stale woven copy started on opening the plan, until it settles. A save
+   * waits for it, as for {@link exportRun}: a save that read the drawing before the rewrite
+   * landed would write on a revision no longer current and be refused as a conflict.
+   */
+  private regeneration: Promise<void> = Promise.resolve()
 
   /**
    * Rewrites `woven.svg` when the stored `wovenFrom` differs from what this device computes (spec,
@@ -768,8 +775,9 @@ export class LayoutView extends LitElement implements LeaveGuard {
     this.saving = true
     this.saveFailure = undefined
     try {
-      // Never rejects; see {@link exportRun}.
+      // Neither rejects; see {@link exportRun} and {@link regeneration}.
       await this.exportRun
+      await this.regeneration
       if (navigator.onLine) {
         const fetch = this.fetchDrawing ?? drawingFetch(currentProjectDatabaseName())
         await fetch([drawingIdOf(id)]).catch(() => undefined)
