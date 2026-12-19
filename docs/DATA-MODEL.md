@@ -893,6 +893,11 @@ any.
     only its position or removal and `at`, so nothing else (no setup code) rides in on one.
   - Its id must be `layout:<uuid>` for the `<uuid>` its file is named after, and that uuid must
     pass `isSafeUuid`. A head without its plan, or a plan without its head, refuses the import.
+  - At most 50 plans (`ARCHIVE_MAX_LAYOUTS`), counted before any is read, and placements only
+    for devices the archive holds: a 5 MB zip of repetitive JSON could otherwise ask for hundreds
+    of heads, each placing every device. The export refuses past 50 plans too.
+  - All plans are checked before anything is written; each woven copy is made only when its
+    layout is written, one at a time, so the import never holds them all.
   - Each plan goes through `preparePlan`, the Rooms page's own import checks: the 2 MiB size before
     sanitising, encoding, DTD, tree size, geometry, sanitising, the size after cleaning and the
     `unstable` refusal. The re-sanitised bytes are stored, and the head takes their size, digest

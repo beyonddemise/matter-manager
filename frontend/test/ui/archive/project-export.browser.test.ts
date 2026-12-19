@@ -566,6 +566,29 @@ describe('plans in the archive (#463)', () => {
     expect(downloads).toEqual([])
   })
 
+  it('refuses more plans than an import reads, before reading any (lesson L46)', async () => {
+    const base = withLayout()
+    let drawingsRead = 0
+    const heads = Array.from({ length: 51 }, (_, i) => ({ ...head, _id: `layout:p${i}` }))
+    const deps: ExportDependencies = {
+      ...base.deps,
+      layouts: () => ({
+        list: async () => ({ heads, unreadable: [] }),
+        drawing: async () => {
+          drawingsRead += 1
+          return undefined
+        },
+        fetchDrawings: async () => [],
+      }),
+    }
+
+    const failure = await exportProject(row, deps).catch((error: unknown) => error)
+
+    expect((failure as ZipError).problem).toBe('tooLarge')
+    expect(drawingsRead).toBe(0)
+    expect(base.downloads).toEqual([])
+  })
+
   it('still refuses a locked project before reading any plan', async () => {
     const encrypted = await lockedDatabase()
     try {

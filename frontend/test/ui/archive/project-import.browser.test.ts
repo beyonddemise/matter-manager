@@ -19,7 +19,11 @@ import {
 } from '../../../src/ui/db/project-database.js'
 import { preparePlan } from '../../../src/ui/layouts/import.js'
 import { PLAN_MAX_BYTES } from '../../../src/ui/layouts/sanitise.js'
-import { createLocalProject, localProjectDefaults } from '../../../src/ui/local-projects.js'
+import {
+  createLocalProject,
+  importLocalProject,
+  localProjectDefaults,
+} from '../../../src/ui/local-projects.js'
 
 /**
  * Importing a project export: always a new local-only project, written in the order
@@ -478,6 +482,50 @@ describe('plans in an archive (#463)', () => {
     expect(failure).toBeInstanceOf(Error)
     expect(written.indexOf(`drawing:${UUID}`)).toBeGreaterThan(-1)
     expect(written.indexOf(`drawing:${UUID}`)).toBeLessThan(written.indexOf(`layout:${UUID}`))
+    expect(await localProfileCache().readLocalProjects()).toEqual([])
+    expect(await documentCount(created)).toBe(0)
+  })
+
+  it('weaves each copy only when its layout is written, and rolls back a failure midway', async () => {
+    let created = ''
+    const events: string[] = []
+    const failing = {
+      ...localProjectDefaults,
+      database: (dbName: string) => {
+        created = dbName
+        const database = rawDatabase(dbName)
+        const put = database.put.bind(database)
+        database.put = ((document: { _id: string }) => {
+          events.push(`put ${document._id}`)
+          if (document._id === 'layout:p2') return Promise.reject(new Error('disk full'))
+          return put(document as PouchDB.Core.PutDocument<object>)
+        }) as typeof database.put
+        return database
+      },
+    }
+    const { _rev: _hr, updatedAt: _hu, ...unsaved } = head()
+    const layout = (uuid: string) => ({
+      head: { ...unsaved, _id: `layout:${uuid}` },
+      content: async () => {
+        events.push(`weave ${uuid}`)
+        return { plan: svg(), woven: svg(), wovenFrom: 'sha256-x' }
+      },
+    })
+    const { _rev: _r, updatedAt: _u, ...fresh } = device('a')
+
+    const failure = await importLocalProject(
+      {
+        project: { name: 'Hillside' },
+        devices: [fresh],
+        refiled: 0,
+        layouts: [layout('p1'), layout('p2')],
+      },
+      failing,
+    ).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(Error)
+    // The second copy is made only once the first layout is written: never all held at once.
+    expect(events.indexOf('weave p2')).toBeGreaterThan(events.indexOf('put layout:p1'))
     expect(await localProfileCache().readLocalProjects()).toEqual([])
     expect(await documentCount(created)).toBe(0)
   })

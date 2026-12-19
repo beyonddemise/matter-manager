@@ -35,6 +35,7 @@ import {
 } from '../../data/index.js'
 import {
   ARCHIVE_LIMITS,
+  ARCHIVE_MAX_LAYOUTS,
   type ArchivedLayout,
   projectArchiveEntries,
 } from '../../domain/archive/project-archive.js'
@@ -139,12 +140,17 @@ function checkLimits(entries: readonly ZipEntry[], zipped?: Uint8Array): void {
  *
  * @throws {PlansNotExportableError} for a plan that is not here and cannot be fetched, or that
  *   cannot be shown
+ * @throws {ZipError} `tooLarge` past `ARCHIVE_MAX_LAYOUTS`, which the import would refuse
  */
 async function archivedLayouts(
   layouts: Pick<LayoutRepository, 'list' | 'drawing' | 'fetchDrawings'>,
   fetch: DrawingFetch,
 ): Promise<ArchivedLayout[]> {
   const { heads, unreadable } = await layouts.list()
+  // The import's cap (L46), counted before any plan is fetched or read.
+  if (heads.length + unreadable.length > ARCHIVE_MAX_LAYOUTS) {
+    throw new ZipError('tooLarge', `The project has more than ${ARCHIVE_MAX_LAYOUTS} plans.`)
+  }
   if (unreadable.length > 0) throw new PlansNotExportableError('unusable')
   // A failed fetch (offline, no answer) leaves the drawings as absent as a fetch that found none.
   const absent = await layouts.fetchDrawings(fetch).catch(() => heads.map((head) => head._id))

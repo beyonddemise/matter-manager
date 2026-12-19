@@ -514,6 +514,10 @@ describe('what a failed import says', () => {
       'A plan in this export is not valid. Nothing was imported.',
     ],
     [
+      new ArchiveError('tooManyLayouts', 'x'),
+      'This export holds more plans than an import can read (50). Nothing was imported.',
+    ],
+    [
       new Error('QuotaExceededError'),
       'The project could not be saved on this device. Nothing was imported.',
     ],

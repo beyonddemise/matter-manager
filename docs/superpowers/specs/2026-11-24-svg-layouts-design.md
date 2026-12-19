@@ -661,7 +661,9 @@ Both are built as a `Blob` and downloaded through an object URL, as the existing
     devices, as before.
   - **Import** reads each head with `readLayoutHead` (only a head's fields kept), checks that
     its id matches its file name and is `isSafeUuid`, refuses a head without a plan and a plan
-    without a head, and runs each plan through `preparePlan`. Each drawing is written before its
+    without a head, and runs each plan through `preparePlan`. At most 50 plans, and placements
+    only for devices in the archive (security review of #465); woven copies are made one at a
+    time as each layout is written. Each drawing is written before its
     head, after the devices. One bad layout refuses the whole archive, and a failed write
     destroys the new database, as for devices. v1 and v2 archives still read.
 

@@ -62,6 +62,14 @@ function versionFor(devices: readonly StoredDevice[], layouts: number): number {
   return Math.max(1, layouts > 0 ? 3 : 1, ...devices.map(schemaVersionOf))
 }
 
+/**
+ * The most plans an archive may hold. Each one is parsed into a DOM, sanitised and woven on
+ * import, so the count bounds the work a 5 MB zip can ask of a phone: repetitive JSON inflates
+ * within {@link ARCHIVE_LIMITS} to hundreds of heads, each placing every device. Fifty is many
+ * floors of many buildings; the export refuses past it too, so no backup is unreadable.
+ */
+export const ARCHIVE_MAX_LAYOUTS = 50
+
 /** The room a device is filed under when the archive gives it none that is usable. */
 export const IMPORTED_ROOM = 'Imported'
 
@@ -88,6 +96,8 @@ export type ArchiveProblem =
    * pair up, or a plan the plan import checks refuse. {@link ArchiveError.file} says which.
    */
   | 'badLayout'
+  /** More than {@link ARCHIVE_MAX_LAYOUTS} plans. */
+  | 'tooManyLayouts'
 
 /** Thrown for an archive that cannot be imported. */
 export class ArchiveError extends Error {
@@ -460,9 +470,14 @@ function readDevice(entry: ZipEntry): {
  * each refuse the whole archive. A head's revision and stamp are not in the file, and the
  * repository writes its own; the read is given stand-ins so it can check the rest.
  *
- * @throws {ArchiveError} `badLayout`, naming the file
+ * Placements are kept only for devices the archive holds: one for any other device could never
+ * be shown, and an archive could otherwise make every head carry thousands of them.
+ *
+ * @param devices the uuids of the archive's devices
+ * @throws {ArchiveError} `badLayout`, naming the file; `tooManyLayouts` past
+ *   {@link ARCHIVE_MAX_LAYOUTS}
  */
-function readLayouts(entries: readonly ZipEntry[]): ImportedLayout[] {
+function readLayouts(entries: readonly ZipEntry[], devices: ReadonlySet<string>): ImportedLayout[] {
   const refuse = (name: string, why: string): never => {
     throw new ArchiveError('badLayout', `${name}: ${why}`, name)
   }
@@ -476,6 +491,13 @@ function readLayouts(entries: readonly ZipEntry[]): ImportedLayout[] {
     if (!isSafeUuid(uuid)) refuse(entry.name, 'not a layout id.')
     ;(head === null ? plans : heads).set(uuid, entry)
   }
+  // Counted before any head is parsed: the bound is on the work, so it comes first.
+  if (Math.max(heads.size, plans.size) > ARCHIVE_MAX_LAYOUTS) {
+    throw new ArchiveError(
+      'tooManyLayouts',
+      `The export holds more than ${ARCHIVE_MAX_LAYOUTS} plans.`,
+    )
+  }
 
   const layouts: ImportedLayout[] = []
   for (const [uuid, entry] of heads) {
@@ -486,7 +508,11 @@ function readLayouts(entries: readonly ZipEntry[]): ImportedLayout[] {
     if (value._id !== `layout:${uuid}`) return refuse(entry.name, 'the id is not its file name.')
     const read = readLayoutHead({ ...value, _rev: '0-archive', updatedAt: 'archive' })
     if (read === undefined) return refuse(entry.name, 'not a usable plan head.')
-    layouts.push({ head: headFields(read), plan: plan.data, file: plan.name })
+    const fields = headFields(read)
+    const placements = Object.fromEntries(
+      Object.entries(fields.placements).filter(([device]) => devices.has(device)),
+    )
+    layouts.push({ head: { ...fields, placements }, plan: plan.data, file: plan.name })
   }
   for (const [uuid, entry] of plans) {
     if (!heads.has(uuid)) refuse(entry.name, 'a plan without its head.')
@@ -553,6 +579,9 @@ export function readProjectArchive(entries: readonly ZipEntry[]): ImportedProjec
     project: { name, ...(client === undefined ? {} : { client }) },
     devices,
     refiled,
-    layouts: readLayouts(entries),
+    layouts: readLayouts(
+      entries,
+      new Set(devices.map((device) => uuidOf(device._id) ?? device._id)),
+    ),
   }
 }

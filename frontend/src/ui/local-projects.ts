@@ -347,10 +347,14 @@ function unusedName(name: string, taken: ReadonlySet<string>): string {
   }
 }
 
-/** A layout ready to write: its head, and the drawing's content, the plan checked already. */
+/** A layout ready to write: its head, and how to make the drawing's content, the plan checked. */
 export interface LayoutToImport {
   readonly head: Unsaved<LayoutHead>
-  readonly content: DrawingContent
+  /**
+   * Makes the drawing's content (the woven copy, about 1 KB per marker) when the layout is
+   * written, not before: the import holds one woven copy at a time, never one per layout.
+   */
+  readonly content: () => Promise<DrawingContent>
 }
 
 /** What an import writes: the archive's project and devices, and its layouts made storable. */
@@ -391,7 +395,7 @@ export async function importLocalProject(
     for (const device of imported.devices) await devices.save(device)
     // Each drawing, then its head (`create`), after the devices: a failure anywhere destroys the
     // database below, so no plan is restored without the rest of the project, or the reverse.
-    for (const layout of imported.layouts) await layouts.create(layout.head, layout.content)
+    for (const layout of imported.layouts) await layouts.create(layout.head, await layout.content())
     const entry: LocalProjectEntry = {
       dbName,
       name,

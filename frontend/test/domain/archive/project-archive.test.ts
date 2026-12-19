@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ARCHIVE_FORMAT,
+  ARCHIVE_MAX_LAYOUTS,
   ARCHIVE_VERSION,
   ArchiveError,
   IMPORTED_ROOM,
@@ -541,6 +542,32 @@ describe('plans (#463, archive version 3)', () => {
 
     expect(imported.layouts[0]?.head).not.toHaveProperty('payload')
     expect(imported.layouts[0]?.head).not.toHaveProperty('_rev')
+  })
+
+  it('drops placements of devices the archive does not hold', () => {
+    const ghost = '1f0e4d1a-0000-4000-8000-000000000001'
+    const crowded = head(PLAN_UUID, {
+      placements: {
+        [LAMP]: { x: 1, y: 2, at: '2026-11-24T10:00:00.000Z' },
+        [ghost]: { x: 3, y: 4, at: '2026-11-24T10:00:00.000Z' },
+      },
+    })
+
+    const imported = readProjectArchive(withPlans({ head: crowded, plan: PLAN }))
+
+    expect(Object.keys(imported.layouts[0]?.head.placements ?? {})).toEqual([LAMP])
+  })
+
+  it(`refuses more than ${50} plans, so a small zip cannot make a huge import`, () => {
+    expect(ARCHIVE_MAX_LAYOUTS).toBe(50)
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        head: head(`p${i}`),
+        plan: PLAN,
+      }))
+
+    expect(readProjectArchive(withPlans(...many(50))).layouts).toHaveLength(50)
+    expect(problemOf(withPlans(...many(51)))).toBe('tooManyLayouts')
   })
 
   describe('refusing the whole archive for one bad layout', () => {

@@ -36,7 +36,12 @@ import {
 import { streamCodecs } from './codec.js'
 
 /**
- * Runs one archived plan through the plan import checks, and makes what the repository stores.
+ * Runs one archived plan through the plan import checks, and says how to make what is stored.
+ *
+ * Only the check runs now, so a bad plan refuses the archive before anything is written. The
+ * woven copy is made later, by {@link LayoutToImport.content}, when this layout is written: kept
+ * from here, every layout's copy would be in memory at once. Only the checked bytes, digest and
+ * `viewBox` are kept, not the sanitised DOM tree.
  *
  * The weave reads devices and a head as stored; neither has a revision or a stamp yet, and
  * neither is an input of the woven copy (`wovenFromOf`), so empty ones stand in.
@@ -60,21 +65,26 @@ async function prepareLayout(
       layout.file,
     )
   }
-  const { plan } = choice
+  const { bytes, digest, viewBox } = choice.plan
   const head: Unsaved<LayoutHead> = {
     ...layout.head,
-    viewBox: plan.viewBox,
-    plan: { bytes: plan.bytes.length, digest: plan.digest },
+    viewBox,
+    plan: { bytes: bytes.length, digest },
   }
-  const stand = { _rev: '', updatedAt: '' }
-  const copy = await wovenCopy(
-    plan.bytes,
-    { ...head, ...stand },
-    devices.map((device) => ({ ...device, ...stand }) as StoredDevice),
-  )
-  // `preparePlan` refuses what does not sanitise again (`unstable`), so this cannot happen.
-  if (copy === undefined) throw new Error('A checked plan did not sanitise again.')
-  return { head, content: { plan: plan.bytes, woven: copy.woven, wovenFrom: copy.wovenFrom } }
+  return {
+    head,
+    content: async () => {
+      const stand = { _rev: '', updatedAt: '' }
+      const copy = await wovenCopy(
+        bytes,
+        { ...head, ...stand },
+        devices.map((device) => ({ ...device, ...stand }) as StoredDevice),
+      )
+      // `preparePlan` refuses what does not sanitise again (`unstable`), so this cannot happen.
+      if (copy === undefined) throw new Error('A checked plan did not sanitise again.')
+      return { plan: bytes, woven: copy.woven, wovenFrom: copy.wovenFrom }
+    },
+  }
 }
 
 /** What an import did. */

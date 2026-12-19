@@ -2636,6 +2636,10 @@
   <source>A plan of this project cannot be shown, so it cannot be exported. Delete it on the Rooms page, then export again. Nothing was downloaded.</source>
   <target>Ein Plan dieses Projekts kann nicht angezeigt und deshalb nicht exportiert werden. Löschen Sie ihn auf der Seite „Räume“ und exportieren Sie dann erneut. Es wurde nichts heruntergeladen.</target>
 </trans-unit>
+<trans-unit id="s97cdfd7a9ba7b107">
+  <source>This export holds more plans than an import can read (50). Nothing was imported.</source>
+  <target>Dieser Export enthält mehr Pläne, als ein Import lesen kann (50). Es wurde nichts importiert.</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

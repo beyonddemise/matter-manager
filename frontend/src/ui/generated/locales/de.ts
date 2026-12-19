@@ -400,6 +400,7 @@
 's96e557d8c59f7621': `Über Kopplungscode erfasst`,
 's974564539ea1cafa': `Seriennummer`,
 's977785dbf766b2c4': `Alles bleibt nutzbar, aber neue Projekte können nicht angelegt werden.`,
+'s97cdfd7a9ba7b107': `Dieser Export enthält mehr Pläne, als ein Import lesen kann (50). Es wurde nichts importiert.`,
 's98d4ae32f80a77e9': `Sie werden archiviert und 90 Tage später gelöscht.`,
 's99f110d27e30b289': `Titel`,
 's9a342707389547e5': `Kostenfrei`,
