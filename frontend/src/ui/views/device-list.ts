@@ -19,6 +19,7 @@ import {
   type FacetCount,
   FIRST_LABEL,
   facetCounts,
+  isSingleLabel,
   isWithinRoom,
   LABEL_STOCKS,
   type LabelStock,
@@ -26,6 +27,7 @@ import {
   MAKER_NOT_LISTED,
   MAKER_NOT_LOOKED_UP,
   MAKER_UNKNOWN,
+  MM,
   manufacturerName,
   type PairingFacet,
   ROOM_PATH_SEPARATOR,
@@ -77,6 +79,10 @@ import { devicesHref, filtersFromHash, type ListFacets } from './room-filter.js'
  */
 const inventoryBuilder = () => import('../pdf/inventory.js')
 const labelBuilder = () => import('../pdf/labels.js')
+
+/** A single label's size as it is sold, `62 × 29 mm`: what the print dialog must be set to. */
+const labelSize = (stock: LabelStock): string =>
+  `${Math.round(stock.labelWidth / MM)} × ${Math.round(stock.labelHeight / MM)} mm`
 
 /**
  * The Excel builder (#295), loaded the same way and for the same reason: the workbook writer
@@ -1100,19 +1106,22 @@ export class DeviceListView extends LitElement {
   /** The label-sheet options: which stock, and where on a part-used sheet to begin. */
   private renderLabelDialog() {
     const stock = this.labelStock
+    const single = isSingleLabel(stock)
     return html`
       <wa-dialog
         data-label-dialog
         label=${msg('Print labels')}
         ?open=${this.labelsOpen}
-        @wa-after-hide=${() => {
-          this.labelsOpen = false
+        @wa-after-hide=${(event: Event) => {
+          // The stock chooser's listbox fires its own wa-after-hide, and it bubbles: read here,
+          // choosing a stock closed the dialog.
+          if (event.target === event.currentTarget) this.labelsOpen = false
         }}
       >
         <div class="wa-stack wa-gap-m">
           <wa-select
             data-label-stock
-            label=${msg('Label sheet')}
+            label=${msg('Label stock')}
             value=${stock.code}
             @change=${(event: Event) => {
               const code = (event.target as { value?: string }).value
@@ -1123,15 +1132,25 @@ export class DeviceListView extends LitElement {
             ${LABEL_STOCKS.map(
               (candidate) => html`
                 <wa-option value=${candidate.code}>
-                  ${msg(str`${candidate.code} — ${candidate.columns * candidate.rows} per sheet`)}
+                  ${
+                    isSingleLabel(candidate)
+                      ? msg(str`${candidate.code} — ${labelSize(candidate)}, one per page`)
+                      : msg(
+                          str`${candidate.code} — ${candidate.columns * candidate.rows} per sheet`,
+                        )
+                  }
                 </wa-option>
               `,
             )}
           </wa-select>
 
           <!-- The small feature the issue calls disproportionately appreciated, and it is:
-               nobody wants to waste most of a sheet to print four labels. -->
-          <div class="wa-cluster wa-gap-s">
+               nobody wants to waste most of a sheet to print four labels. A label printer's
+               roll has nothing to skip, so it is not asked (#469). -->
+          ${
+            single
+              ? nothing
+              : html`<div class="wa-cluster wa-gap-s">
             <wa-input
               data-label-row
               type="number"
@@ -1148,13 +1167,25 @@ export class DeviceListView extends LitElement {
               value="1"
               label=${msg('and column')}
             ></wa-input>
-          </div>
+          </div>`
+          }
 
           <wa-callout variant="neutral">
             <wa-icon slot="icon" name="circle-info"></wa-icon>
             <!-- Not a nicety. The label positions are absolute on the physical sheet, so a
                  printer scaling the page to fit puts every label over its die-cut. -->
-            ${msg('Print at 100% — not "fit to page" — or the labels will not line up with the sheet.')}
+            ${
+              single
+                ? // The driver takes its media size from the print dialog, not from the PDF, on
+                  // most label printers: a mismatch is scaled or cropped, and only the user can
+                  // set it (#469, ADR 0027).
+                  msg(
+                    str`Print at 100% and choose ${labelSize(stock)} as the paper size in the print dialog.`,
+                  )
+                : msg(
+                    'Print at 100% — not "fit to page" — or the labels will not line up with the sheet.',
+                  )
+            }
           </wa-callout>
         </div>
 
@@ -1165,7 +1196,7 @@ export class DeviceListView extends LitElement {
           variant="brand"
           @click=${() => void this.onExportLabels()}
         >
-          ${msg('Create the sheet')}
+          ${single ? msg('Create the labels') : msg('Create the sheet')}
         </wa-button>
       </wa-dialog>
     `

@@ -48,7 +48,23 @@ export interface LabelStock {
   readonly pitchX: number
   /** Row to row. Zero vertical gap is usual: label stock is butt-cut vertically. */
   readonly pitchY: number
+  /**
+   * How much of each label to leave clear of ink, on every side.
+   *
+   * Per stock because the reason differs: on a sheet it is feed registration, on a label
+   * printer it is the print head, which does not reach the edge of the tape (#469).
+   */
+  readonly inset: number
 }
+
+/**
+ * How much of each sheet label to leave clear of ink.
+ *
+ * Sheet-feed registration drifts by more than any arithmetic here can account for, so a design
+ * printed to the die-cut edge lands over it often enough to matter. Two millimetres is the
+ * conventional allowance and costs very little of a 63mm label.
+ */
+export const LABEL_SAFE_INSET = 2 * MM
 
 const A4_WIDTH = 210 * MM
 const A4_HEIGHT = 297 * MM
@@ -79,6 +95,7 @@ export const AVERY_L7160: LabelStock = {
   top: 15.15 * MM,
   pitchX: 66.04 * MM,
   pitchY: 38.1 * MM,
+  inset: LABEL_SAFE_INSET,
 }
 
 /** L7163 / J8163 — 14 per sheet, 99.06 × 38.1mm. Wider, for a longer device name. */
@@ -94,6 +111,7 @@ export const AVERY_L7163: LabelStock = {
   top: 15.15 * MM,
   pitchX: 101.6 * MM,
   pitchY: 38.1 * MM,
+  inset: LABEL_SAFE_INSET,
 }
 
 /**
@@ -115,19 +133,68 @@ export const AVERY_5160: LabelStock = {
   top: 0.5 * 72,
   pitchX: 2.75 * 72,
   pitchY: 1 * 72,
+  inset: LABEL_SAFE_INSET,
 }
 
-/** The stocks offered, in the order a chooser should list them. */
-export const LABEL_STOCKS: readonly LabelStock[] = [AVERY_L7160, AVERY_L7163, AVERY_5160]
+/** The sheets offered, in the order a chooser should list them. */
+export const LABEL_SHEETS: readonly LabelStock[] = [AVERY_L7160, AVERY_L7163, AVERY_5160]
 
 /**
- * How much of each label to leave clear of ink.
+ * One label that is its own page, for a label printer's driver (#469).
  *
- * Sheet-feed registration drifts by more than any arithmetic here can account for, so a design
- * printed to the die-cut edge lands over it often enough to matter. Two millimetres is the
- * conventional allowance and costs very little of a 63mm label.
+ * The OS print dialog is the route ADR 0027 proposes: the driver takes its media size from the
+ * page, so a page exactly the size of the label is what makes it print unscaled. A start
+ * position means nothing here, and a 1×1 grid makes `layoutLabels` ignore one without a branch.
  */
-export const LABEL_SAFE_INSET = 2 * MM
+function singleLabel(code: string, widthMm: number, heightMm: number, insetMm: number): LabelStock {
+  const width = widthMm * MM
+  const height = heightMm * MM
+  return {
+    code,
+    pageWidth: width,
+    pageHeight: height,
+    columns: 1,
+    rows: 1,
+    labelWidth: width,
+    labelHeight: height,
+    left: 0,
+    top: 0,
+    pitchX: width,
+    pitchY: height,
+    inset: insetMm * MM,
+  }
+}
+
+/**
+ * Brother DK-11209, 62 × 29mm die-cut, for the QL series.
+ *
+ * The inset is the print head's, not a choice: brother_ql's label table gives 696 × 271
+ * printable dots at 300 dpi, 58.9 × 22.9mm, so 3.1mm top and bottom keeps every module on the
+ * label. The sheets' 2mm would have cut the code's edges off.
+ */
+export const BROTHER_DK11209: LabelStock = singleLabel('DK-11209', 62, 29, 3.1)
+
+/**
+ * 24mm laminated tape, 62mm long, for a P-touch or any 24mm tape printer.
+ *
+ * A 128-pin P-touch prints 128 dots at 180 dpi across 24mm tape, 18.06mm, so 3mm stays clear
+ * top and bottom. 62mm long so the text beside the code has the same width as on DK-11209.
+ */
+export const TAPE_24MM: LabelStock = singleLabel('TZe 24 mm', 62, 24, 3)
+
+/** The label-printer media offered, after the sheets. */
+export const LABEL_ROLLS: readonly LabelStock[] = [BROTHER_DK11209, TAPE_24MM]
+
+/**
+ * Whether a stock is one label per page, as label-printer media is: no sheet to lay out, and
+ * no used labels to skip.
+ */
+export function isSingleLabel(stock: LabelStock): boolean {
+  return stock.columns * stock.rows === 1
+}
+
+/** Every stock offered, in the order a chooser should list them. */
+export const LABEL_STOCKS: readonly LabelStock[] = [...LABEL_SHEETS, ...LABEL_ROLLS]
 
 /** Where a label sits on the page, and what goes on it. */
 export interface PlacedLabel {

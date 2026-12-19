@@ -35,6 +35,7 @@ decision to be wrong. That is the part people need eighteen months later.
 | [0024](0024-session-first-startup.md) | Session-first startup: the app always knows its user | Accepted (reverses "every view works signed out") |
 | [0025](0025-plan-downgrades.md) | Plan downgrades: at the period end, chosen in advance, nothing lost | Accepted (amends 0009, 0020) |
 | [0026](0026-account-states-and-complimentary-plans.md) | Account states and complimentary plans | Accepted (amends 0025) |
+| [0027](0027-label-printers-through-the-print-dialog.md) | Label printers through the print dialog, one label per page | Proposed |
 
 ## Writing one
 

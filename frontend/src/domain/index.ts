@@ -189,8 +189,12 @@ export {
   AVERY_5160,
   AVERY_L7160,
   AVERY_L7163,
+  BROTHER_DK11209,
   FIRST_LABEL,
+  isSingleLabel,
+  LABEL_ROLLS,
   LABEL_SAFE_INSET,
+  LABEL_SHEETS,
   LABEL_STOCKS,
   type LabelPage,
   type LabelStart,
@@ -199,6 +203,7 @@ export {
   layoutLabels,
   MM,
   type PlacedLabel,
+  TAPE_24MM,
 } from './pdf/labels.js'
 export {
   A4,

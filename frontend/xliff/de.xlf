@@ -342,10 +342,6 @@
   <source>Print labels</source>
   <target>Etiketten drucken</target>
 </trans-unit>
-<trans-unit id="s3d1899df15537b0a">
-  <source>Label sheet</source>
-  <target>Etikettenbogen</target>
-</trans-unit>
 <trans-unit id="s5281e5ce79c867cb">
   <source><x id="0" equiv-text="${candidate.code}"/> — <x id="1" equiv-text="${candidate.columns * candidate.rows}"/> per sheet</source>
   <target><x id="0" equiv-text="${candidate.code}"/> — <x id="1" equiv-text="${candidate.columns * candidate.rows}"/> pro Bogen</target>
@@ -2787,6 +2783,22 @@
 <trans-unit id="sc706afe01b61d8e8">
   <source>Choose a room, then click its shape on the plan or enter its number. Choosing the room’s own shape again takes its outline off. Escape leaves without saving.</source>
   <target>Wählen Sie einen Raum und klicken Sie dann auf seine Form im Plan, oder geben Sie ihre Nummer ein. Wählen Sie die Form des Raums erneut, wird sein Umriss entfernt. Escape beendet ohne Speichern.</target>
+</trans-unit>
+<trans-unit id="sa2928679d926e2cb">
+  <source>Label stock</source>
+  <target>Etikettenmaterial</target>
+</trans-unit>
+<trans-unit id="s3259deb38c889ac1">
+  <source><x id="0" equiv-text="${candidate.code}"/> — <x id="1" equiv-text="${labelSize(candidate)}"/>, one per page</source>
+  <target><x id="0" equiv-text="${candidate.code}"/> — <x id="1" equiv-text="${labelSize(candidate)}"/>, eins pro Seite</target>
+</trans-unit>
+<trans-unit id="s85c8fd6802d0fa26">
+  <source>Print at 100% and choose <x id="0" equiv-text="${labelSize(stock)}"/> as the paper size in the print dialog.</source>
+  <target>Mit 100 % drucken und im Druckdialog <x id="0" equiv-text="${labelSize(stock)}"/> als Papierformat wählen.</target>
+</trans-unit>
+<trans-unit id="sf97e782fb0f7e80d">
+  <source>Create the labels</source>
+  <target>Etiketten erstellen</target>
 </trans-unit>
 </body>
 </file>
