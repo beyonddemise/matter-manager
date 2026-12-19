@@ -763,7 +763,9 @@ plan; a path that names no eligible shape is ignored, never thrown.
   plan keeps a room; a writer takes it off in outline mode.
 - **Archive v3** writes and reads `outlines` field by field like placements, and keeps only
   outlines of rooms the archive holds: a room that an archived device or plan is filed in, or
-  below. No version bump: a reader from before #464 keeps the field as an unknown one.
+  below. No version bump, version 3 stays: a reader from before #464 copies only the head fields
+  it knows (`headFields`), so it **drops** `outlines` on import, and the plan comes back without
+  its outlines rather than being refused.
 
 **The woven copy** (`WEAVE_FORMAT` 3): each live outline whose path resolves sets
 `data-mm-room="<room path>"` on its shape in the plan part, cleaned as names are and set with
@@ -791,6 +793,22 @@ attributes down the tree (`shapeOverlay`).
 - **Placing:** the announcement ends with ", in Kitchen" when the marker's point lies inside an
   outline, the smallest where outlines nest. Asked with `isPointInFill` of the rendered shape in
   the canvas, the point mapped into the shape's user space through the same composed matrix.
+  A shape's edge is part of it: the point and four neighbours 10⁻⁶ of the shape's size away are
+  asked, because engines differ on a point exactly on the boundary. On a wall shared by two rooms
+  of one size, the room first by code point wins.
+
+**One structure, one geometry, on every engine** (security review of #464). A path of child
+indexes is only as stable as the sanitised tree, and an outline is only where its shape is
+drawn if nothing moves the shape away from its attributes. So:
+
+- The sanitiser never **removes** an element on a decision of the engine's CSS or URL parser. A
+  `<style>` whose rules were all dropped is emptied, and a `<use>` whose reference resolves to
+  nothing loses its reference and its content but keeps its place. Every other removal is
+  structural (by name, namespace or an `mm-` id) and the same on every engine.
+- Geometry properties (`x`, `y`, `cx`, `cy`, `r`, `rx`, `ry`, `d`) are kept as attributes and
+  dropped as CSS declarations, so the rendered shape, the overlay's copy, the hit-test, the label
+  and the shape the woven copy tags all have the attributes' geometry. (`width`, `height` and
+  `transform` were never allowed as CSS.)
 
 ## Test plan
 
