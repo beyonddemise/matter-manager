@@ -239,6 +239,9 @@ period end" item of #98, made explicit.
 > **Not built yet (2026-12-18).** `POST /billing/change`, `POST /billing/undo` and the Portal
 > configuration are backend #119. Until then `POST /billing/portal` opens the Portal home, and
 > the account page sends every change there.
+>
+> **Built (2026-12-19).** Backend #119 added both routes; the account page uses them since
+> frontend #433 (see the as-built note under §4).
 
 ### 3. Backend: complimentary
 
@@ -361,6 +364,21 @@ Rework `account-billing.ts` around `account.state`:
 > complimentary account gets no payment actions and no upgrade offers. The per-change buttons and
 > "Keep {plan}" wait for backend #119; until then the card keeps "Manage billing", which opens
 > the Portal home. Without `account` (a backend older than #118) the card is as before.
+
+> **As built (2026-12-19, frontend #433, backend #119).** The Plan card's buttons come from one
+> pure function, `planActions` (`frontend/src/ui/plan-actions.ts`), per state: `free` Checkout
+> per plan on sale; `renewing` "Upgrade to {higher}", "Change to {lower paid}", "Cancel
+> subscription" and "Payment method and invoices"; `changing` "Keep {plan}" and "Payment method
+> and invoices"; complimentary (and `comp-end`) nothing. Two builder's calls: a renewing or
+> changing account with `past_due` leads with "Payment method and invoices" and is offered no
+> upgrade (charging more at once to the card that just failed is no way out); and change
+> buttons need a subscription that grants the plan, so a paid plan with no subscription behind
+> it gets none. The Portal flow returns with `change=success|cancel`: success shows a "being
+> applied" note and rereads the profile on the Checkout schedule (all three reads, since no one
+> field tells the new state from the old); cancel says quietly "Your plan was not changed."
+> Keep calls `POST /billing/undo` and rereads the profile in place. The query keys are read in
+> one place (`billingReturnOf` in `billing.ts`), the only client dependence on the Portal flows,
+> which are not yet verified in Stripe's sandbox.
 
 ### 5. Admin: accounts
 

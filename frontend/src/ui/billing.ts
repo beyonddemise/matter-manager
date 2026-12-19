@@ -2,8 +2,9 @@
  * Paid plans through Stripe (#263, backend #60): what this deployment sells, the subscription an
  * account has, and the two Stripe-hosted pages that change it.
  *
- * **Card data never reaches this code.** Subscribing is a Stripe-hosted Checkout and managing
- * (change plan, cancel, update payment) is the Stripe Customer Portal: the API answers a URL and
+ * **Card data never reaches this code.** Subscribing is a Stripe-hosted Checkout, each plan change
+ * a Stripe Customer Portal flow for exactly that change (#433), and the payment method and invoices
+ * the Portal home: the API answers a URL and
  * the browser is sent there by a top-level navigation. That is why there is no Stripe.js and why
  * the Content-Security-Policy names no Stripe origin: a navigation is not a fetch, so neither
  * `connect-src` nor `form-action` applies to it.
@@ -161,6 +162,46 @@ export function checkoutReturnText(how: 'success' | 'cancel'): string {
     : msg('Checkout was cancelled. Nothing was charged.')
 }
 
+/**
+ * What coming back from a Portal plan-change flow says (#433), on the account page and in the
+ * shell's live region, as {@link checkoutReturnText} does for Checkout. Not a promise either: the
+ * webhook moves the plan, and an upgrade's prorated charge may still be refused.
+ */
+export function changeReturnText(how: 'success' | 'cancel'): string {
+  return how === 'success'
+    ? msg(
+        'Thank you. Your change is being applied and shows here as soon as Stripe confirms it, usually within a minute.',
+      )
+    : msg('Your plan was not changed.')
+}
+
+/** Which Stripe page the browser came back from, and how it left it. */
+export interface BillingReturn {
+  /** `checkout` from Checkout (subscribing), `change` from a Portal plan-change flow. */
+  readonly flow: 'checkout' | 'change'
+  readonly how: 'success' | 'cancel'
+}
+
+/**
+ * The query keys Stripe's return appends to the account page's URL, one per flow: the backend's
+ * `STRIPE_RETURN_URL` with `checkout=…` after Checkout, and `change=…` after a Portal flow (the
+ * Portal's own back link sends `change=cancel`).
+ *
+ * why one table: the Portal flows are not yet verified in Stripe's sandbox (backend #119), and
+ * this is the client's whole dependence on how Stripe comes back. If the sandbox shows other
+ * words, they change here.
+ */
+export const BILLING_RETURN_KEYS: readonly BillingReturn['flow'][] = ['checkout', 'change']
+
+/** The return a query carries, or `undefined` when it carries none this build reads. */
+export function billingReturnOf(query: URLSearchParams): BillingReturn | undefined {
+  for (const flow of BILLING_RETURN_KEYS) {
+    const how = query.get(flow)
+    if (how === 'success' || how === 'cancel') return { flow, how }
+  }
+  return undefined
+}
+
 /** What `GET /billing` came to. */
 export type OfferOutcome =
   /** The plans `POST /billing/checkout` accepts, in plan order. */
@@ -185,11 +226,32 @@ export type SessionOutcome =
   | { readonly kind: 'complimentary' }
   /** The portal's 409: the account never started a Checkout, so there is nothing to manage. */
   | { readonly kind: 'no-billing-account' }
+  /** A change's 409 `change-pending`: a lower plan or the end is already scheduled; Keep first. */
+  | { readonly kind: 'change-pending' }
+  /** A change's 409 `same-plan`: the account already holds the plan; the profile is behind. */
+  | { readonly kind: 'same-plan' }
+  /** A change's 400 `not-a-billable-plan`: the plan is neither Free nor on sale here any more. */
+  | { readonly kind: 'not-billable' }
   /** 429: too many sessions started by this account. */
   | { readonly kind: 'rate-limited' }
   /** 404 or 400: the plan, or billing itself, is no longer sold here; the offer is stale. */
   | { readonly kind: 'not-offered' }
   /** A network error, a 503, any other status, or a 200 without a usable URL. */
+  | { readonly kind: 'unavailable' }
+
+/** What taking back a scheduled change (`POST /billing/undo`) came to. */
+export type UndoOutcome =
+  /** 204: nothing is scheduled any more, also when nothing was; the profile already shows it. */
+  | { readonly kind: 'done' }
+  | { readonly kind: 'signed-out' }
+  /** 409 `complimentary`: the end of a complimentary plan is the operator's to take back. */
+  | { readonly kind: 'complimentary' }
+  /** 409 `no-billing-account`: no live subscription to take a change back from. */
+  | { readonly kind: 'no-billing-account' }
+  | { readonly kind: 'rate-limited' }
+  /** 404: the deployment has no Stripe. */
+  | { readonly kind: 'not-offered' }
+  /** A network error, a 503 (part of the undo may be made; repeat it), or any other answer. */
   | { readonly kind: 'unavailable' }
 
 /** The billing calls. Injected so views and the shell test without a server. */
@@ -198,14 +260,22 @@ export interface BillingApi {
   offer(): Promise<OfferOutcome>
   /** A Checkout for `plan`. */
   checkout(plan: Plan): Promise<SessionOutcome>
-  /** A Customer Portal session. */
+  /** A Customer Portal session on its home: the payment method and invoices. */
   portal(): Promise<SessionOutcome>
+  /** A Customer Portal flow for exactly the change to `plan`; `free` cancels (#433). */
+  change(plan: Plan): Promise<SessionOutcome>
+  /** Takes back the scheduled downgrade or cancellation, with no Stripe page (#433). */
+  undo(): Promise<UndoOutcome>
 }
 
-/** The two calls the account page makes: the shell wraps them to react to what they answer. */
-export type BillingActions = Pick<BillingApi, 'checkout' | 'portal'>
+/** The calls the account page makes: the shell wraps them to react to what they answer. */
+export type BillingActions = Pick<BillingApi, 'checkout' | 'portal' | 'change' | 'undo'>
 
 const UNAVAILABLE: SessionOutcome = { kind: 'unavailable' }
+const UNAVAILABLE_UNDO: UndoOutcome = { kind: 'unavailable' }
+
+/** The 409 reasons `POST /billing/change` names besides `complimentary`, read as themselves. */
+type ChangeConflict = 'no-billing-account' | 'change-pending' | 'same-plan'
 
 /**
  * A session URL the browser may be sent to: absolute `https` and nothing else. Not narrowed to
@@ -250,19 +320,17 @@ export function billingApi(baseUrl: string, fetchImpl: typeof fetch = fetch): Bi
   const base = baseUrl.replace(/\/+$/, '')
 
   /**
-   * Starts a session; `conflict` is what this route's 409 means unless its `reason` says the
-   * account is complimentary, which either route may answer and neither conflict describes.
+   * POSTs to a billing route with the bearer token. `undefined` when no token is held, so
+   * nothing is asked; a network failure is `'unreachable'`.
    */
-  const start = async (
+  const post = async (
     path: string,
-    conflict: SessionOutcome,
     body?: string,
-  ): Promise<SessionOutcome> => {
+  ): Promise<Response | 'unreachable' | undefined> => {
     const token = accessToken()
-    if (token === undefined) return { kind: 'signed-out' }
-    let response: Response
+    if (token === undefined) return undefined
     try {
-      response = await fetchImpl(`${base}${path}`, {
+      return await fetchImpl(`${base}${path}`, {
         method: 'POST',
         headers: {
           accept: 'application/json',
@@ -273,15 +341,28 @@ export function billingApi(baseUrl: string, fetchImpl: typeof fetch = fetch): Bi
         ...(body === undefined ? {} : { body }),
       })
     } catch {
-      return UNAVAILABLE
+      return 'unreachable'
     }
+  }
+
+  /**
+   * Starts a session. `conflict` reads this route's 409 from its `reason` (`undefined` when the
+   * body has none): each route names its own. `invalid` is what its 400 means.
+   */
+  const start = async (
+    path: string,
+    conflict: (reason: string | undefined) => SessionOutcome,
+    invalid: SessionOutcome,
+    body?: string,
+  ): Promise<SessionOutcome> => {
+    const response = await post(path, body)
+    if (response === undefined) return { kind: 'signed-out' }
+    if (response === 'unreachable') return UNAVAILABLE
     if (response.status === 401) return { kind: 'signed-out' }
-    if (response.status === 409)
-      return (await problemReason(response)) === 'complimentary'
-        ? { kind: 'complimentary' }
-        : conflict
+    if (response.status === 409) return conflict(await problemReason(response))
     if (response.status === 429) return { kind: 'rate-limited' }
-    if (response.status === 404 || response.status === 400) return { kind: 'not-offered' }
+    if (response.status === 404) return { kind: 'not-offered' }
+    if (response.status === 400) return invalid
     if (!response.ok) return UNAVAILABLE
     let parsed: unknown
     try {
@@ -292,6 +373,18 @@ export function billingApi(baseUrl: string, fetchImpl: typeof fetch = fetch): Bi
     const url = sessionUrl(parsed)
     return url === undefined ? UNAVAILABLE : { kind: 'redirect', url }
   }
+
+  /**
+   * A 409 read by its `reason`: `complimentary` on any route, which no route's own conflict
+   * describes, then the route's `known` reasons, and `fallback` for anything else.
+   */
+  const conflictOf =
+    (known: readonly ChangeConflict[], fallback: SessionOutcome) =>
+    (reason: string | undefined): SessionOutcome => {
+      if (reason === 'complimentary') return { kind: 'complimentary' }
+      const match = known.find((kind) => kind === reason)
+      return match === undefined ? fallback : { kind: match }
+    }
 
   return {
     async offer(): Promise<OfferOutcome> {
@@ -312,8 +405,39 @@ export function billingApi(baseUrl: string, fetchImpl: typeof fetch = fetch): Bi
       return plans === undefined ? { kind: 'unknown' } : { kind: 'offer', plans }
     },
     checkout: (plan) =>
-      start('/billing/checkout', { kind: 'already-subscribed' }, JSON.stringify({ plan })),
-    portal: () => start('/billing/portal', { kind: 'no-billing-account' }),
+      start(
+        '/billing/checkout',
+        conflictOf([], { kind: 'already-subscribed' }),
+        { kind: 'not-offered' },
+        JSON.stringify({ plan }),
+      ),
+    portal: () =>
+      start('/billing/portal', conflictOf([], { kind: 'no-billing-account' }), {
+        kind: 'not-offered',
+      }),
+    // An unknown 409 is no conflict this page can explain: "try again" is the honest answer,
+    // and the shell rereads the profile behind it.
+    change: (plan) =>
+      start(
+        '/billing/change',
+        conflictOf(['no-billing-account', 'change-pending', 'same-plan'], UNAVAILABLE),
+        { kind: 'not-billable' },
+        JSON.stringify({ plan }),
+      ),
+    async undo(): Promise<UndoOutcome> {
+      const response = await post('/billing/undo')
+      if (response === undefined) return { kind: 'signed-out' }
+      if (response === 'unreachable') return UNAVAILABLE_UNDO
+      if (response.ok) return { kind: 'done' }
+      if (response.status === 401) return { kind: 'signed-out' }
+      if (response.status === 429) return { kind: 'rate-limited' }
+      if (response.status === 404) return { kind: 'not-offered' }
+      if (response.status !== 409) return UNAVAILABLE_UNDO
+      const reason = await problemReason(response)
+      return reason === 'complimentary' || reason === 'no-billing-account'
+        ? { kind: reason }
+        : UNAVAILABLE_UNDO
+    },
   }
 }
 

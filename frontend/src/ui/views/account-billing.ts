@@ -8,6 +8,9 @@
  * account is offered no payment action, and only the payment-problem warning still comes from
  * the subscription. Without a state (a backend older than #118) everything is as before.
  *
+ * Since #433 each change has its own button (`planActions`): Upgrade to, Change to, Cancel
+ * subscription and Keep, beside the Portal home for the payment method and invoices.
+ *
  * Plain functions over plain values, like `upgrade-dialog.ts`: `<account-view>` owns the state
  * and subscribes to locale changes, so every `msg()` here follows the language with it.
  *
@@ -24,7 +27,7 @@
 
 import { msg, str } from '@lit/localize'
 import { html, nothing, type TemplateResult } from 'lit'
-import { type Plan, planSyncs, plansForSale } from '../../domain/plan.js'
+import { type Plan, planSyncs } from '../../domain/plan.js'
 import {
   type Account,
   amountText,
@@ -35,50 +38,93 @@ import {
 } from '../account-state.js'
 import {
   type Billing,
-  canCharge,
+  type BillingReturn,
+  changeReturnText,
   checkoutReturnText,
   grantsPlan,
   type PendingChange,
   type SessionOutcome,
+  type UndoOutcome,
 } from '../billing.js'
 import { getLocale } from '../i18n/localization.js'
+import { type PlanAction, planActions } from '../plan-actions.js'
 import type { SessionState } from '../session.js'
 import { planName } from '../upgrade-dialog.js'
 import { afterReadOnlyText, dateText } from './projects-text.js'
 
-/** Why the last Checkout or portal request did not send the browser to Stripe. */
+/** Why the last billing request did not do what its button said. */
 export type BillingProblem =
   | 'signed-out'
   | 'already-subscribed'
   | 'complimentary'
   | 'no-billing-account'
+  | 'change-pending'
+  | 'same-plan'
+  | 'not-billable'
   | 'rate-limited'
   | 'unavailable'
 
 /**
- * The problem an outcome is, or `undefined` for a redirect. `not-offered` reads as unavailable:
- * the shell reloads the offer behind it, and the button that was pressed goes if the plan is no
- * longer sold, so the reader is told only that this attempt did not work.
+ * The problem an outcome is, or `undefined` for a redirect or a kept plan. `not-offered` reads as
+ * unavailable: the shell reloads the offer behind it, and the button that was pressed goes if the
+ * plan is no longer sold, so the reader is told only that this attempt did not work.
  */
-export function problemOf(outcome: SessionOutcome): BillingProblem | undefined {
-  if (outcome.kind === 'redirect') return undefined
+export function problemOf(outcome: SessionOutcome | UndoOutcome): BillingProblem | undefined {
+  if (outcome.kind === 'redirect' || outcome.kind === 'done') return undefined
   return outcome.kind === 'not-offered' ? 'unavailable' : outcome.kind
 }
 
-/** What each problem says, in DESIGN.md's error style: what happened, and what to do. */
-const PROBLEMS: Readonly<Record<BillingProblem, () => string>> = {
+/** What a problem's words depend on: the plan held, and whether the page has a state (#432). */
+interface ProblemContext {
+  readonly plan: Plan
+  readonly stated: boolean
+}
+
+/**
+ * What each problem says, in DESIGN.md's error style: what happened, and what to do. The shell
+ * rereads the profile behind every refusal that means the page is behind the server, so "the
+ * page now shows" is true by the time it is read.
+ */
+const PROBLEMS: Readonly<Record<BillingProblem, (context: ProblemContext) => string>> = {
   'signed-out': () => msg('Your session has ended. Please sign in again.'),
-  'already-subscribed': () =>
-    msg('You already have a subscription. Change it under Manage billing.'),
+  // With a state there is no "Manage billing": the reread puts the subscription's own changes
+  // on the page.
+  'already-subscribed': ({ stated }) =>
+    stated
+      ? msg('You already have a subscription. The page now shows how to change it.')
+      : msg('You already have a subscription. Change it under Manage billing.'),
   complimentary: () =>
     msg('Your plan is complimentary, so there is nothing to pay. To change it, please contact us.'),
   'no-billing-account': () => msg('There is no subscription to manage yet.'),
+  'change-pending': ({ plan }) => {
+    const keep = keepText(plan)
+    return msg(
+      str`A change to your plan is already scheduled. Press “${keep}” first, then choose again.`,
+    )
+  },
+  'same-plan': () =>
+    msg('Your account is already on this plan. The page now shows your current plan.'),
+  'not-billable': () =>
+    msg('That plan cannot be chosen any more. The page now shows the plans on offer.'),
   'rate-limited': () => msg('Too many attempts. Please wait a minute and try again.'),
   unavailable: () => msg('Billing could not be reached. Please try again.'),
 }
 
-/** Which button a request is on its way for: a plan's Subscribe, or Manage billing. */
-export type BillingPending = Plan | 'portal'
+/** The Keep button's words, which the change-pending problem points to. */
+function keepText(plan: Plan): string {
+  return msg(str`Keep ${planName(plan)}`)
+}
+
+/** What the page says once a scheduled change has been taken back (#433). */
+export function keptText(plan: Plan): string {
+  return msg(str`Your plan stays ${planName(plan)}. The scheduled change was taken back.`)
+}
+
+/**
+ * Which button a request is on its way for: a plan's Subscribe or change (one or the other is
+ * offered per plan, never both; Free is Cancel subscription), the portal, or Keep.
+ */
+export type BillingPending = Plan | 'portal' | 'undo'
 
 /** What the billing part of the page shows. */
 export interface BillingState {
@@ -93,8 +139,8 @@ export interface BillingState {
   /** The request on its way, if any: every action waits for it. */
   readonly pending: BillingPending | undefined
   readonly problem: BillingProblem | undefined
-  /** How the browser came back from Checkout, when it just did. */
-  readonly checkoutReturn: 'success' | 'cancel' | undefined
+  /** How the browser came back from Checkout or a Portal flow, when it just did. */
+  readonly billingReturn: BillingReturn | undefined
   /**
    * The account's state (#432), from the cached profile; `undefined` from a backend that sends
    * none, and the part then shows what it did before.
@@ -106,6 +152,10 @@ export interface BillingState {
 export interface BillingHandlers {
   readonly onSubscribe: (plan: Plan) => void
   readonly onManage: () => void
+  /** A change to `plan` on the subscription; `free` cancels it (#433). */
+  readonly onChange: (plan: Plan) => void
+  /** Keep: take the scheduled change back (#433). */
+  readonly onKeep: () => void
 }
 
 /**
@@ -256,65 +306,164 @@ export function renderAccountState(account: Account | undefined): TemplateResult
  * A payment that did not go through: past due (Stripe retries, the plan still holds) or unpaid
  * (the plan has lapsed). Either way the remedy is the portal's payment method, so it says so.
  */
-function paymentProblem(billing: Billing): TemplateResult | typeof nothing {
+function paymentProblem(billing: Billing, stated: boolean): TemplateResult | typeof nothing {
   if (billing.status !== 'past_due' && billing.status !== 'unpaid') return nothing
+  const due = billing.status === 'past_due'
+  // The remedy is named as its button reads: "Payment method and invoices" since #433, and
+  // "Manage billing" on the page an older backend gets.
+  const text = stated
+    ? due
+      ? msg(
+          'Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Payment method and invoices.',
+        )
+      : msg(
+          'Your last payment did not go through. Update your payment method under Payment method and invoices.',
+        )
+    : due
+      ? msg(
+          'Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Manage billing.',
+        )
+      : msg(
+          'Your last payment did not go through. Update your payment method under Manage billing.',
+        )
   return html`<wa-callout variant="warning" data-billing-payment>
     <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
-    ${
-      billing.status === 'past_due'
-        ? msg(
-            'Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Manage billing.',
-          )
-        : msg(
-            'Your last payment did not go through. Update your payment method under Manage billing.',
-          )
-    }
+    ${text}
   </wa-callout>`
 }
 
-/** What coming back from Checkout says. Not a promise of the plan: the webhook grants it. */
-function returnNote(how: 'success' | 'cancel'): TemplateResult {
+/**
+ * What coming back from Stripe says. Not a promise of the plan: the webhook moves it. A success
+ * is a callout, because the page may not show the change for a moment and the reader should not
+ * think it lost; leaving without confirming is a quiet line, because nothing happened.
+ */
+function returnNote({ flow, how }: BillingReturn): TemplateResult {
+  const text = flow === 'checkout' ? checkoutReturnText(how) : changeReturnText(how)
+  // One attribute per flow, so a test and the e2e suite tell the two notes apart.
+  const checkout = flow === 'checkout'
   return how === 'success'
-    ? html`<wa-callout variant="success" data-checkout-return>
+    ? html`<wa-callout
+        variant="success"
+        ?data-checkout-return=${checkout}
+        ?data-change-return=${!checkout}
+      >
         <wa-icon slot="icon" name="circle-check"></wa-icon>
-        ${checkoutReturnText(how)}
+        ${text}
       </wa-callout>`
-    : html`<p data-checkout-return>${checkoutReturnText(how)}</p>`
+    : html`<p ?data-checkout-return=${checkout} ?data-change-return=${!checkout}>${text}</p>`
+}
+
+/** What the page shows for an action, and which press it answers to. */
+interface ActionView {
+  readonly label: string
+  /** The request the press starts, as {@link BillingState.pending} marks it. */
+  readonly pending: BillingPending
+  /** The attribute the button carries, for the page's own focus and for tests. */
+  readonly attribute: 'data-subscribe' | 'data-change' | 'data-keep-plan' | 'data-manage-billing'
+  readonly value: string
+  /** The look when it is not the first, loud, action. */
+  readonly quiet: {
+    readonly variant: 'brand' | 'neutral'
+    readonly appearance: 'outlined' | 'plain'
+  }
+  readonly press: (handlers: BillingHandlers) => void
+}
+
+/**
+ * How each action reads and what it calls. `stated` is whether the backend sent a state: the
+ * older page keeps its own words ("Subscribe to", "Manage billing").
+ */
+function actionView(action: PlanAction, stated: boolean): ActionView {
+  switch (action.kind) {
+    case 'subscribe':
+      return {
+        label: stated
+          ? msg(str`Upgrade to ${planName(action.plan)}`)
+          : msg(str`Subscribe to ${planName(action.plan)}`),
+        pending: action.plan,
+        attribute: 'data-subscribe',
+        value: action.plan,
+        quiet: { variant: 'brand', appearance: 'outlined' },
+        press: (handlers) => handlers.onSubscribe(action.plan),
+      }
+    case 'upgrade':
+      return {
+        label: msg(str`Upgrade to ${planName(action.plan)}`),
+        pending: action.plan,
+        attribute: 'data-change',
+        value: action.plan,
+        quiet: { variant: 'brand', appearance: 'outlined' },
+        press: (handlers) => handlers.onChange(action.plan),
+      }
+    case 'downgrade':
+      return {
+        label: msg(str`Change to ${planName(action.plan)}`),
+        pending: action.plan,
+        attribute: 'data-change',
+        value: action.plan,
+        quiet: { variant: 'neutral', appearance: 'outlined' },
+        press: (handlers) => handlers.onChange(action.plan),
+      }
+    case 'cancel':
+      // Free is the plan a cancellation leads to: the same route, `{plan: 'free'}` (#433).
+      return {
+        label: msg('Cancel subscription'),
+        pending: 'free',
+        attribute: 'data-change',
+        value: 'free',
+        quiet: { variant: 'neutral', appearance: 'plain' },
+        press: (handlers) => handlers.onChange('free'),
+      }
+    case 'keep':
+      return {
+        label: keepText(action.plan),
+        pending: 'undo',
+        attribute: 'data-keep-plan',
+        value: action.plan,
+        quiet: { variant: 'brand', appearance: 'outlined' },
+        press: (handlers) => handlers.onKeep(),
+      }
+    case 'portal':
+      return {
+        label: stated ? msg('Payment method and invoices') : msg('Manage billing'),
+        pending: 'portal',
+        attribute: 'data-manage-billing',
+        value: '',
+        quiet: { variant: 'brand', appearance: 'outlined' },
+        press: (handlers) => handlers.onManage(),
+      }
+  }
 }
 
 /**
  * The billing part of the account page's Plan card, or nothing on a deployment that sells
  * nothing to an account without a subscription.
  *
- * - **No subscription that can charge:** "Subscribe to …" for each plan on sale above the
- *   account's; the next plan up is the one loud button (DESIGN.md's Commissioning Blue Rule).
- * - **A subscription:** Manage billing, the Stripe portal, where the plan is changed or
- *   cancelled and the payment method updated. Loud when it is the only action. A second Checkout
- *   is not offered while the subscription can still charge: the backend would refuse it (409)
- *   and the account would otherwise pay twice.
- * - **Offline, mid-request, or the session merely held:** the actions show disabled, and the
- *   reader is told a connection is needed.
+ * The actions are `planActions`' (#433): the first is the one loud button (DESIGN.md's
+ * Commissioning Blue Rule), the rest quiet. Offline, mid-request, or with the session merely
+ * held, they show disabled, and the reader is told a connection is needed.
  */
 export function renderBilling(
   state: BillingState,
   handlers: BillingHandlers,
 ): TemplateResult | typeof nothing {
   const known = knownAccount(state.session)
-  const sells = state.offer !== undefined && state.offer.length > 0
   const billing = known ? state.billing : undefined
-  // A complimentary plan has no payment actions (#431): the operator changes it, not Stripe.
-  const pays = known && sells && !isComplimentary(state.account)
-  const subscribable =
-    pays && !canCharge(billing) ? plansForSale(state.plan, state.offer ?? []) : []
-  // The portal needs billing configured: on a deployment that dropped Stripe it would be a 404.
-  const manageable = pays && billing !== undefined
-  const note = state.checkoutReturn === undefined ? nothing : returnNote(state.checkoutReturn)
+  const stated = state.account !== undefined
+  const actions = known
+    ? planActions({
+        plan: state.plan,
+        offer: state.offer ?? [],
+        billing,
+        account: state.account,
+      }).map((action) => actionView(action, stated))
+    : []
+  const note = state.billingReturn === undefined ? nothing : returnNote(state.billingReturn)
   // The problem counts: a refused Checkout can empty the offer behind it (`not-offered` reloads
   // it), and the reader must still hear why the press did nothing.
   if (
     billing === undefined &&
-    subscribable.length === 0 &&
-    !manageable &&
+    actions.length === 0 &&
     note === nothing &&
     state.problem === undefined
   )
@@ -326,41 +475,29 @@ export function renderBilling(
       ? nothing
       : html`<wa-callout variant="danger" data-billing-problem>
           <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
-          ${PROBLEMS[state.problem]()}
+          ${PROBLEMS[state.problem]({ plan: state.plan, stated })}
         </wa-callout>`
-  const subscribe = subscribable.map(
-    (plan, index) =>
-      html`<wa-button
-        data-subscribe=${plan}
-        variant="brand"
-        appearance=${index === 0 ? 'accent' : 'outlined'}
-        ?disabled=${disabled}
-        ?loading=${state.pending === plan}
-        @click=${() => handlers.onSubscribe(plan)}
-      >
-        ${
-          // The free state's own words for it (#432); an older backend's page keeps its own.
-          state.account === undefined
-            ? msg(str`Subscribe to ${planName(plan)}`)
-            : msg(str`Upgrade to ${planName(plan)}`)
-        }
-      </wa-button>`,
-  )
-  const manage = manageable
-    ? html`<wa-button
-        data-manage-billing
-        variant="brand"
-        appearance=${subscribable.length === 0 ? 'accent' : 'outlined'}
-        ?disabled=${disabled}
-        ?loading=${state.pending === 'portal'}
-        @click=${handlers.onManage}
-      >
-        ${msg('Manage billing')}
-      </wa-button>`
-    : nothing
-  const actions = subscribable.length > 0 || manageable
+  const buttons = actions.map((action, index) => {
+    const look = index === 0 ? { variant: 'brand', appearance: 'accent' } : action.quiet
+    // One marking attribute per kind; Lit drops an attribute bound to `nothing`.
+    const mark = (name: ActionView['attribute']) =>
+      action.attribute === name ? action.value : nothing
+    return html`<wa-button
+      data-subscribe=${mark('data-subscribe')}
+      data-change=${mark('data-change')}
+      data-keep-plan=${mark('data-keep-plan')}
+      data-manage-billing=${mark('data-manage-billing')}
+      variant=${look.variant}
+      appearance=${look.appearance}
+      ?disabled=${disabled}
+      ?loading=${state.pending === action.pending}
+      @click=${() => action.press(handlers)}
+    >
+      ${action.label}
+    </wa-button>`
+  })
   const offline =
-    actions && !state.online
+    actions.length > 0 && !state.online
       ? html`<p data-billing-offline data-note>${msg('Needs a connection')}</p>`
       : nothing
 
@@ -372,12 +509,12 @@ export function renderBilling(
       billing === undefined
         ? nothing
         : // With a state, its headline says the dates and the change (`renderAccountState`).
-          state.account === undefined
-          ? html`${dates(billing)}${planChange(planChangeOf(undefined, billing))}${paymentProblem(billing)}`
-          : paymentProblem(billing)
+          stated
+          ? paymentProblem(billing, stated)
+          : html`${dates(billing)}${planChange(planChangeOf(undefined, billing))}${paymentProblem(billing, stated)}`
     }
     <div data-billing-status role="status" class="wa-stack wa-gap-s">${problem}</div>
-    ${actions ? html`<div class="wa-cluster wa-gap-s">${subscribe}${manage}</div>` : nothing}
+    ${actions.length > 0 ? html`<div class="wa-cluster wa-gap-s">${buttons}</div>` : nothing}
     ${offline}
   </div>`
 }

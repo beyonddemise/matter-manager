@@ -6,7 +6,13 @@ import { msg, updateWhenLocaleChanges } from '@lit/localize'
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit'
 import { isLegacyLimit, type Plan, planOf, planSyncs } from '../../domain/plan.js'
 import { type Account, isComplimentary } from '../account-state.js'
-import type { Billing, BillingActions, SessionOutcome } from '../billing.js'
+import type {
+  Billing,
+  BillingActions,
+  BillingReturn,
+  SessionOutcome,
+  UndoOutcome,
+} from '../billing.js'
 import type { CredentialsLike } from '../passkey-signin.js'
 import type { PlanMatrix } from '../plans.js'
 import type { SessionState } from '../session.js'
@@ -15,6 +21,7 @@ import { planName, renderPlanComparison } from '../upgrade-dialog.js'
 import {
   type BillingPending,
   type BillingProblem,
+  keptText,
   problemOf,
   renderAccountState,
   renderBilling,
@@ -56,7 +63,7 @@ export class AccountView extends LitElement {
     accountState: { attribute: false },
     billingActions: { attribute: false },
     redirect: { attribute: false },
-    checkoutReturn: { attribute: false },
+    billingReturn: { attribute: false },
     email: {},
     plan: {},
     session: {},
@@ -147,7 +154,10 @@ export class AccountView extends LitElement {
    */
   declare accountState?: Account
 
-  /** Starts a Checkout or a portal session. Injected by the shell; a test binds a stub. */
+  /**
+   * Starts a Checkout, a portal session or a plan-change flow, and takes a scheduled change back.
+   * Injected by the shell; a test binds a stub.
+   */
   declare billingActions?: BillingActions
 
   /**
@@ -156,8 +166,11 @@ export class AccountView extends LitElement {
    */
   declare redirect: (url: string) => void
 
-  /** How the browser came back from Checkout, when it just did; the shell reads it off the URL. */
-  declare checkoutReturn?: 'success' | 'cancel'
+  /**
+   * How the browser came back from Checkout or a Portal plan-change flow, when it just did; the
+   * shell reads it off the URL.
+   */
+  declare billingReturn?: BillingReturn
 
   /** The billing request on its way, if any. */
   declare billingPending: BillingPending | undefined
@@ -420,24 +433,29 @@ export class AccountView extends LitElement {
     })
 
   /**
-   * Starts a Checkout or a portal session and sends the browser to it. One at a time, and not
-   * only by the disabled buttons, which update a render later than a quick second press arrives.
+   * Starts a billing request: a Checkout, a portal session or a plan-change flow, which sends the
+   * browser to Stripe, or Keep, which answers here. One at a time, and not only by the disabled
+   * buttons, which update a render later than a quick second press arrives.
    *
    * On a redirect the buttons stay disabled: the page is leaving, and a press in the moment
-   * before it goes would start a second session. Otherwise the problem is shown and focus goes
-   * back to the first action, because the pressed button was disabled on the way and dropped
-   * focus to the page (WCAG 2.4.3).
+   * before it goes would start a second session. Otherwise the problem, or the kept plan, is
+   * said and focus goes back to the first action, because the pressed button was disabled on the
+   * way and dropped focus to the page (WCAG 2.4.3); Keep's own button is gone by then.
    */
   private async startBilling(
     pending: BillingPending,
-    start: (actions: BillingActions) => Promise<SessionOutcome>,
+    start: (actions: BillingActions) => Promise<SessionOutcome | UndoOutcome>,
   ): Promise<void> {
     const actions = this.billingActions
     if (actions === undefined || this.billingPending !== undefined) return
     this.billingPending = pending
     this.billingProblem = undefined
+    this.announcement = ''
+    // The plan Keep keeps, read now: by the time the answer lands the shell has reread the
+    // profile, and the words must name the plan the reader pressed Keep for.
+    const kept = this.accountState?.plan
     const run = this.billingRuns
-    let outcome: SessionOutcome
+    let outcome: SessionOutcome | UndoOutcome
     try {
       outcome = await start(actions)
     } catch {
@@ -454,6 +472,7 @@ export class AccountView extends LitElement {
     }
     this.billingProblem = problemOf(outcome)
     this.billingPending = undefined
+    if (outcome.kind === 'done' && kept !== undefined) this.announcement = keptText(kept)
     await this.updateComplete
     const target = this.querySelector<HTMLElement & { updateComplete?: Promise<unknown> }>(
       '[data-billing] wa-button:not([disabled])',
@@ -469,6 +488,14 @@ export class AccountView extends LitElement {
 
   private onManageBilling = (): void => {
     void this.startBilling('portal', (actions) => actions.portal())
+  }
+
+  private onChangePlan = (plan: Plan): void => {
+    void this.startBilling(plan, (actions) => actions.change(plan))
+  }
+
+  private onKeepPlan = (): void => {
+    void this.startBilling('undo', (actions) => actions.undo())
   }
 
   /** Swaps the label for an input and moves focus into it. */
@@ -606,8 +633,8 @@ export class AccountView extends LitElement {
   /**
    * The account's state first (#432): its plan, and what it pays next and when. Then the plans
    * with what each includes, from the published matrix, the account's own marked
-   * (#263), and below them the subscription: Subscribe, Manage billing and the billing dates
-   * (`account-billing.ts`), on a deployment that sells plans through Stripe.
+   * (#263), and below them the subscription's actions, one per change (#433), and from an older
+   * backend the billing dates (`account-billing.ts`), on a deployment that sells through Stripe.
    *
    * The comparison itself is the upgrade dialog's (#224): the matrix's columns and rows
    * verbatim, "Your plan" on the account's. Where the account's recorded limit diverges from
@@ -647,10 +674,15 @@ export class AccountView extends LitElement {
               online: this.online !== false,
               pending: this.billingPending,
               problem: this.billingProblem,
-              checkoutReturn: this.checkoutReturn,
+              billingReturn: this.billingReturn,
               account: this.accountState,
             },
-            { onSubscribe: this.onSubscribe, onManage: this.onManageBilling },
+            {
+              onSubscribe: this.onSubscribe,
+              onManage: this.onManageBilling,
+              onChange: this.onChangePlan,
+              onKeep: this.onKeepPlan,
+            },
           )}
         </div>
       </wa-card>

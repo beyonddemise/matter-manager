@@ -3,6 +3,7 @@ import type { CachedBillingOffer, LocalCache } from '../../src/data/index.js'
 import {
   type BillingApi,
   billingApi,
+  billingReturnOf,
   canCharge,
   isBilling,
   type OfferOutcome,
@@ -177,6 +178,121 @@ describe('opening the portal', () => {
   })
 })
 
+describe('changing the plan (#433)', () => {
+  it('POSTs the plan to /billing/change and answers the Portal flow to go to', async () => {
+    const url = 'https://billing.stripe.com/p/session/flow_1'
+    const { calls, fetchImpl } = answering(json(200, { url }))
+    expect(await billingApi('/api', fetchImpl).change('pro')).toEqual({ kind: 'redirect', url })
+    expect(calls[0]?.url).toBe('/api/billing/change')
+    expect(calls[0]?.init?.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ plan: 'pro' })
+    expect(headersOf(calls[0]?.init)).toMatchObject({
+      authorization: 'Bearer tok',
+      'content-type': 'application/json',
+    })
+  })
+
+  it('cancels by changing to free', async () => {
+    const { calls, fetchImpl } = answering(json(200, { url: 'https://billing.stripe.com/x' }))
+    await billingApi('/api', fetchImpl).change('free')
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ plan: 'free' })
+  })
+
+  it.each([
+    ['complimentary', 'complimentary'],
+    ['no-billing-account', 'no-billing-account'],
+    ['change-pending', 'change-pending'],
+    ['same-plan', 'same-plan'],
+    ['a reason this build does not know', 'unavailable'],
+  ])('reads a 409 with the reason %s as %s', async (reason, kind) => {
+    const { fetchImpl } = answering(problem(409, reason))
+    expect(await billingApi('/api', fetchImpl).change('home')).toEqual({ kind })
+  })
+
+  it.each([
+    [400, 'not-billable'],
+    [401, 'signed-out'],
+    [404, 'not-offered'],
+    [429, 'rate-limited'],
+    [503, 'unavailable'],
+    [500, 'unavailable'],
+  ])('reads a %i as %s', async (status, kind) => {
+    const { fetchImpl } = answering(problem(status, 'not-a-billable-plan'))
+    expect(await billingApi('/api', fetchImpl).change('home')).toEqual({ kind })
+  })
+
+  it('refuses a flow URL that is not https', async () => {
+    const { fetchImpl } = answering(json(200, { url: 'javascript:alert(1)' }))
+    expect(await billingApi('/api', fetchImpl).change('home')).toEqual({ kind: 'unavailable' })
+  })
+
+  it('answers signed-out without a token, asking nothing', async () => {
+    forgetTokens()
+    const { calls, fetchImpl } = answering(json(200, { url: 'https://x.example/' }))
+    expect(await billingApi('/api', fetchImpl).change('home')).toEqual({ kind: 'signed-out' })
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('keeping the plan (#433)', () => {
+  it('POSTs to /billing/undo with no body, and reads a 204 as done', async () => {
+    const { calls, fetchImpl } = answering(new Response(null, { status: 204 }))
+    expect(await billingApi('/api', fetchImpl).undo()).toEqual({ kind: 'done' })
+    expect(calls[0]?.url).toBe('/api/billing/undo')
+    expect(calls[0]?.init?.method).toBe('POST')
+    expect(calls[0]?.init?.body).toBeUndefined()
+    expect(headersOf(calls[0]?.init)['content-type']).toBeUndefined()
+    expect(headersOf(calls[0]?.init)).toMatchObject({ authorization: 'Bearer tok' })
+  })
+
+  it.each([
+    ['complimentary', 'complimentary'],
+    ['no-billing-account', 'no-billing-account'],
+    ['a reason this build does not know', 'unavailable'],
+  ])('reads a 409 with the reason %s as %s', async (reason, kind) => {
+    const { fetchImpl } = answering(problem(409, reason))
+    expect(await billingApi('/api', fetchImpl).undo()).toEqual({ kind })
+  })
+
+  it.each([
+    [401, 'signed-out'],
+    [404, 'not-offered'],
+    [429, 'rate-limited'],
+    [503, 'unavailable'],
+  ])('reads a %i as %s', async (status, kind) => {
+    const { fetchImpl } = answering(problem(status))
+    expect(await billingApi('/api', fetchImpl).undo()).toEqual({ kind })
+  })
+
+  it('answers unavailable for a network failure', async () => {
+    const { fetchImpl } = answering(new TypeError('offline'))
+    expect(await billingApi('/api', fetchImpl).undo()).toEqual({ kind: 'unavailable' })
+  })
+
+  it('answers signed-out without a token, asking nothing', async () => {
+    forgetTokens()
+    const { calls, fetchImpl } = answering(new Response(null, { status: 204 }))
+    expect(await billingApi('/api', fetchImpl).undo()).toEqual({ kind: 'signed-out' })
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('the return from a Stripe page (#433)', () => {
+  it.each([
+    ['checkout=success', { flow: 'checkout', how: 'success' }],
+    ['checkout=cancel', { flow: 'checkout', how: 'cancel' }],
+    ['change=success', { flow: 'change', how: 'success' }],
+    ['change=cancel', { flow: 'change', how: 'cancel' }],
+    ['change=success&tab=1', { flow: 'change', how: 'success' }],
+  ])('reads %s', (query, expected) => {
+    expect(billingReturnOf(new URLSearchParams(query))).toEqual(expected)
+  })
+
+  it.each(['', 'change=maybe', 'checkout=', 'tab=1'])('reads nothing from "%s"', (query) => {
+    expect(billingReturnOf(new URLSearchParams(query))).toBeUndefined()
+  })
+})
+
 describe('the subscription on the profile', () => {
   it('accepts what the contract describes', () => {
     expect(isBilling({ status: 'active', cancelAtPeriodEnd: false })).toBe(true)
@@ -240,6 +356,8 @@ const api = (outcome: OfferOutcome): BillingApi => ({
   offer: async () => outcome,
   checkout: async () => ({ kind: 'unavailable' }),
   portal: async () => ({ kind: 'unavailable' }),
+  change: async () => ({ kind: 'unavailable' }),
+  undo: async () => ({ kind: 'unavailable' }),
 })
 
 const NOW = () => '2026-11-24T10:00:00.000Z'

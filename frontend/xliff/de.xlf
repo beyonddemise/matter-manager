@@ -1573,7 +1573,7 @@
   <target>Der Bezahlvorgang wurde abgebrochen. Es wurde nichts berechnet.</target>
 </trans-unit>
 <trans-unit id="sd8f43d5eac0189d2">
-  <source>Subscribe to <x id="0" equiv-text="${planName(plan)}"/></source>
+  <source>Subscribe to <x id="0" equiv-text="${planName(action.plan)}"/></source>
   <target><x id="0" equiv-text="${planName(plan)}"/> abonnieren</target>
 </trans-unit>
 <trans-unit id="s2eacaf82b6be0a8d">
@@ -2234,7 +2234,7 @@
   <target>Für <x id="0" equiv-text="${plan}"/> fällt keine weitere Zahlung an. Ab <x id="1" equiv-text="${from}"/>: <x id="2" equiv-text="${amount}"/> pro Monat.</target>
 </trans-unit>
 <trans-unit id="s0bb4d411d68e68e6">
-  <source>Upgrade to <x id="0" equiv-text="${planName(plan)}"/></source>
+  <source>Upgrade to <x id="0" equiv-text="${planName(action.plan)}"/></source>
   <target>Auf <x id="0" equiv-text="${planName(plan)}"/> upgraden</target>
 </trans-unit>
 <trans-unit id="plan.problem.too-large">
@@ -2643,6 +2643,54 @@
 <trans-unit id="s06ccd73f827bbe38">
   <source>This project’s plans make the archive larger than <x id="0" equiv-text="${megabytes}"/> MB. Remove or simplify a large plan, then try again. Nothing was downloaded.</source>
   <target>Die Pläne dieses Projekts machen das Archiv größer als <x id="0" equiv-text="${megabytes}"/> MB. Entfernen oder vereinfachen Sie einen großen Plan und versuchen Sie es dann erneut. Es wurde nichts heruntergeladen.</target>
+</trans-unit>
+<trans-unit id="s281e815af476c5b7">
+  <source>Thank you. Your change is being applied and shows here as soon as Stripe confirms it, usually within a minute.</source>
+  <target>Vielen Dank. Ihre Änderung wird übernommen und erscheint hier, sobald Stripe sie bestätigt, meist innerhalb einer Minute.</target>
+</trans-unit>
+<trans-unit id="sd647102cdd10e0cd">
+  <source>Your plan was not changed.</source>
+  <target>Ihr Tarif wurde nicht geändert.</target>
+</trans-unit>
+<trans-unit id="sb056498c9ef2fe30">
+  <source>You already have a subscription. The page now shows how to change it.</source>
+  <target>Sie haben bereits ein Abonnement. Die Seite zeigt jetzt, wie Sie es ändern.</target>
+</trans-unit>
+<trans-unit id="sa6c3c2c42636befe">
+  <source>A change to your plan is already scheduled. Press “<x id="0" equiv-text="${keep}"/>” first, then choose again.</source>
+  <target>Eine Änderung Ihres Tarifs ist bereits geplant. Klicken Sie zuerst auf „<x id="0" equiv-text="${keep}"/>“ und wählen Sie dann erneut.</target>
+</trans-unit>
+<trans-unit id="s20a87d993e0ab7b2">
+  <source>Your account is already on this plan. The page now shows your current plan.</source>
+  <target>Ihr Konto hat diesen Tarif bereits. Die Seite zeigt jetzt Ihren aktuellen Tarif.</target>
+</trans-unit>
+<trans-unit id="scab2488282fe1710">
+  <source>That plan cannot be chosen any more. The page now shows the plans on offer.</source>
+  <target>Dieser Tarif kann nicht mehr gewählt werden. Die Seite zeigt jetzt die angebotenen Tarife.</target>
+</trans-unit>
+<trans-unit id="s93b26e1b264452b2">
+  <source>Keep <x id="0" equiv-text="${planName(plan)}"/></source>
+  <target><x id="0" equiv-text="${planName(plan)}"/> behalten</target>
+</trans-unit>
+<trans-unit id="s5ade1c27c5a922fa">
+  <source>Your plan stays <x id="0" equiv-text="${planName(plan)}"/>. The scheduled change was taken back.</source>
+  <target>Ihr Tarif bleibt <x id="0" equiv-text="${planName(plan)}"/>. Die geplante Änderung wurde zurückgenommen.</target>
+</trans-unit>
+<trans-unit id="se964465091344fdc">
+  <source>Your last payment did not go through. If it stays unpaid, your plan ends and your projects on the server become read-only. Update your payment method under Payment method and invoices.</source>
+  <target>Ihre letzte Zahlung ist nicht eingegangen. Bleibt sie aus, endet Ihr Tarif und Ihre Projekte auf dem Server sind nur noch lesbar. Aktualisieren Sie Ihre Zahlungsmethode unter „Zahlungsmethode und Rechnungen“.</target>
+</trans-unit>
+<trans-unit id="sc7d5b9f852bf1818">
+  <source>Your last payment did not go through. Update your payment method under Payment method and invoices.</source>
+  <target>Ihre letzte Zahlung ist nicht eingegangen. Aktualisieren Sie Ihre Zahlungsmethode unter „Zahlungsmethode und Rechnungen“.</target>
+</trans-unit>
+<trans-unit id="sb1f776a411f7b470">
+  <source>Cancel subscription</source>
+  <target>Abonnement kündigen</target>
+</trans-unit>
+<trans-unit id="s7cf08b3b438d1501">
+  <source>Payment method and invoices</source>
+  <target>Zahlungsmethode und Rechnungen</target>
 </trans-unit>
 </body>
 </file>

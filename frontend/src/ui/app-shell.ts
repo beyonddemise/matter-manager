@@ -10,10 +10,14 @@ import type { AuthMethods, AuthMethodsApi } from './auth-methods.js'
 import {
   type BillingActions,
   type BillingApi,
+  type BillingReturn,
+  billingReturnOf,
   canCharge,
+  changeReturnText,
   checkoutReturnText,
   resolveBillingOffer,
   type SessionOutcome,
+  type UndoOutcome,
 } from './billing.js'
 import { BACKFILL_WANTED } from './catalog.js'
 import { type CatalogBackfill, defaultCatalogBackfill } from './catalog-backfill.js'
@@ -313,10 +317,10 @@ export class AppShell extends LitElement implements ViewHost {
     planLimits: { state: true },
     plans: { attribute: false },
     billingOffer: { state: true },
-    checkoutReturn: { state: true },
+    billingReturn: { state: true },
     billing: { attribute: false },
     redirect: { attribute: false },
-    checkoutRereads: { attribute: false },
+    billingRereads: { attribute: false },
     signingIn: { state: true },
     signInNotice: { state: true },
     emailAuth: { attribute: false },
@@ -432,20 +436,21 @@ export class AppShell extends LitElement implements ViewHost {
    */
   declare billingOffer: readonly Plan[] | undefined
   /**
-   * How the browser came back from Stripe's Checkout (`#/account?checkout=…`), while the account
-   * page it came back to stays open. Read off the URL once and the URL cleaned, so a reload or a
-   * bookmark does not say it again.
+   * How the browser came back from Stripe's Checkout (`#/account?checkout=…`) or a Portal
+   * plan-change flow (`#/account?change=…`, #433), while the account page it came back to stays
+   * open. Read off the URL once and the URL cleaned, so a reload or a bookmark does not say it
+   * again.
    */
-  declare checkoutReturn: 'success' | 'cancel' | undefined
+  declare billingReturn: BillingReturn | undefined
   /** The billing calls; injected by tests, the real API otherwise. */
   declare billing?: BillingApi
   /** Sends the browser to a Stripe page; injected by tests so they never navigate. */
   declare redirect?: (url: string) => void
   /**
-   * How long to wait before each profile reread after a successful Checkout, in milliseconds;
-   * injected by tests. See {@link followCheckout}.
+   * How long to wait before each profile reread after a successful return from Stripe, in
+   * milliseconds; injected by tests. See {@link followBillingReturn}.
    */
-  declare checkoutRereads: readonly number[]
+  declare billingRereads: readonly number[]
   /** The sign-in dialog's step, or `undefined` while it is closed. */
   declare signingIn: SignInStep | undefined
   /** The sign-in dialog's status line; `''` for silence. Never carries an address or a code. */
@@ -654,35 +659,36 @@ export class AppShell extends LitElement implements ViewHost {
     }
   }
 
-  /** Renders `address`, and takes a return from Stripe's checkout off it if it carries one. */
+  /** Renders `address`, and takes a return from a Stripe page off it if it carries one. */
   private follow(address: string): void {
     this.hash = address
-    this.takeCheckoutReturn()
+    this.takeBillingReturn()
   }
 
   /**
-   * Reads Stripe's return from the hash (`#/account?checkout=success`, the backend's
-   * `STRIPE_RETURN_URL` with the query appended) and takes the query off the URL with
-   * `replaceState`, which fires no `hashchange`, so the note is shown once and a reload does not
-   * repeat it. Leaving the account page forgets the note.
+   * Reads Stripe's return from the hash (`#/account?checkout=success`, or `?change=success` after
+   * a Portal plan-change flow: the backend's `STRIPE_RETURN_URL` with the query appended, read by
+   * `billingReturnOf`) and takes the query off the URL with `replaceState`, which fires no
+   * `hashchange`, so the note is shown once and a reload does not repeat it. Leaving the account
+   * page forgets the note.
    *
-   * A successful return rereads the profile ({@link followCheckout}): Stripe's webhook, not the
-   * redirect, sets the plan, and the two race.
+   * A successful return rereads the profile ({@link followBillingReturn}): Stripe's webhook, not
+   * the redirect, moves the plan, and the two race.
    */
-  private takeCheckoutReturn(): void {
+  private takeBillingReturn(): void {
     const hash = window.location.hash
     const at = hash.indexOf('?')
     const path = at === -1 ? hash : hash.slice(0, at)
     const match = matchRoute(path, this.routes ?? ROUTES)
     if (match?.route.view !== 'account') {
-      this.checkoutReturn = undefined
+      this.billingReturn = undefined
       return
     }
     if (at === -1) return
     const query = new URLSearchParams(hash.slice(at + 1))
-    const how = query.get('checkout')
-    if (how !== 'success' && how !== 'cancel') return
-    query.delete('checkout')
+    const back = billingReturnOf(query)
+    if (back === undefined) return
+    query.delete(back.flow)
     const rest = query.toString()
     const clean = rest === '' ? path : `${path}?${rest}`
     window.history.replaceState(
@@ -691,38 +697,46 @@ export class AppShell extends LitElement implements ViewHost {
       `${window.location.pathname}${window.location.search}${clean}`,
     )
     this.hash = clean
-    this.checkoutReturn = how
+    this.billingReturn = back
     // Said in the live region too, after the render that puts the region on the page: the note
     // arrives with the page, and content a live region already holds when it appears is not
     // announced (WCAG 4.1.3).
+    const said =
+      back.flow === 'checkout' ? checkoutReturnText(back.how) : changeReturnText(back.how)
     void this.updateComplete.then(() => {
-      this.announcement = checkoutReturnText(how)
+      this.announcement = said
     })
-    if (how === 'success') this.checkoutFollowOwed = true
-    if (this.session === 'signed-in') this.followCheckout()
+    if (back.how === 'success') this.billingFollowOwed = back.flow
+    if (this.session === 'signed-in') this.followBillingReturn()
   }
 
-  /** A successful Checkout's profile rereads are owed, waiting for the session. */
-  private checkoutFollowOwed = false
+  /** A successful return's profile rereads are owed, waiting for the session: from which flow. */
+  private billingFollowOwed: BillingReturn['flow'] | undefined
 
   /**
-   * Rereads the profile after a successful Checkout until it reports a subscription, at most
-   * once per entry in {@link checkoutRereads}. Why more than once: the browser can be back before
-   * Stripe's webhook has reached the backend, and the startup read then hears the old plan. The
-   * waits grow, so a webhook that is late costs a few requests, not a loop.
+   * Rereads the profile after a successful return from Stripe, at most once per entry in
+   * {@link billingRereads}. Why more than once: the browser can be back before Stripe's webhook
+   * has reached the backend, and the startup read then hears the old plan. The waits grow, so a
+   * webhook that is late costs a few requests, not a loop.
+   *
+   * After Checkout the rereads stop at the first subscription that can charge. After a plan
+   * change they run the whole schedule: the page cannot tell the new state from the old by any
+   * one field (an upgrade changes the plan, a downgrade only schedules a change), and the
+   * schedule is three requests.
    */
-  private followCheckout(): void {
-    if (!this.checkoutFollowOwed) return
-    this.checkoutFollowOwed = false
+  private followBillingReturn(): void {
+    const flow = this.billingFollowOwed
+    if (flow === undefined) return
+    this.billingFollowOwed = undefined
     const generation = this.projects.generation
     void (async () => {
-      for (const wait of this.checkoutRereads) {
+      for (const wait of this.billingRereads) {
         await new Promise((resolve) => setTimeout(resolve, wait))
         if (!this.projects.isCurrent(generation)) return
         await this.rereadProfile()
         // A subscription that can charge is the new one: an ended one (a returning customer's
         // old `canceled`) is what the webhook has not replaced yet, so the rereads go on.
-        if (canCharge(this.projects.facts?.billing)) return
+        if (flow === 'checkout' && canCharge(this.projects.facts?.billing)) return
       }
     })()
   }
@@ -767,24 +781,49 @@ export class AppShell extends LitElement implements ViewHost {
   }
 
   /**
-   * The account page's Checkout and portal calls, with what the shell does about their answers:
-   * an offer that went stale is read again, and an account Stripe already bills, or one with a
-   * complimentary plan, has its profile reread so the page shows the plan it is on.
+   * The account page's billing calls, with what the shell does about their answers: an offer
+   * that went stale is read again, and every answer that means the cached profile is behind the
+   * server has the profile reread, so the page shows the plan and state it is in.
+   *
+   * Keep (#433) answers here rather than at Stripe: the profile is reread before its answer is
+   * handed back, so the page shows the plan renewing again when it says so.
    */
   private billingActions: BillingActions = {
     checkout: (plan) => this.startBillingSession((api) => api.checkout(plan)),
     portal: () => this.startBillingSession((api) => api.portal()),
+    change: (plan) => this.startBillingSession((api) => api.change(plan)),
+    undo: () => this.keepPlan(),
   }
+
+  /**
+   * The answers that mean the cached profile is behind the server: a subscription, a
+   * complimentary grant (#431), no live subscription, a change already scheduled or the plan
+   * already held (#433), none of which the page shows yet.
+   */
+  private static readonly STALE: ReadonlySet<string> = new Set([
+    'already-subscribed',
+    'complimentary',
+    'no-billing-account',
+    'change-pending',
+    'same-plan',
+    'not-billable',
+  ])
 
   private async startBillingSession(
     start: (api: BillingApi) => Promise<SessionOutcome>,
   ): Promise<SessionOutcome> {
     const outcome = await start(this.billing ?? billingClient())
-    if (outcome.kind === 'not-offered') void this.loadBillingOffer()
-    // Either answer means the cached profile is behind the server: a subscription, or a
-    // complimentary grant (#431), that the page does not show yet.
-    if (outcome.kind === 'already-subscribed' || outcome.kind === 'complimentary')
-      void this.rereadProfile()
+    if (outcome.kind === 'not-offered' || outcome.kind === 'not-billable')
+      void this.loadBillingOffer()
+    if (AppShell.STALE.has(outcome.kind)) void this.rereadProfile()
+    return outcome
+  }
+
+  /** Takes the scheduled change back, then shows the profile the backend has already synced. */
+  private async keepPlan(): Promise<UndoOutcome> {
+    const outcome = await (this.billing ?? billingClient()).undo()
+    if (outcome.kind === 'done') await this.rereadProfile()
+    else if (AppShell.STALE.has(outcome.kind)) void this.rereadProfile()
     return outcome
   }
 
@@ -983,8 +1022,8 @@ export class AppShell extends LitElement implements ViewHost {
     this.planMatrix = undefined
     this.planLimits = undefined
     this.billingOffer = undefined
-    this.checkoutReturn = undefined
-    this.checkoutRereads = [0, 3000, 10000]
+    this.billingReturn = undefined
+    this.billingRereads = [0, 3000, 10000]
     this.signingIn = undefined
     this.signInNotice = ''
     this.waitlistBusy = false
@@ -1010,7 +1049,7 @@ export class AppShell extends LitElement implements ViewHost {
     super.connectedCallback()
     window.addEventListener('hashchange', this.onHashChange)
     this.addEventListener('click', this.onLinkClick, { capture: true })
-    this.takeCheckoutReturn()
+    this.takeBillingReturn()
     // The cache's answer now, for the header; the server is asked once a session is confirmed.
     void this.loadBillingOffer()
     // The projects page's locked slots need Home's limit before anyone opens the dialog (#388).
@@ -1221,7 +1260,7 @@ export class AppShell extends LitElement implements ViewHost {
           void (this.escrow ?? prepareEscrow)((this.projectStore ?? localProjectDefaults).cache())
           // What this deployment sells (#263): `GET /billing` needs the session.
           void this.loadBillingOffer()
-          this.followCheckout()
+          this.followBillingReturn()
         }
         return
       }
@@ -1574,7 +1613,7 @@ export class AppShell extends LitElement implements ViewHost {
       .accountState=${this.projects.facts?.accountState}
       .billingActions=${this.billingActions}
       .redirect=${this.redirect ?? ((url: string) => window.location.assign(url))}
-      .checkoutReturn=${this.checkoutReturn}
+      .billingReturn=${this.billingReturn}
     ></account-view>`
   }
 
