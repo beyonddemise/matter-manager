@@ -235,8 +235,9 @@ g, a, circle { clip-path: inset(50%) !important; mask: url(#m) !important; filte
       '<mask id="m"><rect width="1" height="1"/></mask><filter id="f"><feFlood flood-opacity="0"/></filter></svg>',
     )
     // The control: the sanitiser keeps these rules, so the plan really does attack the markers.
+    // Geometry (`r: 0`) it drops since the review of #464; the markers resist it regardless.
     const kept = serialised(sanitised(hostile))
-    for (const rule of ['r: 0', 'clip-path', 'fill-opacity', 'mask', 'filter']) {
+    for (const rule of ['clip-path', 'fill-opacity', 'mask', 'filter']) {
       expect(kept, rule).toContain(rule)
     }
     const text = weave(sanitised(hostile), layout, [placed('a', 'One', 100, 50)])

@@ -634,8 +634,12 @@ describe('the security re-review of #367', () => {
         <use id="dangling" href="#nowhere"/><use id="broken" href="#%E0%A4%A"/>`),
     )
     expect(svg.querySelector('#encoded')).not.toBeNull()
-    expect(svg.querySelector('#dangling')).toBeNull()
-    expect(svg.querySelector('#broken')).toBeNull()
+    // Kept in place, inert: no reference and nothing inside (#464 review, see below).
+    for (const id of ['#dangling', '#broken']) {
+      const use = svg.querySelector(id)
+      expect(use?.hasAttribute('href')).toBe(false)
+      expect(use?.childNodes.length).toBe(0)
+    }
     expect(removed.externalReferences).toBe(2)
   })
 
@@ -824,5 +828,84 @@ describe('the third security review of #367', () => {
     expect(style.clipPath).toBe('none')
     expect(style.maskImage).toBe('none')
     holder.remove()
+  })
+})
+
+/**
+ * The security review of #464: a room outline names its shape by child indexes, so the tree's
+ * shape must not depend on the engine that sanitised it. A removal decided by the browser's CSS
+ * or URL parser would shift every later sibling on one engine and not another, so those
+ * decisions empty an element instead of removing it.
+ */
+describe('a structure that does not depend on the engine (#464 review)', () => {
+  const kinds = (svg: SVGSVGElement) => [...svg.children].map((child) => child.localName)
+
+  it('empties a <style> whose rules were all dropped, rather than removing it', () => {
+    // `:-moz-any()` parses in Firefox and not in Chromium; `@import` goes everywhere.
+    const { svg } = clean(
+      `<svg xmlns="${SVG_NS}" viewBox="0 0 100 100"><style>:-moz-any(g) { fill: red }</style>` +
+        '<style>@import url(x.css);</style><rect width="10" height="10"/><circle r="5"/></svg>',
+    )
+    expect(kinds(svg)).toEqual(['style', 'style', 'rect', 'circle'])
+    expect(svg.children[1]?.textContent).toBe('')
+  })
+
+  it('empties a <use> that reaches nothing, so its siblings keep their places', () => {
+    const { svg } = clean(
+      `<svg xmlns="${SVG_NS}" ${XLINK} viewBox="0 0 100 100"><use href="#%E0%A4%A"><title>t</title></use>` +
+        '<use xlink:href="#nowhere"/><rect width="10" height="10"/></svg>',
+    )
+    expect(kinds(svg)).toEqual(['use', 'use', 'rect'])
+    for (const use of svg.querySelectorAll('use')) {
+      expect(use.getAttributeNames()).toEqual([])
+      expect(use.childNodes.length).toBe(0)
+    }
+  })
+
+  it('resolves no reference through an emptied <use>', () => {
+    // `#a` reaches nothing and is emptied; `#b` points at `#a`, which now draws nothing.
+    const { svg } = clean(
+      plan('<use id="a" href="#nowhere"/><use id="b" href="#a"/><use id="c" href="#b"/>'),
+    )
+    expect(svg.querySelector('#a')?.hasAttribute('href')).toBe(false)
+    expect(svg.querySelector('#c')?.getAttribute('href')).toBe('#b')
+  })
+})
+
+/**
+ * The security review of #464: an outline is drawn, hit and labelled from its shape's
+ * attributes, so CSS may not move a shape away from them. Geometry properties go, in a
+ * `<style>` and in a `style` attribute alike, and what renders is what the attributes say.
+ */
+describe('geometry only from attributes (#464 review)', () => {
+  it('drops geometry properties from CSS, so the shape renders where its attributes put it', () => {
+    const { svg, markup, removed } = clean(
+      `<svg xmlns="${SVG_NS}" viewBox="0 0 1000 100">` +
+        '<style>.moved { x: 500px; y: 50px } circle { cx: 900px; cy: 90px; r: 80px } ' +
+        'ellipse { rx: 300px; ry: 300px } path { d: path("M500 0h10v10z") } .moved { fill: red }</style>' +
+        '<rect class="moved" width="50" height="50" style="x: 600px"/>' +
+        '<circle cx="5" cy="5" r="5"/><ellipse cx="20" cy="20" rx="5" ry="5"/><path d="M0 0h10v10z"/></svg>',
+    )
+    expect(markup).not.toMatch(/\b(?:x|y|cx|cy|r|rx|ry|d):/)
+    expect(markup).toMatch(/fill: red/)
+    // Nine as Chromium parses them; WebKit does not read `d` as a property, so it never
+    // reaches the filter there.
+    expect(removed.styleRules).toBeGreaterThanOrEqual(8)
+    const holder = document.body.appendChild(document.createElement('div'))
+    holder.attachShadow({ mode: 'open' }).append(svg)
+    try {
+      const box = (selector: string) => {
+        const { x, y, width, height } = (
+          svg.querySelector(selector) as SVGGraphicsElement
+        ).getBBox()
+        return [x, y, width, height]
+      }
+      expect(box('rect')).toEqual([0, 0, 50, 50])
+      expect(box('circle')).toEqual([0, 0, 10, 10])
+      expect(box('ellipse')).toEqual([15, 15, 10, 10])
+      expect(box('path')).toEqual([0, 0, 10, 10])
+    } finally {
+      holder.remove()
+    }
   })
 })

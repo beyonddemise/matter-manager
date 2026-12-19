@@ -233,10 +233,24 @@ function hit(root: SVGSVGElement, shape: SVGGeometryElement, x: number, y: numbe
   const local = matrix.inverse().transformPoint(new DOMPoint(x, y))
   // An `SVGPoint` from the root, which every engine takes, rather than a `DOMPointInit`.
   const point = root.createSVGPoint()
-  point.x = local.x
-  point.y = local.y
-  if (!shape.isPointInFill(point)) return undefined
   const box = shape.getBBox()
+  // A shape's edge is part of it (security review of #464). Whether `isPointInFill` counts a
+  // point exactly on the boundary is the engine's call, so a marker on a wall would be in a
+  // room on one replica and not on another. The point and four neighbours a hair's breadth
+  // away are asked instead: an edge always has one of them inside.
+  const step = Math.max(box.width, box.height, 1) * 1e-6
+  const inside = [
+    [0, 0],
+    [step, 0],
+    [-step, 0],
+    [0, step],
+    [0, -step],
+  ].some(([dx = 0, dy = 0]) => {
+    point.x = local.x + dx
+    point.y = local.y + dy
+    return shape.isPointInFill(point)
+  })
+  if (!inside) return undefined
   return { area: Math.abs(box.width * box.height * (matrix.a * matrix.d - matrix.b * matrix.c)) }
 }
 
@@ -259,8 +273,9 @@ export function shapeAtPoint(root: SVGSVGElement, x: number, y: number): ShapePa
 }
 
 /**
- * The outline under a point: of the outlines whose shape contains it, the smallest, so a marker
- * in a kitchen outlined inside an outlined floor is "in Kitchen". `undefined` when none does, or
+ * The outline under a point: of the outlines whose shape contains it, edge included, the
+ * smallest, so a marker in a kitchen outlined inside an outlined floor is "in Kitchen"; of two
+ * the same size, the room first by code point. `undefined` when none does, or
  * when no outline's path resolves in this plan.
  */
 export function outlineAt(
@@ -273,7 +288,14 @@ export function outlineAt(
   for (const outline of outlines) {
     const shape = shapeAt(root, outline.shape)
     const found = shape === undefined ? undefined : hit(root, shape, x, y)
-    if (found !== undefined && (best === undefined || found.area < best.area)) {
+    // On a tie (a wall shared by two rooms of one size) the room first by code point, so the
+    // answer does not depend on the order the outlines came in.
+    if (
+      found !== undefined &&
+      (best === undefined ||
+        found.area < best.area ||
+        (found.area === best.area && outline.room < best.outline.room))
+    ) {
       best = { outline, area: found.area }
     }
   }

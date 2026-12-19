@@ -141,6 +141,43 @@ describe('shapeAtPoint and outlineAt (in the rendered plan)', () => {
     expect(outlineAt(svg, outlines, 30, 30)?.room).toBe('Ground Floor/Kitchen')
     expect(outlineAt(svg, [], 1, 1)).toBeUndefined()
   })
+
+  /**
+   * A marker exactly on an edge (security review of #464). Whether `isPointInFill` counts a
+   * boundary point differs between engines, so the answer must not rest on it: a shape's edge
+   * belongs to the shape, and on a wall shared by two rooms of equal size the room first by code
+   * point wins, whatever order the outlines come in.
+   */
+  it('decides a point on an edge or a shared wall the same way, in any order', () => {
+    const svg = rendered(
+      `<svg xmlns="${SVG_NS}" viewBox="0 0 400 200"><rect width="200" height="200"/>` +
+        '<rect x="200" width="200" height="200"/><g transform="translate(300 100)">' +
+        '<path d="M-50 -50H50V50H-50Z"/></g></svg>',
+    )
+    const kitchen = { room: 'Ground Floor/Kitchen', shape: [0] }
+    const hall = { room: 'Ground Floor/Hall', shape: [1] }
+    const rug = { room: 'Ground Floor/Hall/Rug', shape: [2, 0] }
+    for (const outlines of [
+      [kitchen, hall, rug],
+      [rug, hall, kitchen],
+    ]) {
+      // The shared wall, its ends, and the plan's own corners and edges.
+      expect(outlineAt(svg, outlines, 200, 100)?.room).toBe('Ground Floor/Hall')
+      expect(outlineAt(svg, outlines, 200, 0)?.room).toBe('Ground Floor/Hall')
+      expect(outlineAt(svg, outlines, 0, 0)?.room).toBe('Ground Floor/Kitchen')
+      expect(outlineAt(svg, outlines, 0, 200)?.room).toBe('Ground Floor/Kitchen')
+      expect(outlineAt(svg, outlines, 400, 200)?.room).toBe('Ground Floor/Hall')
+      // The edge of a smaller room inside a larger one, through its group's transform.
+      expect(outlineAt(svg, outlines, 250, 100)?.room).toBe('Ground Floor/Hall/Rug')
+      expect(outlineAt(svg, outlines, 350, 150)?.room).toBe('Ground Floor/Hall/Rug')
+      // Just outside every shape.
+      expect(outlineAt(svg, outlines, 401, 100)).toBeUndefined()
+    }
+    // The same rule picks a shape while outlining: the later in document order on a tie.
+    expect(shapeAtPoint(svg, 200, 100)).toEqual([1])
+    expect(shapeAtPoint(svg, 0, 0)).toEqual([0])
+    expect(shapeAtPoint(svg, 250, 50)).toEqual([2, 0])
+  })
 })
 
 describe('shapeOverlay', () => {
