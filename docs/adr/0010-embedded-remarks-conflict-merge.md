@@ -12,6 +12,9 @@ wins among the complete revisions, and among drafts only when every revision is 
 is still a function of the set of revisions, so replicas still converge. The catalogue block is
 taken only from a revision naming the winner's product. DATA-MODEL, *Conflicts*, has both rules.
 
+Implemented in full by #457: the application now runs the conflict watch on the open project, with
+a sweep on start (see *Consequences*).
+
 ## Context
 
 Devices carry timestamped remarks — "replaced batteries", "behind the panel, needs the long
@@ -82,6 +85,12 @@ out to happen often enough for anyone to notice.
   union cannot distinguish "the same remark twice" from "two different remarks".
 - Conflict resolution must run on **every** change event, not only on user-visible edits.
   Replication produces conflicts asynchronously, long after the write that caused them.
+  How the application does it (#457): a watch runs on the open project's database while it
+  may be written to. It first sweeps the change log for conflicts and layout-head deletions
+  that arrived while it was not running, then follows the live feed. A locked project's
+  watch writes nothing and is restarted when the key state changes. A read-only member's
+  project has no watch, because its writes would be refused on push. Reads still resolve
+  what they touch.
 - Losing revisions are deleted after a successful merge, otherwise `_conflicts` grows
   forever and every read pays for it.
 - Device documents grow over time. A device with hundreds of remarks is a large document

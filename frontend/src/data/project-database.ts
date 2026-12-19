@@ -55,9 +55,12 @@ export interface ProjectRepositories {
    * revisions), and a drawing keeps CouchDB's winner. A layout head's deletion also deletes the
    * local drawing: the routine pull leaves drawings on the server, so the drawing's own deletion
    * never arrives, and without this the drawing would stay here with nothing pointing at it.
-   * Nothing in the application starts this watch yet (#457), so for now none of this runs there.
-   * And it reads the feed from `since: 'now'`: a deletion that arrived before it started, or
-   * while the project was locked, is not seen again.
+   *
+   * It starts with a sweep of what is already in the database (#457, see `watchConflicts` in
+   * `conflicts.ts`): a conflict or a head's deletion that arrived before the watch started, or
+   * while the project was locked, is found by the next watch to start. Locked or of a newer
+   * schema, the watch writes nothing; that is why the application starts a fresh one when a
+   * project's key state changes (`ui/db/project-database.ts`).
    *
    * @param onError called when a resolution fails; unhandled otherwise
    */

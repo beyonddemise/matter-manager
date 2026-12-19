@@ -5,7 +5,7 @@ import {
   privateDecrypt,
   publicEncrypt,
 } from 'node:crypto'
-import type { BrowserContext, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Page } from '@playwright/test'
 import { FakeCouch } from './fake-couch'
 import {
   ACCOUNT,
@@ -177,12 +177,12 @@ async function rename(page: Page, name: string): Promise<void> {
   await expect(page.locator('h1')).toContainText(name)
 }
 
-test('two browsers edit one device offline: both remarks survive, the newer name wins', async ({
-  browser,
-  context: first,
-  page: a,
-}) => {
-  test.setTimeout(120_000)
+/**
+ * The shared start of both journeys: the first browser makes the default project on the
+ * "server" and records a device in it; the second finds the project in the server list, is let
+ * in by escrow, and opens the same device. Both end on that device's page, unlocked.
+ */
+async function oneDeviceOnTwoBrowsers(browser: Browser, first: BrowserContext, a: Page) {
   const server = newServer()
   await connect(first, server)
 
@@ -209,14 +209,30 @@ test('two browsers edit one device offline: both remarks survive, the newer name
   // locked, refusing every edit. (Edit is offered locked too, so it proves nothing.)
   await expect(b.locator('[data-manual-code]')).toHaveText(MANUAL_CODE)
 
-  // Both offline, served by their service workers; each edits the same device.
-  for (const [context, page] of [
-    [first, a],
-    [second, b],
-  ] as const) {
+  return { server, second, b }
+}
+
+/** Both browsers offline, each then served by its service worker. */
+async function bothOffline(pairs: readonly (readonly [BrowserContext, Page])[]): Promise<void> {
+  for (const [context, page] of pairs) {
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
     await goOffline(context)
   }
+}
+
+test('two browsers edit one device offline: both remarks survive, the newer name wins', async ({
+  browser,
+  context: first,
+  page: a,
+}) => {
+  test.setTimeout(120_000)
+  const { server, second, b } = await oneDeviceOnTwoBrowsers(browser, first, a)
+
+  // Both offline, served by their service workers; each edits the same device.
+  await bothOffline([
+    [first, a],
+    [second, b],
+  ])
   await addRemark(a, 'Replaced the batteries')
   await rename(a, 'Kitchen light (old name)')
   await addRemark(b, 'Behind the panel, needs the long screwdriver')
@@ -249,6 +265,53 @@ test('two browsers edit one device offline: both remarks survive, the newer name
   }
   await expect.poll(onServer, { timeout: 30_000 }).toEqual({
     name: 'Kitchen ceiling light',
+    remarks: ['Behind the panel, needs the long screwdriver', 'Replaced the batteries'],
+  })
+
+  await second.close()
+})
+
+test('a conflict nobody opens is resolved in storage by the conflict watch (#457)', async ({
+  browser,
+  context: first,
+  page: a,
+}) => {
+  test.setTimeout(120_000)
+  const { server, second, b } = await oneDeviceOnTwoBrowsers(browser, first, a)
+  const deviceId = `device:${new URL(a.url()).hash.split('/').at(-1)}`
+
+  await bothOffline([
+    [first, a],
+    [second, b],
+  ])
+  await addRemark(a, 'Replaced the batteries')
+  await addRemark(b, 'Behind the panel, needs the long screwdriver')
+
+  // Away from the device, to a page that reads no device at all: from here on, a read cannot
+  // be what merges the conflict. Only the watch on the open project can (ADR 0010).
+  for (const page of [a, b]) {
+    await page.evaluate(() => {
+      location.hash = '#/settings'
+    })
+    await expect(page.locator('[data-remark-body]')).toHaveCount(0)
+  }
+
+  await reconnect(first)
+  await reconnect(second)
+
+  // The server keeps every branch it is sent and merges nothing (`FakeCouch`), so one live leaf
+  // holding both remarks is a merge a browser made and pushed, and pruned the losing branch of.
+  const onServer = () => {
+    const merged = server.couch.documents(DB_NAME).get(deviceId)?.doc as
+      | { remarks?: { text: string }[] }
+      | undefined
+    return {
+      leaves: server.couch.liveLeaves(DB_NAME, deviceId),
+      remarks: merged?.remarks?.map((remark) => remark.text).sort(),
+    }
+  }
+  await expect.poll(onServer, { timeout: 30_000 }).toEqual({
+    leaves: 1,
     remarks: ['Behind the panel, needs the long screwdriver', 'Replaced the batteries'],
   })
 

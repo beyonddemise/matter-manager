@@ -946,6 +946,13 @@ it.
 
 `core` owns the strategies; `data` applies them on every change event.
 
+Where they are applied: on every read, and by a watch on the open project's database
+([#457](https://github.com/beyonddemise/matter-manager-ui/issues/457)). The watch first sweeps
+the change log for what arrived while it was not running, then follows the live feed. It reads
+only revision ids and opens a document only when it has more than one leaf. A deleted layout
+head also drops its local drawing. The watch writes nothing while the project is locked and is
+restarted when the key state changes. A read-only member's project gets no watch.
+
 | Shape | Strategy |
 |---|---|
 | `remarks` | Union by `id`, sorted by `createdAt`. Nothing is discarded. |
