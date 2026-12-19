@@ -1,5 +1,5 @@
 import type { BrowserContext, Page } from '@playwright/test'
-import { ACCOUNT, expect, goOffline, json, openSignedIn, test } from './fixtures'
+import { ACCOUNT, expect, goOffline, json, openSignedIn, reconnect, test } from './fixtures'
 
 /**
  * Plan changes (#433): one button per change on the account page. An upgrade, a change to a
@@ -189,4 +189,11 @@ test('offline', async ({ page, context }) => {
   for (const name of ['Upgrade to Pro', 'Cancel subscription', 'Payment method and invoices'])
     await expect(action(page, name)).toHaveAttribute('disabled', '')
   await expect(card(page).locator('[data-billing-offline]')).toHaveText('Needs a connection')
+
+  // And back: the routes laid above still answer once the aborts are lifted.
+  await reconnect(context)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  for (const name of ['Upgrade to Pro', 'Cancel subscription', 'Payment method and invoices'])
+    await expect(action(page, name)).not.toHaveAttribute('disabled', '')
+  await expect(card(page).locator('[data-billing-offline]')).toHaveCount(0)
 })

@@ -4214,6 +4214,19 @@ describe('plan changes (#433)', () => {
     await waitUntil(() => headline(element) === 'Pro', 'the profile was not reread after the flow')
   })
 
+  it('takes every return key off the URL, so a crafted second one does not fire on reload', async () => {
+    window.location.hash = '#/account?checkout=success&change=success&tab=1'
+    const { element } = await mount({
+      cachedProfile: profile({ plan: 'home', billing: ACTIVE, account: RENEWING_HOME }),
+      billing: selling(),
+    })
+    await waitUntil(
+      () => account(element)?.querySelector('[data-checkout-return]') !== null,
+      'no return note',
+    )
+    expect(window.location.hash).toBe('#/account?tab=1')
+  })
+
   it('keeps rereading while the webhook has not landed yet', async () => {
     window.location.hash = '#/account?change=success'
     let calls = 0

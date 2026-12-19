@@ -8,6 +8,7 @@ import { DEFAULT_PLAN, type Plan, plansForSale } from '../domain/plan.js'
 import { isComplimentary } from './account-state.js'
 import type { AuthMethods, AuthMethodsApi } from './auth-methods.js'
 import {
+  BILLING_RETURN_KEYS,
   type BillingActions,
   type BillingApi,
   type BillingReturn,
@@ -688,7 +689,8 @@ export class AppShell extends LitElement implements ViewHost {
     const query = new URLSearchParams(hash.slice(at + 1))
     const back = billingReturnOf(query)
     if (back === undefined) return
-    query.delete(back.flow)
+    // Every return key, not only the one read: a second one left behind would fire on reload.
+    for (const key of BILLING_RETURN_KEYS) query.delete(key)
     const rest = query.toString()
     const clean = rest === '' ? path : `${path}?${rest}`
     window.history.replaceState(
