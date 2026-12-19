@@ -308,11 +308,19 @@ const SEAL_ATTEMPTS = 3
  * open catalogue, or the conflict watch's eager re-resolution (#457), starts that rewrite while
  * adoption's own is under way; a second tab adopting does the same. Both read the same revision
  * of a plaintext device, and the slower put is refused with a 409. That refusal is no failure.
- * The retry reads through the repository, which decrypts, so a device the other writer already
- * sealed is saved once more as one layer of ciphertext, never two.
+ *
+ * Why the stored form is checked before every attempt: the caller's list is a snapshot taken
+ * before any sealing, so a device the other writer has sealed since needs nothing more, and
+ * saving it again would only add a revision and widen the window for the next 409. The save
+ * itself reads through the repository, which decrypts, so it is one layer of ciphertext.
  */
-async function sealDevice(devices: ProjectRepositories['devices'], id: string): Promise<void> {
+async function sealDevice(
+  database: PouchDB.Database,
+  devices: ProjectRepositories['devices'],
+  id: string,
+): Promise<void> {
   for (let remaining = SEAL_ATTEMPTS; ; remaining -= 1) {
+    if (!needsSealing(await readStored(database, id))) return
     const device = await devices.get(id)
     if (device === undefined) return
     try {
@@ -321,6 +329,16 @@ async function sealDevice(devices: ProjectRepositories['devices'], id: string): 
     } catch (error) {
       if (!isConflict(error) || remaining <= 1) throw error
     }
+  }
+}
+
+/** A document as stored, with its conflicts; `undefined` once it is deleted (nothing to seal). */
+async function readStored(database: PouchDB.Database, id: string): Promise<unknown> {
+  try {
+    return await database.get(id, { conflicts: true })
+  } catch (error) {
+    if ((error as { status?: unknown }).status === 404) return undefined
+    throw error
   }
 }
 
@@ -354,6 +372,6 @@ export async function encryptPlaintextDevices(
   })
   const { devices } = projectRepositories(database, now, keyState)
   for (const row of rows) {
-    if (needsSealing(row.doc)) await sealDevice(devices, row.id)
+    if (needsSealing(row.doc)) await sealDevice(database, devices, row.id)
   }
 }
