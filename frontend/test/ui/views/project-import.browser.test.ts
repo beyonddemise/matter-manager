@@ -6,7 +6,7 @@ import '@awesome.me/webawesome-pro/dist/components/icon/icon.js'
 import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import { fixture, html, waitUntil } from '@open-wc/testing-helpers'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ArchiveError } from '../../../src/domain/archive/project-archive.js'
+import { ARCHIVE_MAX_LAYOUTS, ArchiveError } from '../../../src/domain/archive/project-archive.js'
 import { ZipError } from '../../../src/domain/archive/zip.js'
 import type { ImportResult } from '../../../src/ui/archive/project-import.js'
 import { CURRENT_PROJECT_KEY, readCurrentProjectId } from '../../../src/ui/current-project.js'
@@ -524,6 +524,12 @@ describe('what a failed import says', () => {
     ['not even an error', 'The project could not be saved on this device. Nothing was imported.'],
   ])('%s', (error, expected) => {
     expect(importProblemText(error)).toBe(expected)
+  })
+
+  it('names the plan cap the import enforces, so the message and the limit cannot drift', () => {
+    expect(importProblemText(new ArchiveError('tooManyLayouts', 'x'))).toContain(
+      `(${String(ARCHIVE_MAX_LAYOUTS)})`,
+    )
   })
 
   it('names no file for a bad device it cannot place', () => {
