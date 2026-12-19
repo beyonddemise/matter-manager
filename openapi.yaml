@@ -1036,13 +1036,18 @@ paths:
         **A paying subscriber keeps what was paid for, and is refunded nothing.** For every Stripe
         subscription of the account that can still charge (any status but `canceled` and
         `incomplete_expired`) and is not already ending: it is set to end at Stripe's period end,
-        `billing.currentPeriodEnd` of the profile, so it renews no more and nothing new is
-        charged. An invoice that is already open may still be collected (#155). During a free
-        extension (#120) that day is the extension's `until`. Nothing is refunded and no
-        invoice is voided. No paid subscription is cancelled before its period ends; one nothing
-        was paid on, `incomplete` (Stripe takes no update on it) or `paused` (a trial that ended
-        without a payment method), is cancelled at once without an invoice or a credit, and its
-        `subscription-ending` entry names today (UTC).
+        `billing.currentPeriodEnd` of the profile, so it renews no more and nothing is charged
+        again. During a free extension (#120) that day is the extension's `until`. Nothing is
+        refunded. What is owed is forgiven (#155): every open invoice of a `past_due` or `unpaid`
+        subscription is voided, whether the grant set it to end or it was already ending.
+        Voiding is no refund: nothing was paid on those invoices. No paid subscription is
+        cancelled before its period ends; one nothing was paid on, `incomplete` (Stripe takes no
+        update on it) or `paused` (a trial that ended without a payment method), is cancelled at
+        once without an invoice or a credit, and its `subscription-ending` entry names today
+        (UTC). An `incomplete` one's open first invoice is voided before the cancel, so the
+        customer can no longer pay it (a pending 3DS step included), unless a payment on it is
+        already `processing` (a bank debit): that invoice is left open, as the money is already
+        moving. Voids are Stripe's record and add no history entry.
         A subscription already set to end at or before its period end is left as it is. A
         subscription managed by a schedule (a pending downgrade) is released from it first, so
         the pending downgrade is dropped. A flexible-mode `cancel_at` later than the period end
@@ -3085,6 +3090,7 @@ components:
     # Spelled out like `NotAnOperator`, for the same reason: it pins the reasons it can carry.
     MergeRefused:
       type: object
+      additionalProperties: false
       required: [title, status, reason]
       properties:
         type: { type: string, format: uri }
@@ -3438,8 +3444,13 @@ components:
     # erase the `const` that is the entire point. The cost is that a field added to `Problem`
     # does not appear here; the gain is that the one value each refusal carries is *checked*
     # rather than merely described, which is what phase 2's projects page branches on.
+    #
+    # Every problem schema says `additionalProperties: false` (#123): the gate treats an unset
+    # keyword as closed, but codegen and standard JSON Schema validators read it as open. A new
+    # problem schema must say it too; `ProblemSchemasClosedTest` fails otherwise.
     NotAnOperator:
       type: object
+      additionalProperties: false
       description: |
         An operator operation was refused (setting a plan, listing accounts, refreshing the
         catalogue, reconciling diverged records): the caller does not hold the `customerservice`
@@ -3460,6 +3471,7 @@ components:
 
     EntitlementsUnavailable:
       type: object
+      additionalProperties: false
       description: |
         No project limit can be stated for the account (ADR 0020); see the response of the same
         name for when it is answered.
@@ -3487,6 +3499,7 @@ components:
 
     AlreadyOnPlan:
       type: object
+      additionalProperties: false
       description: |
         Joining the waitlist was refused: the caller already has the requested plan or a higher
         one.
@@ -3505,6 +3518,7 @@ components:
 
     AccountIsComplimentary:
       type: object
+      additionalProperties: false
       description: |
         A plan change or a Checkout was refused: the account is complimentary (#116), so its plan
         changes only with its complimentary grant.
@@ -3523,6 +3537,7 @@ components:
 
     AccountExists:
       type: object
+      additionalProperties: false
       description: |
         A create-and-comp (`PUT /customer` with `complimentary`) named an address that already has
         an account (#153). Nothing was written.
@@ -3541,6 +3556,7 @@ components:
 
     LowerByEnding:
       type: object
+      additionalProperties: false
       description: |
         A complimentary grant below the plan held was refused (#117): lowering is announced, so
         it is scheduled with `POST /customer/complimentary/end` (`to`).
@@ -3559,6 +3575,7 @@ components:
 
     Unchanged:
       type: object
+      additionalProperties: false
       description: |
         A complimentary grant of the plan already held was refused (#146): there is no scheduled end
         to withdraw, and it is not an exact repeat of the latest grant (#158), so it would change
@@ -3578,6 +3595,7 @@ components:
 
     NotLower:
       type: object
+      additionalProperties: false
       description: |
         An end or lowering named a plan that is not below the complimentary plan held (#146): `to` must rank
         below it. Nothing was written.
@@ -3596,6 +3614,7 @@ components:
 
     AtTooEarly:
       type: object
+      additionalProperties: false
       description: |
         An end was scheduled for a day that is not after today, UTC (#146). Nothing was written.
       required: [title, status, reason]
@@ -3613,6 +3632,7 @@ components:
 
     NotComplimentary:
       type: object
+      additionalProperties: false
       description: The end of a complimentary plan was scheduled on an account that has none (#117).
       required: [title, status, reason]
       properties:
@@ -3629,6 +3649,7 @@ components:
 
     NotSubscribed:
       type: object
+      additionalProperties: false
       description: |
         A free extension was refused: the account has no subscription to extend (#120, #136). It
         never subscribed, or Stripe lists none that is `active` or `trialing`.
@@ -3647,6 +3668,7 @@ components:
 
     UntilTooEarly:
       type: object
+      additionalProperties: false
       description: |
         A free extension was refused for its day (#136): `until` is not in the future, or not
         later than the end of the period the account paid for. `title` says which. Nothing was
@@ -3666,6 +3688,7 @@ components:
 
     NotAManager:
       type: object
+      additionalProperties: false
       description: |
         Changing a project's settings was refused: the caller is a participant whose role may
         not change them. Distinct from the plan refusals so a client can tell "ask the owner"
@@ -3685,6 +3708,7 @@ components:
 
     NotTheOwner:
       type: object
+      additionalProperties: false
       description: |
         Choosing whether a project stays writable during the read-only grace (#57) was refused:
         that is the owner's choice, because it decides which of the owner's projects the plan's
@@ -3704,6 +3728,7 @@ components:
 
     PlanHasNoSync:
       type: object
+      additionalProperties: false
       description: |
         Creating a project, unarchiving one or accepting a transfer of one was refused: this
         plan does not include synchronized projects (ADR 0009). The free plan keeps its projects
@@ -3724,6 +3749,7 @@ components:
 
     ProjectLimitReached:
       type: object
+      additionalProperties: false
       description: |
         Creating a project, unarchiving one or accepting a transfer of one was refused: this
         account has no room for another one: its `projectLimit` (ADR 0009, ADR 0020). The count
@@ -3744,6 +3770,7 @@ components:
 
     PlanHasNoTransfer:
       type: object
+      additionalProperties: false
       description: |
         Offering a project to somebody else was refused: this plan does not include handing a
         project over (ADR 0009, #100). Only offering is asked about; accepting answers to the
@@ -3763,6 +3790,7 @@ components:
 
     MemberLimitReached:
       type: object
+      additionalProperties: false
       description: |
         Adding somebody to a project was refused: the project already holds as many people
         besides the owner as the owner's plan allows, members and open invitations together:
@@ -3783,6 +3811,7 @@ components:
 
     Problem:
       type: object
+      additionalProperties: false
       description: RFC 9457 problem details.
       required: [title, status]
       properties:
