@@ -2714,6 +2714,24 @@
   <target>Geräte in <x id="0" equiv-text="${outline.room}"/></target>
   <note from="lit-localize">The name of a room’s label on a plan, a link to the devices in it.</note>
 </trans-unit>
+<trans-unit id="s28c528eb9d62a79f">
+  <source>Shape number</source>
+  <target>Formnummer</target>
+</trans-unit>
+<trans-unit id="sa5711566da3e3e64">
+  <source>Outline with this shape</source>
+  <target>Mit dieser Form umreißen</target>
+</trans-unit>
+<trans-unit id="sf374192f6189a70f">
+  <source>This plan has <x id="0" equiv-text="${shapes.length}"/> shapes, too many to list. Click a shape on the plan, or enter its number.</source>
+  <target>Dieser Plan hat <x id="0" equiv-text="${shapes.length}"/> Formen, zu viele für eine Liste. Klicken Sie auf eine Form im Plan, oder geben Sie ihre Nummer ein.</target>
+  <note from="lit-localize">Instead of the list of shapes on a plan with very many of them.</note>
+</trans-unit>
+<trans-unit id="sc3ce125aa8c0ae58">
+  <source>Enter a shape number from 1 to <x id="0" equiv-text="${shapes.length}"/>.</source>
+  <target>Geben Sie eine Formnummer von 1 bis <x id="0" equiv-text="${shapes.length}"/> ein.</target>
+  <note from="lit-localize">Said when the shape number entered is not one of the plan’s shapes.</note>
+</trans-unit>
 </body>
 </file>
 </xliff>

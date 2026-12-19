@@ -77,8 +77,14 @@ const head = (outlines?: LayoutHead['outlines']): Unsaved<LayoutHead> => ({
   createdAt: AT,
 })
 
-const importWith = (outlines?: LayoutHead['outlines']) =>
-  repos.layouts.create(head(outlines), { plan: encode(PLAN), woven: encode(PLAN), wovenFrom: '' })
+const importWith = (outlines?: LayoutHead['outlines'], plan = PLAN) =>
+  repos.layouts.create(head(outlines), { plan: encode(plan), woven: encode(plan), wovenFrom: '' })
+
+/** A CAD-like plan: 1,000 small rooms, 50 across and 20 down, each 4 by 5. */
+const GRID = `<svg xmlns="${SVG_NS}" viewBox="0 0 200 100">${Array.from(
+  { length: 1000 },
+  (_, i) => `<rect x="${(i % 50) * 4}" y="${Math.floor(i / 50) * 5}" width="4" height="5"/>`,
+).join('')}</svg>`
 
 const view = async (): Promise<LayoutView> => {
   const element = (await fixture(
@@ -284,6 +290,65 @@ describe('outlining rooms', () => {
     expect(element.querySelector('[data-outline-bar]')).toBeNull()
     expect(element.holdsInput()).toBe(false)
     expect((await repos.layouts.get(LAYOUT))?.outlines).toBeUndefined()
+  })
+
+  it('ignores Escape while a save is under way, and says it saved when it has', async () => {
+    await importWith()
+    const element = await outlining()
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { saveWoven } = repos.layouts
+    repos.layouts.saveWoven = async (...args) => {
+      await held
+      return saveWoven(...args)
+    }
+    await pick(element, 'Ground Floor/Kitchen')
+    shapeButton(element, 0).click()
+    await element.updateComplete
+    ;(element.querySelector('[data-save-outlines]') as HTMLElement).click()
+    await element.updateComplete
+    shapeButton(element, 0).focus()
+    await userEvent.keyboard('{Escape}')
+    await element.updateComplete
+
+    expect(announced(element)).not.toBe('The outlines were not saved.')
+    expect(element.querySelector('[data-outline-bar]')).not.toBeNull()
+    release()
+    await waitUntil(() => element.querySelector('[data-outline-bar]') === null, 'not saved')
+    expect(announced(element)).toBe('The room outlines are saved.')
+    expect((await repos.layouts.get(LAYOUT))?.outlines?.['Ground Floor/Kitchen']).toMatchObject({
+      shape: [0],
+    })
+  })
+
+  /**
+   * A plan of thousands of shapes (security review of #464): a button for each froze the tab.
+   * Past 200 the list gives way to a shape number, which the keyboard can still type, with the
+   * same highlight; a click on the plan works as ever.
+   */
+  it('takes a shape by number, not from a list, on a plan of a thousand', async () => {
+    await importWith(undefined, GRID)
+    const element = await outlining()
+    expect(element.querySelectorAll('[data-shape]')).toHaveLength(0)
+    expect(text(element.querySelector('[data-shapes-many]'))).toContain('1000')
+
+    await pick(element, 'Ground Floor/Kitchen')
+    const number = element.querySelector('[data-shape-number]') as HTMLElement & { value: string }
+    number.value = '1000'
+    number.dispatchEvent(new Event('input', { bubbles: true }))
+    await element.updateComplete
+    const highlighted = element.querySelector('[data-outline-highlight]')
+    expect([highlighted?.getAttribute('x'), highlighted?.getAttribute('y')]).toEqual(['196', '95'])
+    ;(element.querySelector('[data-choose-shape-number]') as HTMLElement).click()
+    await element.updateComplete
+    expect(announced(element)).toBe('Ground Floor/Kitchen is outlined by shape 1000.')
+
+    await pick(element, 'Ground Floor/Hall')
+    clickPlan(element, 2, 2)
+    await element.updateComplete
+    expect(announced(element)).toBe('Ground Floor/Hall is outlined by shape 1.')
   })
 
   it('saves the drawing, with data-mm-room woven in, then the head', async () => {

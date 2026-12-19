@@ -1,5 +1,6 @@
 import '@awesome.me/webawesome-pro/dist/components/dropdown/dropdown.js'
 import '@awesome.me/webawesome-pro/dist/components/dropdown-item/dropdown-item.js'
+import '@awesome.me/webawesome-pro/dist/components/input/input.js'
 import '@awesome.me/webawesome-pro/dist/components/option/option.js'
 import '@awesome.me/webawesome-pro/dist/components/select/select.js'
 import '../layouts/plan-canvas.js'
@@ -815,6 +816,19 @@ export class LayoutView extends LitElement implements LeaveGuard {
 
   // ---- Room outlines (#464) -----------------------------------------------------------------
 
+  /** The eligible shapes of the plan last asked about, walked once per plan the canvas shows. */
+  private shapesMemo: { root: SVGSVGElement; shapes: ReturnType<typeof eligibleShapes> } | undefined
+
+  /**
+   * The eligible shapes of the shown plan, in document order: the tree is walked once per plan
+   * (security review of #464). Each sanitise gives the canvas a new root, so a new plan is never
+   * answered with the last one's shapes; a root is not changed once rendered.
+   */
+  private shapesOf(root: SVGSVGElement): ReturnType<typeof eligibleShapes> {
+    if (this.shapesMemo?.root !== root) this.shapesMemo = { root, shapes: eligibleShapes(root) }
+    return this.shapesMemo.shapes
+  }
+
   /** The plan as the canvas renders it, for geometry; `undefined` until it is shown. */
   private shownPlan(): SVGSVGElement | undefined {
     return this.plan === 'shown'
@@ -864,7 +878,8 @@ export class LayoutView extends LitElement implements LeaveGuard {
   /** Escape leaves the mode without saving, unless it is closing the room picker. */
   private onOutlineKey(event: KeyboardEvent): void {
     if (event.key !== 'Escape' || this.outlining === undefined) return
-    if ((event.target as Element).closest('wa-select') !== null) return
+    // Not while saving: the save lands whatever Escape does, so "not saved" would be untrue.
+    if (this.saving || (event.target as Element).closest('wa-select') !== null) return
     event.preventDefault()
     this.endOutlining()
     this.announcement = msg('The outlines were not saved.')
@@ -900,7 +915,7 @@ export class LayoutView extends LitElement implements LeaveGuard {
       return
     }
     const key = shape.join('/')
-    const number = eligibleShapes(root).findIndex(({ path }) => path.join('/') === key) + 1
+    const number = this.shapesOf(root).findIndex(({ path }) => path.join('/') === key) + 1
     this.chooseShape(head, shape, number)
   }
 
@@ -1352,19 +1367,93 @@ export class LayoutView extends LitElement implements LeaveGuard {
 
   /**
    * The keyboard's way to outline (#464): every eligible shape of the plan, numbered in document
-   * order, as a button saying which room it outlines. Shapes have no names, so a number and a
-   * highlight on the plan while the entry has focus or the pointer stand in for one.
+   * order, as a button saying which room it outlines; past {@link SHAPE_LIST_LIMIT} shapes, a
+   * shape number instead. Shapes have no names, so a number and a highlight on the plan while
+   * the entry has focus or the pointer stand in for one.
    */
   private renderShapeList(head: LayoutHead): TemplateResult {
     const root = this.shownPlan()
     const outlines = this.outlining?.outlines(head) ?? []
-    const shapes = root === undefined ? [] : eligibleShapes(root)
+    const shapes = root === undefined ? [] : this.shapesOf(root)
     const roomOf = (path: ShapePath) =>
       outlines.find((outline) => outline.shape.join('/') === path.join('/'))?.room
     return html`
       <aside class="wa-stack wa-gap-m app-layout-devices">
         <section class="wa-stack wa-gap-xs" data-outline-shapes>
           <h2 class="app-layout-heading">${msg('Shapes on the plan')}</h2>
+          ${
+            shapes.length > SHAPE_LIST_LIMIT
+              ? this.renderShapeNumber(head, shapes)
+              : this.renderShapeButtons(head, shapes, roomOf)
+          }
+        </section>
+      </aside>
+    `
+  }
+
+  /**
+   * A shape by its number, for a plan with more shapes than a list can hold (security review of
+   * #464). Typing a number highlights the shape, as focusing a list entry does, and the button
+   * outlines the chosen room with it. Chosen over a virtualised list: a list of thousands of
+   * unnamed shapes is no use to a keyboard or a screen reader however it is rendered, while a
+   * number is one field, and the click on the plan still finds a shape by where it is.
+   */
+  private renderShapeNumber(
+    head: LayoutHead,
+    shapes: ReturnType<typeof eligibleShapes>,
+  ): TemplateResult {
+    const chosen = (input: Element | null) => {
+      const value = Number((input as HTMLInputElement | null)?.value)
+      return Number.isInteger(value) ? shapes[value - 1] : undefined
+    }
+    return html`
+      <p class="app-empty" data-shapes-many>
+        ${msg(
+          str`This plan has ${shapes.length} shapes, too many to list. Click a shape on the plan, or enter its number.`,
+          {
+            desc: 'Instead of the list of shapes on a plan with very many of them.',
+          },
+        )}
+      </p>
+      <wa-input
+        type="number"
+        data-shape-number
+        label=${msg('Shape number')}
+        min="1"
+        max=${shapes.length}
+        @input=${(event: Event) => {
+          this.highlighted = chosen(event.target as Element)?.path
+        }}
+      ></wa-input>
+      <div class="wa-cluster">
+        <wa-button
+          data-choose-shape-number
+          appearance="outlined"
+          @click=${() => {
+            const input = this.querySelector('[data-shape-number]')
+            const shape = chosen(input)
+            if (shape === undefined) {
+              this.announcement = msg(str`Enter a shape number from 1 to ${shapes.length}.`, {
+                desc: 'Said when the shape number entered is not one of the plan’s shapes.',
+              })
+              return
+            }
+            this.chooseShape(head, shape.path, Number((input as HTMLInputElement).value))
+          }}
+        >
+          ${msg('Outline with this shape')}
+        </wa-button>
+      </div>
+    `
+  }
+
+  /** The numbered list of a plan's shapes, each a button saying which room it outlines. */
+  private renderShapeButtons(
+    head: LayoutHead,
+    shapes: ReturnType<typeof eligibleShapes>,
+    roomOf: (path: ShapePath) => string | undefined,
+  ): TemplateResult {
+    return html`
           <ol
             class="app-plain-list wa-stack wa-gap-2xs app-outline-shapes"
             @pointerleave=${() => {
@@ -1394,8 +1483,6 @@ export class LayoutView extends LitElement implements LeaveGuard {
               </li>`
             })}
           </ol>
-        </section>
-      </aside>
     `
   }
 
@@ -1505,6 +1592,12 @@ export class LayoutView extends LitElement implements LeaveGuard {
     `
   }
 }
+
+/**
+ * The most shapes the outline mode lists as buttons. Past it a plan (a CAD export of thousands)
+ * takes a shape by number instead: a button each froze the tab (security review of #464).
+ */
+const SHAPE_LIST_LIMIT = 200
 
 /** The last segment of a room's path: what a plan labels the room with ("Kitchen"). */
 function roomName(room: string): string {
