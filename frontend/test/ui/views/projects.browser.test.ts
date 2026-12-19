@@ -1,4 +1,5 @@
 import { ZipError } from '../../../src/domain/archive/zip.js'
+import { PlansNotExportableError } from '../../../src/ui/archive/project-export.js'
 import '@awesome.me/webawesome-pro/dist/components/button/button.js'
 import '@awesome.me/webawesome-pro/dist/components/callout/callout.js'
 import '@awesome.me/webawesome-pro/dist/components/card/card.js'
@@ -1192,6 +1193,27 @@ describe('the actions menu', () => {
     expect(text(find(view, '[data-error]'))).toContain(
       'This project is too large to export as one file. Nothing was downloaded.',
     )
+  })
+
+  it.each([
+    [
+      'notDownloaded',
+      'Some plans of this project are not on this device. Connect to the internet, then export again. Nothing was downloaded.',
+    ],
+    [
+      'unusable',
+      'A plan of this project cannot be shown, so it cannot be exported. Delete it on the Rooms page, then export again. Nothing was downloaded.',
+    ],
+  ] as const)('says why a plan stops the export: %s (#463)', async (reason, expected) => {
+    actionAnswer = async () => {
+      throw new PlansNotExportableError(reason)
+    }
+    const view = await home({ local: [entry()] })
+
+    await exportVia(view, 'project_local_a')
+    await settled(view)
+
+    expect(text(find(view, '[data-error]'))).toContain(expected)
   })
 
   it('says a locked project can be exported after the next sync, not that it failed', async () => {

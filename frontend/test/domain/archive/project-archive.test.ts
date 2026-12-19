@@ -8,7 +8,7 @@ import {
   readProjectArchive,
 } from '../../../src/domain/archive/project-archive.js'
 import type { ZipEntry } from '../../../src/domain/archive/zip.js'
-import type { DeviceDocument, DraftDeviceDocument } from '../../../src/domain/index.js'
+import type { DeviceDocument, DraftDeviceDocument, LayoutHead } from '../../../src/domain/index.js'
 
 /**
  * A project as a set of JSON files, and back.
@@ -360,7 +360,6 @@ describe('drafts (#358)', () => {
       EXPORTED_AT,
     )
     expect(json(entries[0])).toMatchObject({ version: 2 })
-    expect(ARCHIVE_VERSION).toBe(2)
   })
 
   it('round-trips: every draft the export writes, the import reads back as the same draft', () => {
@@ -413,5 +412,195 @@ describe('drafts (#358)', () => {
   it('refuses a draft with nothing in it, and a status it does not know', () => {
     expect(problemOf(archiveOf(draft('a')))).toBe('badDevice')
     expect(problemOf(archiveOf({ ...device('a'), status: 'archived' }))).toBe('badDevice')
+  })
+})
+
+describe('plans (#463, archive version 3)', () => {
+  const PLAN_UUID = '3b0c6f0e-6c1d-4c84-9a5e-2f9d8f3e7a10'
+  const LAMP = '6ba7b810-9dad-11d1-80b4-00c04fd430c8'
+  const PLAN = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')
+
+  const head = (uuid = PLAN_UUID, extra: object = {}): LayoutHead =>
+    ({
+      _id: `layout:${uuid}`,
+      _rev: '4-abc',
+      type: 'layout',
+      room: 'Ground Floor',
+      title: 'Ground floor plan',
+      viewBox: [0, 0, 1200, 800],
+      plan: { bytes: PLAN.length, digest: `sha256-${'A'.repeat(43)}=` },
+      placements: {
+        [LAMP]: { x: 412.5, y: 220, at: '2026-11-24T10:00:00.000Z' },
+      },
+      roomAt: '2026-11-24T09:58:00.000Z',
+      titleAt: '2026-11-24T09:58:00.000Z',
+      createdAt: '2026-11-24T09:58:00.000Z',
+      updatedAt: '2026-11-24T10:05:00.000Z',
+      ...extra,
+    }) as LayoutHead
+
+  const withPlans = (...layouts: { head: LayoutHead; plan: Uint8Array }[]) =>
+    projectArchiveEntries({ name: 'Hillside' }, [device(LAMP)], EXPORTED_AT, layouts)
+
+  /** The archive's entries with one replaced, removed or added, by name. */
+  const edited = (entries: ZipEntry[], name: string, replacement?: ZipEntry): ZipEntry[] => [
+    ...entries.filter((e) => e.name !== name),
+    ...(replacement === undefined ? [] : [replacement]),
+  ]
+
+  it('writes the head and the plan, never a woven copy, as version 3', () => {
+    const entries = withPlans({ head: head(), plan: PLAN })
+
+    expect(entries.map((e) => e.name)).toEqual([
+      'manifest.json',
+      'project.json',
+      `devices/${LAMP}.json`,
+      `layouts/${PLAN_UUID}.json`,
+      `layouts/${PLAN_UUID}/plan.svg`,
+    ])
+    expect(json(entries[0])).toMatchObject({ version: 3, layouts: 1 })
+    expect(ARCHIVE_VERSION).toBe(3)
+    expect(entries[4]?.data).toEqual(PLAN)
+  })
+
+  it('stays the lowest version that reads it when there is no plan', () => {
+    expect(json(withPlans()[0])).toMatchObject({ version: 1 })
+  })
+
+  it('writes only the fields a head has: no replication state, nothing a direct write added', () => {
+    const forged = head(PLAN_UUID, {
+      _conflicts: ['3-x'],
+      payload: PAYLOAD,
+      manualCode: LONG_MANUAL,
+      placements: { [LAMP]: { x: 1, y: 2, at: '2026-11-24T10:00:00.000Z', code: MANUAL } },
+    })
+
+    const written = withPlans({ head: forged, plan: PLAN })[3]
+    const text = new TextDecoder().decode(written?.data)
+
+    expect(Object.keys(json(written) as object).sort()).toEqual(
+      [
+        '_id',
+        'createdAt',
+        'placements',
+        'plan',
+        'room',
+        'roomAt',
+        'title',
+        'titleAt',
+        'type',
+        'viewBox',
+      ].sort(),
+    )
+    expect(text).not.toContain(PAYLOAD)
+    expect(text).not.toContain(LONG_MANUAL)
+    expect(text).not.toContain(MANUAL)
+  })
+
+  it('refuses to write a head whose id would make a path outside layouts/', () => {
+    expect(() => withPlans({ head: head('../../evil'), plan: PLAN })).toThrow(RangeError)
+  })
+
+  it('reads back each plan with its head, the head as an unsaved document', () => {
+    const imported = readProjectArchive(withPlans({ head: head(), plan: PLAN }))
+
+    expect(imported.layouts).toHaveLength(1)
+    const [layout] = imported.layouts
+    const { _rev: _r, updatedAt: _u, ...expected } = head()
+    expect(layout?.head).toEqual(expected)
+    expect(layout?.plan).toEqual(PLAN)
+    expect(layout?.file).toBe(`layouts/${PLAN_UUID}/plan.svg`)
+  })
+
+  it('reads a version 1 and a version 2 archive, which have no plans', () => {
+    for (const version of [1, 2]) {
+      const entries = edited(archiveOf(device('a')), 'manifest.json', manifest({ version }))
+      expect(readProjectArchive(entries).layouts).toEqual([])
+    }
+  })
+
+  it('drops a malformed placement, as any read of a head does', () => {
+    const entries = withPlans({ head: head(), plan: PLAN })
+    const name = `layouts/${PLAN_UUID}.json`
+    const value = json(entries.find((e) => e.name === name)) as Record<string, unknown>
+    const broken = { ...value, placements: { [LAMP]: { x: 'left', at: 'now' } } }
+
+    const imported = readProjectArchive(edited(entries, name, entry(name, broken)))
+
+    expect(imported.layouts[0]?.head.placements).toEqual({})
+  })
+
+  it('drops fields a head does not have, so nothing rides in on one', () => {
+    const entries = withPlans({ head: head(), plan: PLAN })
+    const name = `layouts/${PLAN_UUID}.json`
+    const value = json(entries.find((e) => e.name === name)) as Record<string, unknown>
+
+    const imported = readProjectArchive(
+      edited(entries, name, entry(name, { ...value, payload: PAYLOAD, _rev: '9-z' })),
+    )
+
+    expect(imported.layouts[0]?.head).not.toHaveProperty('payload')
+    expect(imported.layouts[0]?.head).not.toHaveProperty('_rev')
+  })
+
+  describe('refusing the whole archive for one bad layout', () => {
+    const good = () => withPlans({ head: head(), plan: PLAN })
+    const headName = `layouts/${PLAN_UUID}.json`
+    const planName = `layouts/${PLAN_UUID}/plan.svg`
+    const headValue = () => json(good().find((e) => e.name === headName)) as Record<string, unknown>
+
+    /** The problem and the file it names. */
+    const refusal = (entries: readonly ZipEntry[]) => {
+      try {
+        readProjectArchive(entries)
+        return undefined
+      } catch (error) {
+        return error instanceof ArchiveError ? { problem: error.problem, file: error.file } : error
+      }
+    }
+
+    it('a head without its plan', () => {
+      expect(refusal(edited(good(), planName))).toEqual({ problem: 'badLayout', file: headName })
+    })
+
+    it('a plan without its head', () => {
+      expect(refusal(edited(good(), headName))).toEqual({ problem: 'badLayout', file: planName })
+    })
+
+    it('a head whose id is not the one its file name says', () => {
+      const other = '1f0e4d1a-0000-4000-8000-000000000001'
+      const moved = entry(headName, { ...headValue(), _id: `layout:${other}` })
+      expect(refusal(edited(good(), headName, moved))).toEqual({
+        problem: 'badLayout',
+        file: headName,
+      })
+    })
+
+    it('a head that does not read as a head', () => {
+      const untitled = entry(headName, { ...headValue(), title: '' })
+      expect(refusal(edited(good(), headName, untitled))).toMatchObject({ problem: 'badLayout' })
+      expect(refusal(edited(good(), headName, entry(headName, '{nope')))).toMatchObject({
+        problem: 'badLayout',
+      })
+    })
+
+    it('a layout file whose name is not a safe id', () => {
+      for (const name of ['layouts/a b.json', 'layouts/%2e%2e/plan.svg', 'layouts/x.y.json']) {
+        expect(refusal([...good(), entry(name, '{}')])).toEqual({
+          problem: 'badLayout',
+          file: name,
+        })
+      }
+    })
+
+    it('two files with one name, which zip tools resolve differently', () => {
+      const twice = [...good(), entry(planName, '<svg/>')]
+      expect(refusal(twice)).toMatchObject({ problem: 'notAProject' })
+    })
+
+    it('ignores a woven copy someone added: it is derived, and never read', () => {
+      const added = [...good(), entry(`layouts/${PLAN_UUID}/woven.svg`, '<svg/>')]
+      expect(readProjectArchive(added).layouts).toHaveLength(1)
+    })
   })
 })

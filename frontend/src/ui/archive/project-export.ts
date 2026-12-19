@@ -9,6 +9,15 @@
  * plaintext, and a locked read carries no codes, so the archive would be a backup with every
  * commissioning secret missing — one its own import refuses. A password does not change that.
  *
+ * **Plans are in the archive** (#463): each layout's head and its plan, never the derived
+ * `woven.svg`. Nothing is exported silently incomplete (ADR 0022's rule), so a plan that is not on
+ * this device is fetched first, and if it still is not here (offline, or deleted on another
+ * device) the export is refused with {@link PlansNotExportableError} rather than written without
+ * it. Each plan goes through the plan import checks before it is written (`preparePlan`, lesson
+ * L46), so the archive holds only plans its own import accepts; one that fails is refused the
+ * same way, as is a head nothing can read. A plan holds no setup codes, so a locked project's
+ * plans would be complete; the lock rule above is about its devices, and is asked first.
+ *
  * **Optionally sealed with a password** (#307): WinZip AES-256 (AE-2), which 7-Zip, WinZip and
  * macOS's own tools open. The password and the file are all a restore needs, independent of
  * the device key and the server escrow, and nothing recovers a lost password. Without one the
@@ -18,12 +27,23 @@
  */
 
 import { msg } from '@lit/localize'
-import { isLockedDocument, ProjectLockedError } from '../../data/index.js'
-import { ARCHIVE_LIMITS, projectArchiveEntries } from '../../domain/archive/project-archive.js'
+import {
+  type DrawingFetch,
+  isLockedDocument,
+  type LayoutRepository,
+  ProjectLockedError,
+} from '../../data/index.js'
+import {
+  ARCHIVE_LIMITS,
+  type ArchivedLayout,
+  projectArchiveEntries,
+} from '../../domain/archive/project-archive.js'
 import { writeZip, type ZipEntry, ZipError } from '../../domain/archive/zip.js'
 import { isProjectDocument, PROJECT_DOCUMENT_ID } from '../../domain/documents/project.js'
-import type { StoredDevice } from '../../domain/index.js'
+import { isSafeUuid, type StoredDevice, uuidOf } from '../../domain/index.js'
+import { drawingFetch } from '../composition.js'
 import { openProject, rawDatabase } from '../db/project-database.js'
+import { preparePlan } from '../layouts/import.js'
 import { offerDownload } from '../pdf/download.js'
 import { streamCodecs } from './codec.js'
 
@@ -34,14 +54,42 @@ export interface ExportDependencies {
   readonly projectDocument: (
     dbName: string,
   ) => Promise<{ readonly name: string; readonly client?: string } | undefined>
+  /** The project's layouts: the heads, the drawings here, and fetching those that are not. */
+  readonly layouts: (dbName: string) => Pick<LayoutRepository, 'list' | 'drawing' | 'fetchDrawings'>
+  /** Fetches drawings from the server copy; does nothing for a local-only project. */
+  readonly fetch: (dbName: string) => DrawingFetch
   readonly now: () => Date
   readonly download: (bytes: Uint8Array, filename: string) => void
+}
+
+/**
+ * Why the plans stop an export. A reason, so the page can translate it.
+ *
+ * - `notDownloaded`: a plan is not on this device and could not be fetched, usually offline.
+ * - `unusable`: a plan cannot be shown here (a head nothing reads, or a plan the import checks
+ *   refuse), so the archive could not hold it; the Rooms page offers to delete it.
+ */
+export type PlansNotExportableReason = 'notDownloaded' | 'unusable'
+
+/** Thrown when the archive would be missing a plan. Nothing is offered then. */
+export class PlansNotExportableError extends Error {
+  override readonly name = 'PlansNotExportableError'
+
+  constructor(readonly reason: PlansNotExportableReason) {
+    super(
+      reason === 'notDownloaded'
+        ? 'A plan of this project is not on this device.'
+        : 'A plan of this project cannot be exported.',
+    )
+  }
 }
 
 /** The real databases and the browser's download. */
 export const exportDefaults: ExportDependencies = {
   devices: (dbName) => openProject(dbName).devices.list(),
   projectDocument: (dbName) => projectDocumentIn(rawDatabase(dbName)),
+  layouts: (dbName) => openProject(dbName).layouts,
+  fetch: (dbName) => drawingFetch(dbName),
   now: () => new Date(),
   download: (bytes, filename) => offerDownload(bytes, filename, document, 'application/zip'),
 }
@@ -85,6 +133,52 @@ function checkLimits(entries: readonly ZipEntry[], zipped?: Uint8Array): void {
 }
 
 /**
+ * Every layout of the project, each plan through the plan import checks, ready to archive.
+ *
+ * All or none: a plan left out would make a backup that looks whole and is not.
+ *
+ * @throws {PlansNotExportableError} for a plan that is not here and cannot be fetched, or that
+ *   cannot be shown
+ */
+async function archivedLayouts(
+  layouts: Pick<LayoutRepository, 'list' | 'drawing' | 'fetchDrawings'>,
+  fetch: DrawingFetch,
+): Promise<ArchivedLayout[]> {
+  const { heads, unreadable } = await layouts.list()
+  if (unreadable.length > 0) throw new PlansNotExportableError('unusable')
+  // A failed fetch (offline, no answer) leaves the drawings as absent as a fetch that found none.
+  const absent = await layouts.fetchDrawings(fetch).catch(() => heads.map((head) => head._id))
+  if (absent.length > 0) throw new PlansNotExportableError('notDownloaded')
+
+  const archived: ArchivedLayout[] = []
+  // One at a time, as the import reads them: each plan is parsed into a DOM of up to 2 MiB.
+  for (const head of heads) {
+    const uuid = uuidOf(head._id)
+    if (uuid === undefined || !isSafeUuid(uuid)) throw new PlansNotExportableError('unusable')
+    const drawing = await layouts.drawing(head._id)
+    if (drawing === undefined) throw new PlansNotExportableError('notDownloaded')
+    // The import's own checks, on the stored plan (L46). Its sanitised bytes are what is written,
+    // and the head is given their size and digest, so the file describes itself.
+    const choice = await preparePlan(new Blob([drawing.plan as BlobPart]))
+    if (!choice.ok) {
+      if (choice.problem.kind === 'viewer-unavailable') {
+        throw new Error('The plan checks could not be loaded.')
+      }
+      throw new PlansNotExportableError('unusable')
+    }
+    archived.push({
+      head: {
+        ...head,
+        viewBox: choice.plan.viewBox,
+        plan: { bytes: choice.plan.bytes.length, digest: choice.plan.digest },
+      },
+      plan: choice.plan.bytes,
+    })
+  }
+  return archived
+}
+
+/**
  * The file name: the project's name made safe for a file system, then the local date.
  *
  * Characters Windows and macOS refuse in a name are replaced, not dropped, so `A/B` stays
@@ -108,6 +202,7 @@ export function exportFilename(name: string, now: Date): string {
  *   plaintext. The strength floor is the dialog's (`ARCHIVE_PASSWORD_MIN_LENGTH`), not enforced
  *   here. The dialog hands over `undefined` when no password is chosen, never `''`.
  * @throws {ProjectLockedError} when the project is locked on this device; nothing is offered
+ * @throws {PlansNotExportableError} when a plan could not be in the archive; nothing is offered
  * @throws {RangeError} for an empty password, which cannot protect anything; nothing is offered
  */
 export async function exportProject(
@@ -123,6 +218,7 @@ export async function exportProject(
   // is enough: the key state is per project. A locked project with no devices holds no codes
   // to lose and exports as the empty project it is.
   if (devices.some(isLockedDocument)) throw new ProjectLockedError('exporting')
+  const layouts = await archivedLayouts(deps.layouts(row.dbName), deps.fetch(row.dbName))
   const now = deps.now()
   const project = stored ?? {
     name: row.name,
@@ -137,6 +233,7 @@ export async function exportProject(
     { name, ...(project.client === undefined ? {} : { client: project.client }) },
     devices,
     now.toISOString(),
+    layouts,
   )
   checkLimits(entries)
   // Only an absent password means plain. An empty one goes through and `writeZip` refuses it:

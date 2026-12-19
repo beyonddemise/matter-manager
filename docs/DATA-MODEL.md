@@ -836,7 +836,13 @@ or read.
 manifest.json          { "format": "matter-manager-project", "version": 1, "exportedAt": "…", "devices": 2 }
 project.json           { "name": "Hillside", "client": "…" }
 devices/<uuid>.json    one device document each, without _rev, _conflicts, _attachments or updatedAt
+layouts/<uuid>.json    one layout head each (version 3, #463), only the fields a head has
+layouts/<uuid>/plan.svg  that layout's plan, sanitised again and through the plan import checks
 ```
+
+A layout's `woven.svg` is never in the archive: it is derived, and the import weaves it again
+from the plan, the head and the imported devices. The manifest counts `layouts` when there are
+any.
 
 - **Without a password, the file holds every setup code in plain text.** That is what makes it
   a backup, and the menu entry and the export dialog say so. It is the one deliberate exception
@@ -882,21 +888,42 @@ devices/<uuid>.json    one device document each, without _rev, _conflicts, _atta
   - A draft (#358) goes through `planDraftDevice` instead: what it has is checked as a device's
     would be (a code that does not decode, or a malformed room, refuses the import), and what it
     lacks stays absent. It is not refiled.
-- **The version is the lowest that reads the archive.** An archive with no draft is written as
-  `version: 1`, so an older build still restores it; one holding a draft is `version: 2`, which
-  an older build refuses whole rather than refusing the draft or taking it for a device.
+- **Import checks each layout as a new plan (#463).**
+  - Each head is read with `readLayoutHead`; only the fields a head has are kept, each placement
+    only its position or removal and `at`, so nothing else (no setup code) rides in on one.
+  - Its id must be `layout:<uuid>` for the `<uuid>` its file is named after, and that uuid must
+    pass `isSafeUuid`. A head without its plan, or a plan without its head, refuses the import.
+  - Each plan goes through `preparePlan`, the Rooms page's own import checks: the 2 MiB size before
+    sanitising, encoding, DTD, tree size, geometry, sanitising, the size after cleaning and the
+    `unstable` refusal. The re-sanitised bytes are stored, and the head takes their size, digest
+    and `viewBox`.
+  - Each drawing is written before its head (`layouts.create`), after the devices.
+  - Two files with one name refuse the import: zip tools disagree on which one is the file.
+  - Other files under `layouts/`, such as a `woven.svg` a tool added, are ignored, as files
+    outside `devices/` are.
+- **The version is the lowest that reads the archive.** An archive with no draft and no plan is
+  written as `version: 1`, so an older build still restores it; one holding a draft is
+  `version: 2`, which an older build refuses whole rather than refusing the draft or taking it for
+  a device. One holding a plan is `version: 3`: a version 2 reader ignores `layouts/`, and would
+  otherwise restore the project without its plans.
 - **The import is all or nothing.** The zip is read and checked against limits before anything
   is inflated:
   - at most 5 MB as a file and 50 MB inflated;
   - the inflate is capped as well;
   - every CRC is verified (for AE-2, the authentication code instead);
-  - every device is validated.
+  - every device and every layout is validated, every plan checked.
 
-  The database and devices are written before the index entry, and a failure destroys the
-  database.
+  The database, devices and layouts are written before the index entry, and a failure destroys
+  the database.
 - **A newer `version` is refused by name.** It is not imported partially.
 - **Export refuses what import would.** A project past the same limits (files, inflated size,
   file size) is not offered as a download, so no backup is written that cannot be restored.
+  Each plan goes through the plan import checks before it is written (lesson L46).
+- **Export is never silently without a plan.** A drawing not on this device is fetched first
+  (drawings are fetched on demand). If one is still missing (offline, or deleted on another
+  device), or a plan cannot be shown (a head nothing reads, a plan the checks refuse), the export
+  is refused and says why. A locked project is refused for its devices, as before; a plan holds
+  no codes, so the lock rule is about the devices only.
 - **A device id holds only letters, digits, `-` and `_`.** The id names the device's file on
   the next export, and a slash or a dot there would make that archive unreadable.
 

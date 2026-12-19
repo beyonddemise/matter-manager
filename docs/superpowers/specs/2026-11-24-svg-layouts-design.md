@@ -648,11 +648,22 @@ Both are built as a `Blob` and downloaded through an object URL, as the existing
   exists because a locked read lacks the setup codes, so an export would be silently
   incomplete. A layout never contains codes, so the reason does not apply. ADR 0023 records the
   exception.
-- **The project archive** (zip export) **does not include layouts in v1.** Adding them is a
-  format version 2 (PR 9): `layouts/<uuid>.json` (the head) and `layouts/<uuid>/plan.svg`.
-  `woven.svg` is left out, since it is derived. The import re-runs the full import checks on
-  each plan, and the export applies the same limits first (lesson L46). Until PR 9, the export
-  dialog says that plans are not in the archive.
+- **The project archive** (zip export) **includes layouts since PR 9 (#463)**:
+  `layouts/<uuid>.json` (the head) and `layouts/<uuid>/plan.svg`. `woven.svg` is left out,
+  since it is derived; the import weaves it again. (Corrected in PR 9: this is archive
+  **version 3**, not 2. Drafts, #358, had already taken version 2, and a version 2 reader ignores
+  `layouts/`, so it would restore the project without its plans.)
+  - **Export** writes only the fields a head has, and each plan after `preparePlan`, the import's
+    own checks (lesson L46); the head takes the checked plan's size, digest and `viewBox`. A
+    drawing that is not on this device is fetched first. If one is still missing, or a plan
+    cannot be shown, the export is refused with a message saying which, never written without
+    it (ADR 0022: nothing exports silently incomplete). A locked project is refused for its
+    devices, as before.
+  - **Import** reads each head with `readLayoutHead` (only a head's fields kept), checks that
+    its id matches its file name and is `isSafeUuid`, refuses a head without a plan and a plan
+    without a head, and runs each plan through `preparePlan`. Each drawing is written before its
+    head, after the devices. One bad layout refuses the whole archive, and a failed write
+    destroys the new database, as for devices. v1 and v2 archives still read.
 
 ### Encryption and privacy
 
@@ -745,7 +756,7 @@ Each PR leaves `main` releasable and is verifiable on its own.
    up to "reload offline".
 8. **Export.** Both downloads, the stale-in-memory regeneration, the locked-project exception,
    the e2e journey's export step.
-9. **Project archive v2 with layouts.** Optional, after 8.
+9. **Project archive with layouts** (archive version 3, #463).
 10. **Room outlines.** Tag a shape in the plan as a room's outline (an `outlines` map in the
     head, `data-mm-room` in the woven copy), select a room by tapping it, name the outline in
     placing announcements. A separate issue, opened when 8 merges.

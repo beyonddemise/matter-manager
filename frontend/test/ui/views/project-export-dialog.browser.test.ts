@@ -252,10 +252,9 @@ describe('an export with a password', () => {
 })
 
 describe('plans', () => {
-  it('says they are not in the archive, and where to download them instead (#143)', async () => {
+  it('no longer says they are left out, now that the archive holds them (#463)', async () => {
     const { element } = await dialog()
-    expect(text(find(element, '[data-export-no-plans]'))).toBe(
-      'Plans are not in the archive. Download each one from its page.',
-    )
+    expect(element.querySelector('[data-export-no-plans]')).toBeNull()
+    expect(element.textContent).toContain('with every device, its setup codes and its plans')
   })
 })

@@ -1347,10 +1347,6 @@
   <source>The QR code and the pairing code are stored encrypted, and this project’s key has not reached this browser yet. They appear here once it has synchronized.</source>
   <target>QR-Code und Kopplungscode sind verschlüsselt gespeichert, und der Schlüssel dieses Projekts ist noch nicht in diesem Browser angekommen. Sie erscheinen hier, sobald synchronisiert wurde.</target>
 </trans-unit>
-<trans-unit id="s343dcfba85e5f5d8">
-  <source>A zip file of “<x id="0" equiv-text="${this.projectName}"/>” with every device and its setup codes, to keep as a backup or to import on another device.</source>
-  <target>Eine ZIP-Datei von „<x id="0" equiv-text="${this.projectName}"/>“ mit allen Geräten und ihren Setup-Codes, als Sicherung oder zum Import auf einem anderen Gerät.</target>
-</trans-unit>
 <trans-unit id="sa57a23c2e22bddeb">
   <source>Opens with the password in Matter Manager, 7-Zip, WinZip and other zip tools that support AES.</source>
   <target>Lässt sich mit dem Passwort in Matter Manager, 7-Zip, WinZip und anderen ZIP-Programmen mit AES-Unterstützung öffnen.</target>
@@ -2610,10 +2606,6 @@
   <source>The plan was not downloaded. Try again.</source>
   <target>Der Plan wurde nicht heruntergeladen. Versuchen Sie es erneut.</target>
 </trans-unit>
-<trans-unit id="s8eb811a748a883f2">
-  <source>Plans are not in the archive. Download each one from its page.</source>
-  <target>Pläne sind nicht im Archiv enthalten. Laden Sie jeden Plan auf seiner Seite herunter.</target>
-</trans-unit>
 <trans-unit id="sfbf0b22d501fc972">
   <source>original</source>
   <target>Original</target>
@@ -2623,6 +2615,26 @@
   <source><x id="0" equiv-text="${where}"/>, at the edge of the plan</source>
   <target><x id="0" equiv-text="${where}"/>, am Rand des Plans</target>
   <note from="lit-localize">Appended when an arrow key cannot move a marker further.</note>
+</trans-unit>
+<trans-unit id="s7e2357519bfe40f6">
+  <source>A zip file of “<x id="0" equiv-text="${this.projectName}"/>” with every device, its setup codes and its plans, to keep as a backup or to import on another device.</source>
+  <target>Eine ZIP-Datei von „<x id="0" equiv-text="${this.projectName}"/>“ mit allen Geräten, ihren Setup-Codes und den Plänen, als Sicherung oder zum Import auf einem anderen Gerät.</target>
+</trans-unit>
+<trans-unit id="sfaf6149faaf74071">
+  <source>A plan in this export is not valid. Nothing was imported.</source>
+  <target>Ein Plan in diesem Export ist ungültig. Es wurde nichts importiert.</target>
+</trans-unit>
+<trans-unit id="s4ce013eabd94ebba">
+  <source>A plan in this export is not valid (<x id="0" equiv-text="${file}"/>). Nothing was imported.</source>
+  <target>Ein Plan in diesem Export ist ungültig (<x id="0" equiv-text="${file}"/>). Es wurde nichts importiert.</target>
+</trans-unit>
+<trans-unit id="sd98febc877869240">
+  <source>Some plans of this project are not on this device. Connect to the internet, then export again. Nothing was downloaded.</source>
+  <target>Einige Pläne dieses Projekts sind nicht auf diesem Gerät. Verbinden Sie sich mit dem Internet und exportieren Sie dann erneut. Es wurde nichts heruntergeladen.</target>
+</trans-unit>
+<trans-unit id="sd40fcd1f3c43b683">
+  <source>A plan of this project cannot be shown, so it cannot be exported. Delete it on the Rooms page, then export again. Nothing was downloaded.</source>
+  <target>Ein Plan dieses Projekts kann nicht angezeigt und deshalb nicht exportiert werden. Löschen Sie ihn auf der Seite „Räume“ und exportieren Sie dann erneut. Es wurde nichts heruntergeladen.</target>
 </trans-unit>
 </body>
 </file>

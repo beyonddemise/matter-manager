@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { DrawingFetch, StoredDrawing } from '../../../src/data/index.js'
 import { ProjectLockedError } from '../../../src/data/index.js'
 import {
   ARCHIVE_LIMITS,
@@ -6,12 +7,13 @@ import {
   readProjectArchive,
 } from '../../../src/domain/archive/project-archive.js'
 import { readZip, writeZip, type ZipEntry, ZipError } from '../../../src/domain/archive/zip.js'
-import type { DeviceDocument, StoredDevice } from '../../../src/domain/index.js'
+import type { DeviceDocument, LayoutHead, StoredDevice } from '../../../src/domain/index.js'
 import { streamCodecs } from '../../../src/ui/archive/codec.js'
 import {
   type ExportDependencies,
   exportFilename,
   exportProject,
+  PlansNotExportableError,
   projectDocumentIn,
 } from '../../../src/ui/archive/project-export.js'
 import { lockedDatabase } from '../support/locked-database.js'
@@ -69,6 +71,13 @@ const device = (uuid: string, extra: Partial<DeviceDocument> = {}): DeviceDocume
 const LAMP = '6ba7b810-9dad-11d1-80b4-00c04fd430c8'
 const PLUG = '6ba7b811-9dad-11d1-80b4-00c04fd430c8'
 
+/** A project with no plans. */
+const noLayouts: ReturnType<ExportDependencies['layouts']> = {
+  list: async () => ({ heads: [], unreadable: [] }),
+  drawing: async () => undefined,
+  fetchDrawings: async () => [],
+}
+
 /** Fake dependencies that record what was asked and what was offered for download. */
 function fakes(
   stored: { name: string; client?: string } | undefined,
@@ -85,6 +94,8 @@ function fakes(
       asked.push(`project ${dbName}`)
       return stored
     },
+    layouts: () => noLayouts,
+    fetch: () => async () => undefined,
     now: () => at(14, 30),
     download: (bytes, filename) => downloads.push({ bytes, filename }),
   }
@@ -418,5 +429,158 @@ describe('reading the project document', () => {
     expect(await projectDocumentIn({ get: async () => stored })).toMatchObject({
       name: 'Hillside',
     })
+  })
+})
+
+describe('plans in the archive (#463)', () => {
+  const UUID = '3b0c6f0e-6c1d-4c84-9a5e-2f9d8f3e7a10'
+  const ID = `layout:${UUID}`
+  const svg = (body = '<rect x="1" y="1" width="10" height="10"/>') =>
+    new TextEncoder().encode(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">${body}</svg>`,
+    )
+  const head: LayoutHead = {
+    _id: ID,
+    _rev: '1-a',
+    type: 'layout',
+    room: 'Ground Floor',
+    title: 'Ground floor plan',
+    viewBox: [0, 0, 100, 50],
+    plan: { bytes: 1, digest: `sha256-${'A'.repeat(43)}=` },
+    placements: { [LAMP]: { x: 20, y: 10, at: '2026-11-24T10:00:00.000Z' } },
+    roomAt: '2026-11-24T09:58:00.000Z',
+    titleAt: '2026-11-24T09:58:00.000Z',
+    createdAt: '2026-11-24T09:58:00.000Z',
+    updatedAt: '2026-11-24T10:05:00.000Z',
+  }
+  const drawingOf = (plan: Uint8Array): StoredDrawing => ({
+    _id: `drawing:${UUID}`,
+    _rev: '1-b',
+    updatedAt: '2026-11-24T10:05:00.000Z',
+    type: 'layoutDrawing',
+    layoutId: ID,
+    wovenFrom: 'sha256-x',
+    plan,
+    woven: new TextEncoder().encode('<svg>forged</svg>'),
+  })
+
+  /** One layout, its drawing here or arriving with the first fetch, or never. */
+  function withLayout(
+    options: {
+      plan?: Uint8Array
+      here?: boolean
+      arrives?: boolean
+      unreadable?: boolean
+      fetchFails?: boolean
+    } = {},
+  ) {
+    const { plan = svg(), arrives = false, unreadable = false, fetchFails = false } = options
+    let here = options.here ?? true
+    const fetched: string[] = []
+    const base = fakes({ name: 'Hillside' })
+    const fetch: DrawingFetch = async (ids) => {
+      fetched.push(...ids)
+      if (fetchFails) throw new Error('offline')
+      if (arrives) here = true
+    }
+    const deps: ExportDependencies = {
+      ...base.deps,
+      layouts: () => ({
+        list: async () => ({
+          heads: unreadable ? [] : [head],
+          unreadable: unreadable ? [{ _id: ID, _rev: '1-a' }] : [],
+        }),
+        drawing: async () => (here ? drawingOf(plan) : undefined),
+        fetchDrawings: async (f) => {
+          if (here) return []
+          await f([`drawing:${UUID}`])
+          return here ? [] : [ID]
+        },
+      }),
+      fetch: () => fetch,
+    }
+    return { deps, downloads: base.downloads, fetched }
+  }
+
+  /** What `exportProject` refused with, as the reason a `PlansNotExportableError` gives. */
+  const refusal = async (deps: ExportDependencies) => {
+    const failure = await exportProject(row, deps).catch((error: unknown) => error)
+    return failure instanceof PlansNotExportableError ? failure.reason : failure
+  }
+
+  it('writes each head and its plan, sanitised again, and never the woven copy', async () => {
+    const { deps, downloads } = withLayout({
+      plan: svg('<rect width="5" height="5" onclick="alert(1)"/>'),
+    })
+
+    await exportProject(row, deps)
+
+    const entries = await offered(downloads)
+    const names = entries.map((e) => e.name)
+    expect(names).toContain(`layouts/${UUID}.json`)
+    expect(names).toContain(`layouts/${UUID}/plan.svg`)
+    expect(names.some((name) => name.includes('woven'))).toBe(false)
+    const plan = new TextDecoder().decode(entries.find((e) => e.name.endsWith('plan.svg'))?.data)
+    expect(plan).toContain('<rect')
+    expect(plan).not.toContain('onclick')
+    const imported = readProjectArchive(entries)
+    expect(imported.layouts[0]?.head).toMatchObject({
+      title: 'Ground floor plan',
+      // The head describes the plan in the file, not the stored summary.
+      plan: { bytes: imported.layouts[0]?.plan.length },
+    })
+  })
+
+  it('fetches a plan that is not on this device yet, then exports it', async () => {
+    const { deps, downloads, fetched } = withLayout({ here: false, arrives: true })
+
+    await exportProject(row, deps)
+
+    expect(fetched).toEqual([`drawing:${UUID}`])
+    expect(readProjectArchive(await offered(downloads)).layouts).toHaveLength(1)
+  })
+
+  it('refuses, offering nothing, when a plan cannot be fetched', async () => {
+    for (const options of [{ here: false }, { here: false, fetchFails: true }]) {
+      const { deps, downloads } = withLayout(options)
+
+      expect(await refusal(deps)).toBe('notDownloaded')
+      expect(downloads).toEqual([])
+    }
+  })
+
+  it('refuses a plan that cannot be shown, rather than leave it out', async () => {
+    const { deps, downloads } = withLayout({ unreadable: true })
+
+    expect(await refusal(deps)).toBe('unusable')
+    expect(downloads).toEqual([])
+  })
+
+  it('refuses a stored plan the plan import checks refuse (lesson L46)', async () => {
+    const doctype = new TextEncoder().encode(
+      '<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>',
+    )
+    const { deps, downloads } = withLayout({ plan: doctype })
+
+    expect(await refusal(deps)).toBe('unusable')
+    expect(downloads).toEqual([])
+  })
+
+  it('still refuses a locked project before reading any plan', async () => {
+    const encrypted = await lockedDatabase()
+    try {
+      const { _rev: _r, updatedAt: _u, ...fresh } = device(LAMP)
+      await encrypted.unlocked.devices.save(fresh)
+      const { deps, downloads, fetched } = withLayout({ here: false, arrives: true })
+      const locked: ExportDependencies = { ...deps, devices: () => encrypted.locked.devices.list() }
+
+      expect(await exportProject(row, locked).catch((e: unknown) => e)).toBeInstanceOf(
+        ProjectLockedError,
+      )
+      expect(fetched).toEqual([])
+      expect(downloads).toEqual([])
+    } finally {
+      await encrypted.destroy()
+    }
   })
 })

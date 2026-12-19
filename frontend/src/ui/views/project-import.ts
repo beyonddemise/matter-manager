@@ -329,6 +329,10 @@ export function importProblemText(error: unknown): string {
         return file === undefined
           ? msg('A device in this export is not valid. Nothing was imported.')
           : msg(str`A device in this export is not valid (${file}). Nothing was imported.`)
+      case 'badLayout':
+        return file === undefined
+          ? msg('A plan in this export is not valid. Nothing was imported.')
+          : msg(str`A plan in this export is not valid (${file}). Nothing was imported.`)
     }
   }
   // Not logged: the file holds every setup code in the project.

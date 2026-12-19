@@ -160,3 +160,43 @@ test('devices placed by keyboard stay on the plan offline, and export with it', 
   expect(original.text).toContain('id="e2e-wall"')
   expect(original.text).not.toMatch(/#\/devices\/|<script/i)
 })
+
+test('a plan travels in the project export, and comes back with its import (#463)', async ({
+  page,
+}) => {
+  await openSignedIn(page, '/#/rooms')
+  await page.locator('[data-add-plan-page]').click()
+  await page.locator('[data-plan-file]').setInputFiles({
+    name: 'ground-floor.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from(PLAN),
+  })
+  await page.locator('[data-import-room] input').fill('Ground Floor')
+  await page.locator('[data-import-title] input').fill('Ground floor plan')
+  await page.locator('[data-save-plan]').click()
+  await expect(page.locator('[data-plan-state="shown"]')).toBeVisible()
+
+  // Export the project from its row's menu, as a plain archive.
+  await page.goto('/#/')
+  const row = page.locator('[data-row]').first()
+  await row.locator('[data-actions-trigger]').click()
+  await row.locator('[data-action="export"]').click()
+  const started = page.waitForEvent('download')
+  await page.locator('[data-confirm-export]').click()
+  const archive = await (await started).path()
+  // The file names are readable even in a sealed zip; here they say the plan is in it.
+  const bytes = await readFile(archive)
+  expect(bytes.includes('/plan.svg')).toBe(true)
+  expect(bytes.includes('woven.svg')).toBe(false)
+
+  // Import it as a new project, which becomes the open one.
+  await page.goto('/#/account')
+  await page.locator('[data-import-file]').setInputFiles(archive)
+  await expect(page.locator('[data-import-result]')).toContainText('(imported)')
+
+  await page.goto('/#/rooms')
+  await expect(page.locator('[data-room-plan]')).toHaveText('Ground floor plan')
+  await page.locator('[data-room-plan]').click()
+  await expect(page.locator('[data-plan-state="shown"]')).toBeVisible()
+  await expect(page.locator('layout-view mm-plan-canvas').locator('#e2e-wall')).toBeAttached()
+})

@@ -506,6 +506,14 @@ describe('what a failed import says', () => {
       'A device in this export is not valid (devices/abc.json). Nothing was imported.',
     ],
     [
+      new ArchiveError('badLayout', 'x', 'layouts/abc/plan.svg'),
+      'A plan in this export is not valid (layouts/abc/plan.svg). Nothing was imported.',
+    ],
+    [
+      new ArchiveError('badLayout', 'x'),
+      'A plan in this export is not valid. Nothing was imported.',
+    ],
+    [
       new Error('QuotaExceededError'),
       'The project could not be saved on this device. Nothing was imported.',
     ],

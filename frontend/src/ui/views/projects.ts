@@ -247,6 +247,17 @@ function failureText(error: unknown): string {
   if (isExportTooLarge(error)) {
     return msg('This project is too large to export as one file. Nothing was downloaded.')
   }
+  const plans = plansNotExportable(error)
+  if (plans === 'notDownloaded') {
+    return msg(
+      'Some plans of this project are not on this device. Connect to the internet, then export again. Nothing was downloaded.',
+    )
+  }
+  if (plans === 'unusable') {
+    return msg(
+      'A plan of this project cannot be shown, so it cannot be exported. Delete it on the Rooms page, then export again. Nothing was downloaded.',
+    )
+  }
   console.error('A projects page action failed.', error)
   return msg('That did not work. Please try again.')
 }
@@ -1439,6 +1450,18 @@ export class ProjectsView extends LitElement {
 function isExportTooLarge(error: unknown): boolean {
   const named = error as { name?: unknown; problem?: unknown } | null
   return named?.name === 'ZipError' && named.problem === 'tooLarge'
+}
+
+/**
+ * Why the plans stopped an export (#463), or `undefined` when they did not.
+ *
+ * By name, for the reason {@link isExportTooLarge} gives: the error class lives in the export's
+ * lazily loaded chunk.
+ */
+function plansNotExportable(error: unknown): 'notDownloaded' | 'unusable' | undefined {
+  const named = error as { name?: unknown; reason?: unknown } | null
+  if (named?.name !== 'PlansNotExportableError') return undefined
+  return named.reason === 'notDownloaded' || named.reason === 'unusable' ? named.reason : undefined
 }
 
 /**
