@@ -247,9 +247,8 @@ export type UpdateFailure =
   | 'not-the-owner'
   /**
    * A transfer offer from an owner whose plan does not include handing projects over (`403`,
-   * `plan-no-transfer`, #399): upgrading is the way. A pending offer stays acceptable.
-   * TODO(contract mirror): `openapi.yaml` gains `PlanHasNoTransfer` when it is next copied
-   * from the backend; backend PR #107 declared it.
+   * `plan-no-transfer`, #399; `PlanHasNoTransfer` in `openapi.yaml`): upgrading is the way. A
+   * pending offer stays acceptable.
    */
   | 'plan-no-transfer'
   /**
