@@ -226,7 +226,8 @@ export class RoomsView extends LitElement {
    * with it. Renaming onto a room that exists files the devices there too, which is a merge and
    * the intended result. `renameRoomLayouts` does the same for plans, stamping `roomAt`, so an
    * offline rename still wins the head merge against a placement saved elsewhere on the old room
-   * (#143). Heads are always local, so a plan moves offline too, without its drawing.
+   * (#143), and re-keys the outlines of renamed rooms (#464). Heads are always local, so a plan
+   * moves offline too, without its drawing.
    *
    * The documents are saved one at a time, devices first, so a failure can leave some renamed.
    * The page re-reads before reporting it, and a second attempt plans from what was saved: a

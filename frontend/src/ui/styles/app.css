@@ -942,6 +942,94 @@ mm-plan-canvas {
   z-index: 1;
 }
 
+/* Room outlines (#464): an overlay with the plan's viewBox, outside the canvas's shadow root,
+   between the plan and the markers. Nothing in it takes a pointer unless the page is in view mode
+   (data-linked), where a tap on an outline opens the room's devices. The tint is quiet so the
+   drawing stays readable; the outline's edge carries it at 3:1 (WCAG 1.4.11). */
+.app-plan-outlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.app-plan-outlines svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.app-plan-outlines [data-outline-room] {
+  fill: var(--wa-color-brand-fill-normal);
+  fill-opacity: 0.25;
+  stroke: var(--wa-color-brand-border-loud);
+  stroke-width: var(--wa-border-width-m);
+  vector-effect: non-scaling-stroke;
+}
+
+.app-plan-outlines[data-linked] [data-outline-room] {
+  pointer-events: visiblePainted;
+  cursor: pointer;
+}
+
+.app-plan-outlines[data-linked] [data-outline-room]:hover {
+  fill-opacity: 0.4;
+}
+
+/* The shape whose list entry has focus, while outlining: a thick dashed edge, a shape as well as
+   a colour (WCAG 1.4.1), drawn above the outlines. */
+.app-plan-outlines [data-outline-highlight] {
+  fill: var(--wa-color-warning-fill-normal);
+  fill-opacity: 0.35;
+  stroke: var(--wa-color-warning-border-loud);
+  stroke-width: var(--wa-border-width-l);
+  stroke-dasharray: 6 3;
+  vector-effect: non-scaling-stroke;
+}
+
+/* A room's label, hanging from the middle of its outline's top edge, clear of the markers that
+   gather in a room's middle: a link in view mode, at least 24px tall (WCAG 2.5.8). */
+.app-plan-outline-label {
+  position: absolute;
+  translate: -50% var(--wa-space-xs);
+  min-block-size: 24px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  padding-inline: var(--wa-space-xs);
+  border-radius: var(--wa-border-radius-pill);
+  background-color: var(--wa-color-surface-default);
+  color: var(--wa-color-text-normal);
+  border: var(--wa-border-width-s) solid var(--wa-color-brand-border-loud);
+  font-size: var(--wa-font-size-s);
+  white-space: nowrap;
+}
+
+a.app-plan-outline-label {
+  pointer-events: auto;
+  text-decoration: none;
+}
+
+a.app-plan-outline-label:focus-visible {
+  outline: var(--wa-focus-ring);
+  outline-offset: var(--wa-focus-ring-offset);
+}
+
+/* While outlining, the plan takes a click as "this shape", and the list of shapes scrolls on its
+   own so a plan of many shapes does not push Save off the page. */
+.app-layout:has([data-outline-shapes]) .app-plan {
+  cursor: crosshair;
+}
+
+.app-outline-shapes {
+  max-block-size: calc(var(--wa-space-5xl) * 6);
+  overflow-y: auto;
+}
+
+.app-outline-room {
+  max-inline-size: calc(var(--wa-space-5xl) * 4);
+}
+
 /* A list of links laid out by a layout utility (#143: a room's plans, the devices beside a plan,
    the plans a device is on): no bullets, no indent. */
 .app-plain-list {

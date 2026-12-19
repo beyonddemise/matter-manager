@@ -204,6 +204,34 @@ export function shapeOverlay(root: Element, path: ShapePath): ShapeOverlay | und
 }
 
 /**
+ * Where a room's label goes: the middle of the top edge of its shape's box, in the plan's user
+ * units, or `undefined` when the path names no eligible shape. The top edge rather than the
+ * middle, because the middle of a room is where its devices tend to be placed, and a label there
+ * would sit under their markers. Asked of a rendered plan: a tree never rendered has no boxes.
+ */
+export function shapeLabelPoint(
+  root: Element,
+  path: ShapePath,
+): { readonly x: number; readonly y: number } | undefined {
+  const shape = shapeAt(root, path)
+  if (shape === undefined) return undefined
+  const box = shape.getBBox()
+  const matrix = shapeMatrix(root, shape)
+  const corners = [
+    [box.x, box.y],
+    [box.x + box.width, box.y],
+    [box.x, box.y + box.height],
+    [box.x + box.width, box.y + box.height],
+  ].map(([x, y]) => matrix.transformPoint(new DOMPoint(x, y)))
+  const xs = corners.map((corner) => corner.x)
+  const ys = corners.map((corner) => corner.y)
+  return {
+    x: (Math.min(...xs) + Math.max(...xs)) / 2,
+    y: Math.min(...ys),
+  }
+}
+
+/**
  * Whether a point in the plan's user units lies inside a shape's fill, and how large the shape
  * is there (its box's area in user units), or `undefined` when outside.
  *
